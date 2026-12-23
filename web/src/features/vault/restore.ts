@@ -5,6 +5,7 @@
 import { ApiError, NetworkError, SessionRenewedError, isApiError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import { DELETED_RETENTION_MS, type DeletedRecord } from '@/manifest/compare';
+import type { ManifestEntry } from '@/manifest/format';
 import { encodeB64 } from '@/lib/b64url';
 import { NotStored, SpaceWritesHeldError } from '@/lib/errors';
 import { isHiddenKind } from './kinds';
@@ -14,9 +15,10 @@ import {
   type VaultItem,
   type VaultStore,
   deleteForGood,
-  forgetFloor,
   itemName,
   newestOf,
+  openDto,
+  pinFloor,
   saveItem,
   sealFor,
   spaceOf,
@@ -92,6 +94,14 @@ export interface RestoreEnv {
   ready(owner: string): Promise<boolean>;
   /** Stops holding these items to their deletions: they are made again from what is put by. */
   forget(owner: string, ids: string[]): Promise<void>;
+  /**
+   * The entries of `owner`'s signed list as the server holds it now; null where it is refused, so
+   * that nothing says what it names. Throws when the server can't be reached. Left out where there
+   * are no lists.
+   */
+  list?(owner: string): Promise<readonly ManifestEntry[] | null>;
+  /** Signs and stores the list of `owner` now, with what was just written. */
+  publish?(owner: string): Promise<unknown>;
 }
 
 type Kept = Pick<RestoreEnv, 'account' | 'outbox'>;
@@ -290,18 +300,44 @@ export async function sendKept(env: RestoreEnv): Promise<RestoreResult> {
       if (ids.length > 0) await env.forget(owner, ids);
     }
   }
-  const result = await sendUnsent(env.deps, env.store, entries);
+  const written: Unsent[] = [];
+  const result = await sendUnsent(env.deps, env.store, entries, { list: env.list, written: (entry) => written.push(entry) });
+  const left = [...result.left, ...(await awaitingList(env, written, result.left))];
   // A lock meanwhile leaves what was put by as it was.
   if (env.store.epoch === epoch) {
     const taken = new Set(entries.map(signatureOf));
     await env.outbox.update(env.account, (latest) =>
       pruned({
         ...latest,
-        items: [...latest.items.filter((entry) => !taken.has(signatureOf(entry))), ...result.left],
+        items: [...latest.items.filter((entry) => !taken.has(signatureOf(entry))), ...left],
       }),
     );
   }
-  return result;
+  return { ...result, left };
+}
+
+/** Whether the signed list names `entry`'s item at the revision this browser has of it, or above. */
+async function inList(env: Pick<RestoreEnv, 'list' | 'store'>, entry: Unsent): Promise<boolean> {
+  if (!env.list) return true;
+  const entries = await env.list(entry.owner).catch(() => null);
+  const named = entries?.find((candidate) => candidate.id === entry.id);
+  return named !== undefined && !named.deleted && named.revision >= (env.store.items.get(entry.id)?.revision ?? 1);
+}
+
+/**
+ * Stores the signed lists of what was just written, and gives back what they don't name yet: the
+ * copy put by of it stays until one does.
+ */
+async function awaitingList(env: RestoreEnv, written: Unsent[], left: Unsent[]): Promise<Unsent[]> {
+  if (!env.list || written.length === 0) return [];
+  // An owner whose deletions wait for an answer is not signed now: its list would vouch for them.
+  const asked = new Set(left.filter((entry) => entry.deleted && entry.ask).map((entry) => entry.owner));
+  for (const owner of new Set(written.map((entry) => entry.owner))) {
+    if (!asked.has(owner)) await env.publish?.(owner)?.catch(() => undefined);
+  }
+  const out: Unsent[] = [];
+  for (const entry of written) if (!(await inList(env, entry))) out.push({ ...entry, unlisted: true });
+  return out;
 }
 
 /** Whether the write was turned down, may work on another try, or nothing more can be sent now. */
@@ -340,14 +376,14 @@ function writtenSince(data: VaultItem['data'], seenAt: number | undefined): bool
  * deletes again what it brought back, asking first where that is many. One at a time: a server that
  * can't be reached ends the run with everything else kept. An item the server has otherwise at the
  * same or a higher revision, or written later, is kept for the person to decide (`saveAsCopies`, or
- * dropping it).
+ * dropping it). Nothing is written below what the signed list (`list`) names: it would be an old copy
+ * to every device and stay out of the next list. `written` is told each copy the server now has.
  */
 export async function sendUnsent(
   deps: VaultDeps,
   store: VaultStore,
   entries: Unsent[],
-  /** `keepFloors`: no restore was accepted, so what this browser saw signed stays as it is. */
-  { keepFloors = false } = {},
+  { list, written }: { list?: RestoreEnv['list'] | undefined; written?: (entry: Unsent) => void } = {},
 ): Promise<RestoreResult> {
   const epoch = store.epoch;
   let sent = 0;
@@ -377,6 +413,16 @@ export async function sendUnsent(
   const older = (entry: Unsent) => !entry.deleted && (entry.otherSent || had.has(keyOf(entry)));
   // What a run cut short leaves, each older copy marked before the newer one is forgotten.
   const rest = (index: number) => entries.slice(index).map((entry) => (older(entry) ? beside(entry) : entry));
+  // What the signed list says against writing an item at `revision`.
+  const against = async (entry: Unsent, revision: number): Promise<'newer' | 'deleted' | 'unreadable' | undefined> => {
+    if (!list) return undefined;
+    const entries = await list(entry.owner);
+    if (!entries) return 'unreadable';
+    const named = entries.find((candidate) => candidate.id === entry.id);
+    if (!named) return undefined;
+    if (named.deleted) return named.revision >= revision ? 'deleted' : undefined;
+    return named.revision > revision ? 'newer' : undefined;
+  };
   for (const [index, entry] of entries.entries()) {
     if (store.epoch !== epoch) {
       left.push(...rest(index));
@@ -417,6 +463,29 @@ export async function sendUnsent(
         deletedAgain.push(name);
         continue;
       }
+      // Sent already, and only the signed list still to name it.
+      if (entry.unlisted && served && same(served.data, entry.data)) {
+        had.add(keyOf(entry));
+        written?.(entry);
+        continue;
+      }
+      // A write whose answer was lost: the server holds this very body, kept aside here as older
+      // than what was seen before it. It is taken as what was written.
+      const mine = aside?.verdict === 'older' && !aside.oldCopy && aside.dto.owner === entry.owner ? aside.dto : undefined;
+      if (mine && mine.revision > (served?.revision ?? 0)) {
+        const landed = await openDto(deps.crypto, mine, deps.ensureSpaceKeys);
+        if (same(landed.data, entry.data) && !(await against(entry, mine.revision))) {
+          await pinFloor(deps, store, mine);
+          if (store.epoch !== epoch) continue;
+          store.held.delete(entry.id);
+          store.items.set(entry.id, landed);
+          deps.served?.(mine, true, 'signed');
+          deps.taken?.(mine);
+          had.add(keyOf(entry));
+          written?.(entry);
+          continue;
+        }
+      }
       if (served && (served.revision >= entry.revision || writtenAt(served.data) > writtenAt(entry.data))) {
         // Of the account's own hidden data the server's copy stands: there is nothing to decide.
         if (same(served.data, entry.data)) had.add(keyOf(entry));
@@ -437,6 +506,17 @@ export async function sendUnsent(
         continue;
       }
       const revision = (served?.revision ?? 0) + 1;
+      const no = await against(entry, revision);
+      if (no === 'unreadable') {
+        left.push(entry);
+        continue;
+      }
+      if (no) {
+        if (!isHiddenKind(entry.kind)) {
+          left.push({ ...entry, differs: true, ...(no === 'deleted' ? { gone: true } : { newerListed: true }) });
+        }
+        continue;
+      }
       const sealed = await sealFor(deps.crypto, {
         id: entry.id,
         owner: entry.owner,
@@ -463,8 +543,10 @@ export async function sendUnsent(
       sent += 1;
       had.add(keyOf(entry));
       if (store.epoch !== epoch) continue;
-      // What was accepted before the restore says nothing of this revision.
-      if (!keepFloors) await forgetFloor(deps, store, entry.owner, entry.id);
+      written?.(entry);
+      // Below what this browser saw before, it would be held as older at the next sync.
+      await pinFloor(deps, store, dto);
+      if (store.epoch !== epoch) continue;
       store.items.set(entry.id, {
         id: entry.id,
         owner: entry.owner,
@@ -510,6 +592,7 @@ export async function dropConfirmed(
     listed(owner: string): Promise<boolean>;
     clean(owner: string): Promise<boolean>;
     deletions(owner: string): Promise<DeletedRecord>;
+    list?: RestoreEnv['list'];
   },
 ): Promise<void> {
   const { store } = env;
@@ -540,7 +623,8 @@ export async function dropConfirmed(
     const served = store.items.get(entry.id);
     const here = served?.owner === entry.owner ? served : undefined;
     if (here && here.collectionId === entry.collectionId && same(here.data, entry.data)) {
-      done.add(signatureOf(entry));
+      // One sent from here is let go of once the signed list names it.
+      if (!entry.unlisted || (await inList(env, entry))) done.add(signatureOf(entry));
       continue;
     }
     if (!entry.otherSent && entry.revision <= (had.get(keyOf(entry)) ?? 0)) {
@@ -562,6 +646,7 @@ export async function dropConfirmed(
       offer.push(entry);
     }
   }
+  if (store.epoch !== epoch) return;
   restoreOffered.set(offer);
   if (done.size === 0 && older.size === 0) return;
   await env.outbox.update(env.account, (latest) => ({
@@ -642,8 +727,8 @@ export async function saveAsCopies(env: RestoreEnv, offered?: Unsent[]): Promise
 /**
  * The person said to send what was offered: those copies, and nothing else. It is no restore, so
  * what the server serves is not taken as the base: the manifest record, its counter and the floors
- * stay, and a server that hid or rolled items back is still held to them. What can't be sent stays
- * offered, saying why.
+ * of everything else stay, and a server that hid or rolled items back is still held to them. What
+ * can't be sent stays offered, saying why.
  */
 export async function sendOffered(env: RestoreEnv, offered: Unsent[]): Promise<RestoreResult> {
   const waiting: string[] = [];
@@ -654,7 +739,12 @@ export async function sendOffered(env: RestoreEnv, offered: Unsent[]): Promise<R
   const epoch = env.store.epoch;
   // One asked about as old was shown with that question: sending again is the answer to it.
   const asked = taken.map((entry) => (entry.ask ? { ...entry, ask: false, approved: true } : entry));
-  const result = await sendUnsent(env.deps, env.store, newestFirst(asked), { keepFloors: true });
+  const written: Unsent[] = [];
+  const result = await sendUnsent(env.deps, env.store, newestFirst(asked), {
+    list: env.list,
+    written: (entry) => written.push(entry),
+  });
+  const unlisted = await awaitingList(env, written, result.left);
   // A lock meanwhile leaves what was put by as it was.
   if (env.store.epoch === epoch) {
     const signatures = new Set(taken.map(signatureOf));
@@ -664,13 +754,13 @@ export async function sendOffered(env: RestoreEnv, offered: Unsent[]): Promise<R
         ...latest,
         items: [
           ...latest.items.filter((entry) => !(open(entry) && signatures.has(signatureOf(entry)))),
-          ...result.left.filter(open),
+          ...[...result.left, ...unlisted].filter(open),
         ],
       };
     });
     restoreOffered.set([...restoreOffered.get().filter((entry) => !signatures.has(signatureOf(entry))), ...result.left]);
   }
-  return { ...result, waiting };
+  return { ...result, left: [...result.left, ...unlisted], waiting };
 }
 
 /** The person gives up what was offered; nothing else that is put by goes. */

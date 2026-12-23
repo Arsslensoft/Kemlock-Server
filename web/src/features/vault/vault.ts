@@ -1341,6 +1341,22 @@ async function manifestEntry(
   return entries.get(id);
 }
 
+/**
+ * Pins an item's floor to a revision this browser has just written itself, which the server holds:
+ * after a restore its revisions start again, and what was seen before says nothing of this one.
+ * Only for the caller's own write, or the same body served back.
+ */
+export async function pinFloor(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<void> {
+  const epoch = store.epoch;
+  const hash = await dtoHash(dto);
+  const floor = await floorOf(deps, store, dto.owner);
+  if (store.epoch !== epoch) return;
+  floor.set(dto.id, floorEntry(dto, hash));
+  store.signedOwners.add(dto.owner);
+  store.dirtyFloors.add(dto.owner);
+  await keepFloors(deps, store);
+}
+
 /** Drops what is remembered of an item that is about to be written anew. */
 export async function forgetFloor(deps: VaultDeps, store: VaultStore, owner: string, id: string): Promise<void> {
   const floor = await floorOf(deps, store, owner);

@@ -11,7 +11,7 @@ export interface RestoreParts {
   deps: VaultDeps;
   store: VaultStore;
   outbox: OutboxStore;
-  keeper: Pick<ManifestKeeper, 'acceptServed' | 'forgetDeletions' | 'reset'>;
+  keeper: Pick<ManifestKeeper, 'acceptServed' | 'forgetDeletions' | 'reset' | 'acceptedList' | 'settled' | 'republish'>;
   sync: { reset(): void; runSync(): Promise<unknown> };
   /** Drops the space keys opened so far: the restored server's are read afresh. */
   forgetKeys(): void;
@@ -27,6 +27,14 @@ export function createRestoreEnv(parts: RestoreParts): RestoreEnv {
     outbox,
     accept: (owner) => keeper.acceptServed(owner),
     forget: (owner, ids) => keeper.forgetDeletions(owner, ids),
+    async list(owner) {
+      const accepted = await keeper.acceptedList(owner);
+      return accepted.problem ? null : accepted.vouched;
+    },
+    async publish(owner) {
+      await keeper.settled();
+      await keeper.republish(owner);
+    },
     async ready(owner) {
       if (!owner.startsWith('space:')) return true;
       // The history first: nothing of a space is taken as the base on a chain nobody checked.

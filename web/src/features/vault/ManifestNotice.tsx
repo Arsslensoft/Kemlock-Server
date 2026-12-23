@@ -112,13 +112,18 @@ export function ManifestNoticeView({
   );
 }
 
-const KEPT: Record<'differs' | 'gone' | 'refused' | 'waiting' | 'toDelete', MessageId> = {
+const KEPT: Record<'differs' | 'newer' | 'gone' | 'refused' | 'unlisted' | 'waiting' | 'toDelete', MessageId> = {
   differs: 'manifest.restore.differs',
+  newer: 'manifest.restore.listedNewer',
+  unlisted: 'manifest.restore.unlisted',
   gone: 'manifest.restore.gone',
   refused: 'manifest.restore.refused',
   waiting: 'manifest.restore.waiting',
   toDelete: 'manifest.restore.toDelete',
 };
+
+/** Why a copy that differs isn't sent. */
+const differing = (item: Unsent) => (item.newerListed ? 'newer' : 'differs');
 
 /**
  * Copies this browser holds that the server lacks or has older, with no restore accepted here: sent
@@ -147,7 +152,7 @@ export function OfferedNoticeView({
     itemName({ ...item, format: 'kem1', keyVersion: 1, opened: true, sizes: { ciphertext: 0, itemKey: 0 } });
   // Why one was not sent, once that was tried.
   const line = (item: Unsent) => {
-    const state = item.gone ? 'gone' : item.differs ? 'differs' : item.refused ? 'refused' : undefined;
+    const state = item.gone ? 'gone' : item.differs ? differing(item) : item.refused ? 'refused' : undefined;
     return state ? t(KEPT[state], { name: name(item) }) : name(item);
   };
   const list = (entries: Unsent[]) => (
@@ -236,7 +241,17 @@ export function KeptNoticeView({
   const t = useT();
   if (items.length === 0) return null;
   const state = (item: Unsent) =>
-    item.gone ? 'gone' : item.differs ? 'differs' : item.refused ? 'refused' : item.deleted ? 'toDelete' : 'waiting';
+    item.gone
+      ? 'gone'
+      : item.differs
+        ? differing(item)
+        : item.refused
+          ? 'refused'
+          : item.unlisted
+            ? 'unlisted'
+            : item.deleted
+              ? 'toDelete'
+              : 'waiting';
   const name = (item: Unsent) =>
     itemName({ ...item, format: 'kem1', keyVersion: 1, opened: true, sizes: { ciphertext: 0, itemKey: 0 } });
   const asked = items.filter((item) => item.ask && item.deleted);
