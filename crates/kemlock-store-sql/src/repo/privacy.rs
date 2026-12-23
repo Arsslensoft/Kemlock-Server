@@ -988,7 +988,33 @@ impl SqlStore {
         user: &User,
         check_owners: bool,
     ) -> Result<ErasedRows, StoreError> {
+        self.erase_account_if_due(user, check_owners, None)
+            .await?
+            .ok_or(StoreError::NotFound)
+    }
+
+    /// [`erase_account`](SqlStore::erase_account); with `due_at`, only when the account's erasure
+    /// is still scheduled for then or earlier (`None` otherwise). The schedule goes first, in the
+    /// same transaction, so a cancellation is either seen here or waits and finds nothing.
+    async fn erase_account_if_due(
+        &self,
+        user: &User,
+        check_owners: bool,
+        due_at: Option<OffsetDateTime>,
+    ) -> Result<Option<ErasedRows>, StoreError> {
         let txn = self.writer().begin().await.store()?;
+        if let Some(now) = due_at {
+            let taken = pending_erasures::Entity::delete_many()
+                .filter(pending_erasures::Column::UserId.eq(user.id.0))
+                .filter(pending_erasures::Column::DueAt.lte(utc(now)))
+                .exec(&txn)
+                .await
+                .store()?;
+            if taken.rows_affected == 0 {
+                txn.rollback().await.store()?;
+                return Ok(None);
+            }
+        }
         let checked = if check_owners {
             let lock = self.writer().get_database_backend() != sea_orm::DbBackend::Sqlite;
             match blocking(&txn, user.id.0, lock).await {
@@ -1002,7 +1028,7 @@ impl SqlStore {
         match checked {
             Ok(rows) => {
                 txn.commit().await.store()?;
-                Ok(rows)
+                Ok(Some(rows))
             }
             Err(err) => {
                 if let Err(rollback) = txn.rollback().await {
@@ -1105,6 +1131,14 @@ impl AccountEraser for SqlStore {
     /// the use case read them before, and a scheduled erasure runs long after it was asked for.
     async fn erase_user(&self, user: &User) -> Result<ErasedRows, StoreError> {
         self.erase_account(user, true).await
+    }
+
+    async fn erase_due_user(
+        &self,
+        user: &User,
+        now: OffsetDateTime,
+    ) -> Result<Option<ErasedRows>, StoreError> {
+        self.erase_account_if_due(user, true, Some(now)).await
     }
 
     async fn schedule_erasure(

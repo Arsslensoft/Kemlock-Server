@@ -391,7 +391,7 @@ async fn a_grace_period_schedules_the_erasure_and_ends_the_sessions() {
     let due_now = privacy.due_erasures(world.env.now()).await.expect("due");
     assert_eq!(due_now, vec![user.id]);
     let erased = eraser.erase_due(user.id).await.expect("erased");
-    assert!(matches!(erased, Erasure::Erased(_)));
+    assert!(matches!(erased, Some(Erasure::Erased(_))));
     assert_eq!(privacy.lock().erased, vec![user.id]);
 }
 
@@ -421,8 +421,32 @@ async fn a_due_erasure_is_held_while_a_space_would_be_left_with_no_owner() {
     privacy.lock().blocking = Vec::new();
     assert!(matches!(
         eraser.erase_due(user.id).await,
-        Ok(Erasure::Erased(_))
+        Ok(Some(Erasure::Erased(_)))
     ));
+}
+
+#[tokio::test]
+async fn an_erasure_cancelled_after_the_job_named_it_is_not_carried_out() {
+    let world = World::new();
+    let user = account("ada@example.org");
+    world.store.put_user(user.clone());
+    let privacy = FakePrivacy::new(&world.store);
+    privacy.lock().retention.deleted_account_grace_days = 14;
+    let eraser = erase(&world, &privacy);
+    eraser
+        .execute(user.id, Requester::Account)
+        .await
+        .expect("scheduled");
+    world.env.clock.advance(Duration::days(15));
+    assert_eq!(
+        privacy.due_erasures(world.env.now()).await,
+        Ok(vec![user.id])
+    );
+
+    privacy.cancel_erasure(user.id).await.expect("an admin");
+
+    assert_eq!(eraser.erase_due(user.id).await, Ok(None));
+    assert!(privacy.lock().erased.is_empty());
 }
 
 #[tokio::test]

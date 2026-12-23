@@ -189,7 +189,8 @@ async fn run_retention(
         };
         for user in due {
             match eraser.erase_due(user).await {
-                Ok(_) => tracing::info!("erased an account whose grace period ended"),
+                Ok(Some(_)) => tracing::info!("erased an account whose grace period ended"),
+                Ok(None) => tracing::info!("a due erasure was cancelled"),
                 Err(e) => tracing::warn!(error = %e, "couldn't erase an account that was due"),
             }
         }

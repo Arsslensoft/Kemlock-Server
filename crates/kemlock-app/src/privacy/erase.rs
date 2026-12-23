@@ -174,7 +174,10 @@ where
             Requester::Admin(_) | Requester::Retention => 0,
         };
         if grace == 0 {
-            return self.erase_now(account, requested_by).await;
+            return self
+                .erase_now(account, requested_by, false)
+                .await?
+                .ok_or(AppError::NotFound);
         }
         if let Some(due) = self.eraser.scheduled_erasure(user).await? {
             return Ok(Erasure::Scheduled { due });
@@ -198,19 +201,31 @@ where
     /// Erases an account that is due, or that an admin asked to erase. The retention job calls
     /// this for each account `due_erasures` names. The grace period can end after another owner
     /// stepped down, so the check of `execute` runs again: an erasure that would leave a space with
-    /// members and no owner is held (refused now, tried again at the next run).
-    pub async fn erase_due(&self, user: UserId) -> Result<Erasure, AppError> {
+    /// members and no owner is held (refused now, tried again at the next run). `None` when the
+    /// erasure was cancelled since it was named.
+    pub async fn erase_due(&self, user: UserId) -> Result<Option<Erasure>, AppError> {
         let account = self.users.by_id(user).await?.ok_or(AppError::NotFound)?;
         if !self.eraser.blocking_spaces(user).await?.is_empty() {
             return Err(AppError::Invalid(ONLY_OWNER));
         }
-        self.erase_now(account, Requester::Retention).await
+        self.erase_now(account, Requester::Retention, true).await
     }
 
-    async fn erase_now(&self, account: User, requested_by: Requester) -> Result<Erasure, AppError> {
+    /// Erases at once. With `scheduled`, only while the erasure is still on the schedule and due.
+    async fn erase_now(
+        &self,
+        account: User,
+        requested_by: Requester,
+        scheduled: bool,
+    ) -> Result<Option<Erasure>, AppError> {
         // The store checks the owners again in the erasure's own transaction: an owner may have
         // stepped down since `blocking_spaces` was read. It also refuses the last admin.
-        let rows = match self.eraser.erase_user(&account).await {
+        let outcome = if scheduled {
+            self.eraser.erase_due_user(&account, self.env.now()).await
+        } else {
+            self.eraser.erase_user(&account).await.map(Some)
+        };
+        let rows = match outcome {
             Err(StoreError::Backend(why)) if why == OWNER_REQUIRED => {
                 return Err(AppError::Invalid(ONLY_OWNER));
             }
@@ -218,6 +233,9 @@ where
                 return Err(AppError::Invalid(LAST_ADMIN_REFUSAL));
             }
             other => other?,
+        };
+        let Some(rows) = rows else {
+            return Ok(None);
         };
 
         // The event holds no name or email, and names the admin who acted, never the erased
@@ -240,11 +258,11 @@ where
             }
         }
 
-        Ok(Erasure::Erased(ErasureReport {
+        Ok(Some(Erasure::Erased(ErasureReport {
             rows,
             files_deleted,
             files_failed,
-        }))
+        })))
     }
 
     /// Writes an event; the erasure has happened, so a log failure is only logged.

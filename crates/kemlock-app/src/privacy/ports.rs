@@ -154,6 +154,15 @@ pub trait AccountEraser: Send + Sync {
     /// Takes a deleted file off the queue.
     fn blob_deleted(&self, blob: BlobId) -> impl Future<Output = Result<(), StoreError>> + Send;
 
+    /// [`erase_user`](AccountEraser::erase_user) for a scheduled erasure that is due at `now`.
+    /// The schedule is taken off in the same transaction, so one an admin cancelled a moment
+    /// earlier is not carried out: `None`, and nothing is erased.
+    fn erase_due_user(
+        &self,
+        user: &User,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<ErasedRows>, StoreError>> + Send;
+
     /// Marks the account for erasure at `due`, for the grace period of a deleted account.
     fn schedule_erasure(
         &self,

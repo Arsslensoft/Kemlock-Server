@@ -211,6 +211,20 @@ impl AccountEraser for FakePrivacy {
         Ok(g.canned.clone())
     }
 
+    async fn erase_due_user(
+        &self,
+        user: &User,
+        now: OffsetDateTime,
+    ) -> Result<Option<ErasedRows>, StoreError> {
+        let due = self.lock().scheduled.get(&user.id).copied();
+        if !due.is_some_and(|due| due <= now) {
+            return Ok(None);
+        }
+        let rows = self.erase_user(user).await?;
+        self.lock().scheduled.remove(&user.id);
+        Ok(Some(rows))
+    }
+
     async fn queued_blobs(&self) -> Result<Vec<BlobId>, StoreError> {
         Ok(self.lock().queued_blobs.clone())
     }

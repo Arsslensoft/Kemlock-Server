@@ -822,6 +822,44 @@ async fn a_scheduled_erasure_is_due_when_its_time_comes_and_can_be_cancelled() {
     assert_eq!(AccountEraser::scheduled_erasure(&store, id).await, Ok(None));
 }
 
+#[tokio::test]
+async fn a_scheduled_erasure_is_carried_out_only_while_it_is_still_due() {
+    let store = memory().await;
+    let ada = user(&unique_email("ada"));
+    UserRepo::insert(&store, &ada).await.expect("insert");
+    let due = MADE_AT + Duration::days(7);
+    AccountEraser::schedule_erasure(&store, ada.id, MADE_AT, due)
+        .await
+        .expect("scheduled");
+
+    assert_eq!(
+        AccountEraser::erase_due_user(&store, &ada, due - Duration::seconds(1)).await,
+        Ok(None),
+        "not yet due"
+    );
+    AccountEraser::cancel_erasure(&store, ada.id)
+        .await
+        .expect("an admin cancels");
+    assert_eq!(
+        AccountEraser::erase_due_user(&store, &ada, due).await,
+        Ok(None),
+        "cancelled"
+    );
+    assert!(
+        UserRepo::by_id(&store, ada.id)
+            .await
+            .expect("a read")
+            .is_some()
+    );
+
+    AccountEraser::schedule_erasure(&store, ada.id, MADE_AT, due)
+        .await
+        .expect("scheduled again");
+    let erased = AccountEraser::erase_due_user(&store, &ada, due).await;
+    assert!(matches!(erased, Ok(Some(_))), "{erased:?}");
+    assert_eq!(UserRepo::by_id(&store, ada.id).await, Ok(None));
+}
+
 // ---------------------------------------------------------------------------------------------
 // What an export reads.
 
