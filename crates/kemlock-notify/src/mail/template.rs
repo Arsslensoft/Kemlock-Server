@@ -189,10 +189,11 @@ fn new_device(notice: &NewDeviceNotice, brand: &Branding) -> Rendered {
     )
 }
 
+/// Only viewing is offered. A grant made as a takeover reads the vault and changes nothing, so it
+/// is named as what it does.
 fn access_label(kind: EmergencyKind) -> &'static str {
     match kind {
-        EmergencyKind::View => "view access",
-        EmergencyKind::Takeover => "takeover access",
+        EmergencyKind::View | EmergencyKind::Takeover => "view access",
     }
 }
 
@@ -734,6 +735,16 @@ mod tests {
         );
         assert!(r.text.contains("7 days"));
         assert!(r.text.contains("view access"));
+    }
+
+    #[test]
+    fn a_takeover_grant_is_named_as_the_viewing_it_gives() {
+        let r = render(
+            &emergency_notice(EmergencyEvent::Invited, EmergencyKind::Takeover),
+            &brand(),
+        );
+        assert!(r.text.contains("view access"));
+        assert!(!r.text.contains("takeover"));
     }
 
     #[test]
