@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { CheckField, Field, RadioCards } from '@/ui/fields';
-import { itemNote, noteMembers } from '../members';
+import { itemNote, noteMembers, pinMembers } from '../members';
 import { CryptoWarningNotices } from '../CryptoWarningNotices';
 import { type CryptoWarning, displayKeyAlgorithm, warningsForSshKey } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
@@ -65,7 +65,7 @@ export function sshKeyFields(values: SshKeyValues, existing: VaultItem | undefin
   const fields: ItemData = {
     name: values.name,
     ...noteMembers('ssh-key', values.note),
-    pinned: values.pinned ? true : undefined,
+    ...pinMembers('ssh-key', values.pinned),
     ...expiresOnFields(values.expiresOn, existing),
     ...extrasFields(values, existing),
   };

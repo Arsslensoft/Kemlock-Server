@@ -5,7 +5,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { useT } from '@/i18n';
 import { CheckField, Field, SelectField } from '@/ui/fields';
-import { itemNote, noteMembers } from '../members';
+import { itemNote, noteMembers, pinMembers } from '../members';
 import { hostsText, websiteFields } from '../linkedSites';
 import type { ItemData, VaultItem } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
@@ -84,7 +84,7 @@ export function otpFields(values: OtpValues, existing?: VaultItem): ItemData {
     // The websites of a linked item are not this code's to write.
     ...(values.website === undefined ? {} : websiteFields(values.website, existing?.data)),
     ...noteMembers('otp', orUndefined(values.note)),
-    pinned: values.pinned ? true : undefined,
+    ...pinMembers('otp', values.pinned),
     ...extrasFields(values, existing),
   };
 }

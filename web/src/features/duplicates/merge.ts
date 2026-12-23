@@ -10,12 +10,12 @@
 import { clearPasswordIgnoreFields } from '@/features/reports/healthIgnore';
 import { vaultIdOf } from '@/features/vault/listFilters';
 import { type ItemData, type SaveInput, type VaultItem, itemName } from '@/features/vault/vault';
-import { itemNote, noteMembers } from '@/features/vault/members';
+import { isFavorite } from '@/features/vault/favorite';
+import { itemNote, noteMembers, pinMembers } from '@/features/vault/members';
 import { type WebsiteRule, readWebsites, writeWebsites } from '@/features/vault/websites';
 import { type AttachmentCopy, attachmentCopies } from './attachmentCopy';
 import {
   GOES_WITH,
-  anyFlag,
   chosenFrom,
   fieldConflicts,
   fillMissing,
@@ -307,9 +307,7 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
     const codes = mergeCodes(kept, trashed);
     if (codes) fields['codes'] = codes;
   }
-  for (const flag of ['favorite', 'pinned'] as const) {
-    if (anyFlag(items, flag) && kept.data?.[flag] !== true) fields[flag] = true;
-  }
+  if (items.some(isFavorite) && !isFavorite(kept)) Object.assign(fields, pinMembers(kept.kind, true));
 
   const members = new Set(items.map((item) => item.id.toLowerCase()));
   const naming = itemsNaming(members, ctx);

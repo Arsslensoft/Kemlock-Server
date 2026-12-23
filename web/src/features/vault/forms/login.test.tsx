@@ -189,6 +189,18 @@ describe('loginFields', () => {
     expect('passwordHistory' in fields).toBe(false);
   });
 
+  it('reads the favourite mark from either member, writes pinned, and takes it off both', () => {
+    const fromApp = login({ name: 'A', password: 'p', pinned: true });
+    expect(loginDefaults(fromApp).favorite).toBe(true);
+    const off = loginFields({ ...loginDefaults(fromApp), favorite: false }, fromApp);
+    expect(off['pinned']).toBeUndefined();
+    expect('pinned' in off).toBe(true);
+    const older = login({ name: 'B', password: 'p', favorite: true });
+    const kept = loginFields(loginDefaults(older), older);
+    expect(kept['pinned']).toBe(true);
+    expect('favorite' in kept && kept['favorite'] === undefined).toBe(true);
+  });
+
   it('keeps the note where the apps keep it, and moves over one written as notes', () => {
     const fromApp = login({ name: 'A', password: 'p', note: 'from the phone' });
     expect(loginDefaults(fromApp).notes).toBe('from the phone');

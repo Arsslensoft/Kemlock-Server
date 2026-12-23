@@ -8,7 +8,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { useT } from '@/i18n';
 import { CheckField, Field } from '@/ui/fields';
-import { itemNote, noteMembers } from '../members';
+import { itemNote, noteMembers, pinMembers } from '../members';
 import { CryptoWarningNotices } from '../CryptoWarningNotices';
 import { warningsForPgpBase64 } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
@@ -80,7 +80,7 @@ export function contactFields(values: ContactValues, existing?: VaultItem): Item
     phone: orUndefined(values.phone),
     address: orUndefined(values.address),
     ...noteMembers('contact', orUndefined(values.note)),
-    pinned: values.pinned ? true : undefined,
+    ...pinMembers('contact', values.pinned),
     ...extrasFields(values, existing),
   };
   const pasted = pastedPublicKey(values.armor);

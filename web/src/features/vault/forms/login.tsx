@@ -11,13 +11,13 @@ import { loginSchema } from '@/lib/schemas';
 import { Button } from '@/ui/Button';
 import { CheckField, Field } from '@/ui/fields';
 import { clearPasswordIgnoreFields } from '@/features/reports/healthIgnore';
-import { itemNote, noteMembers } from '../members';
+import { itemNote, noteMembers, pinMembers } from '../members';
 import { type ItemData, type VaultItem, itemName, loginOf } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
 import { GeneratorPanel } from './GeneratorPanel';
 import { WebsitesEditor } from './WebsitesEditor';
 import { extrasDefaults, extrasFields, extrasShape } from './extras';
-import { Actions, type FormProps } from './parts';
+import { Actions, type FormProps, isPinned } from './parts';
 import { siteRowsOf, sitesFields, sitesSchema } from './siteRows';
 
 export const loginFormSchema = loginSchema.omit({ url: true }).extend({ websites: sitesSchema, ...extrasShape });
@@ -31,7 +31,7 @@ export function loginDefaults(item?: VaultItem): LoginFormValues {
     password: login?.password ?? '',
     websites: siteRowsOf(item?.data),
     notes: itemNote('login', item?.data),
-    favorite: item?.data?.favorite === true,
+    favorite: isPinned(item),
     ...extrasDefaults(item),
   };
 }
@@ -53,7 +53,7 @@ export function loginFields(values: LoginFormValues, existing?: VaultItem): Item
     ...(changed ? clearPasswordIgnoreFields(existing?.data) : {}),
     ...sitesFields(values.websites, existing?.data),
     ...noteMembers('login', values.notes),
-    favorite: values.favorite ? true : undefined,
+    ...pinMembers('login', values.favorite),
     ...extrasFields(values, existing),
   };
 }

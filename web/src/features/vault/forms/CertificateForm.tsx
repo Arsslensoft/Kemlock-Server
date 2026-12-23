@@ -7,7 +7,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { useT } from '@/i18n';
 import { CheckField, Field } from '@/ui/fields';
-import { itemNote, noteMembers } from '../members';
+import { itemNote, noteMembers, pinMembers } from '../members';
 import { CryptoWarningNotices } from '../CryptoWarningNotices';
 import { certificateEndDate, warningsForCertificatePem } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
@@ -101,7 +101,7 @@ export function certificateFields(
   const fields: ItemData = {
     name: values.name,
     ...noteMembers('certificate', values.note),
-    pinned: values.pinned ? true : undefined,
+    ...pinMembers('certificate', values.pinned),
     ...expiresOnFields(certificateExpiresOn(values, existing), existing),
     ...extrasFields(values, existing),
   };

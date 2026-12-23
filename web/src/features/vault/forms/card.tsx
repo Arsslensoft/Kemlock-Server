@@ -8,7 +8,7 @@ import { type Control, useController, useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod';
 import { type MessageId, useT } from '@/i18n';
 import { CheckField, Field } from '@/ui/fields';
-import { itemNote, noteMembers } from '../members';
+import { itemNote, noteMembers, pinMembers } from '../members';
 import type { ItemData, VaultItem } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
 import {
@@ -143,7 +143,7 @@ export function cardFields(values: CardValues, existing?: VaultItem): ItemData {
     code: orUndefined(values.code),
     pin: orUndefined(values.pin),
     ...noteMembers('card', orUndefined(values.note)),
-    pinned: values.pinned ? true : undefined,
+    ...pinMembers('card', values.pinned),
     ...extrasFields(values, existing),
   };
 }

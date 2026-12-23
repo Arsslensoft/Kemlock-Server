@@ -164,7 +164,7 @@ describe('identity documents', () => {
 describe('the favourite mark', () => {
   it('is kept when any copy has it', () => {
     const [kept, starred] = two('note', { name: 'a', text: 'x' }, { name: 'b', text: 'x', favorite: true });
-    expect(planMerge([kept, starred], defaultPicks([kept, starred]), NOW)?.fields['favorite']).toBe(true);
+    expect(planMerge([kept, starred], defaultPicks([kept, starred]), NOW)?.fields['pinned']).toBe(true);
     const [entry, pinned] = two('card', { name: 'a', number: '4111111111111111' }, { name: 'b', number: '4111111111111111', pinned: true });
     expect(planMerge([entry, pinned], defaultPicks([entry, pinned]), NOW)?.fields['pinned']).toBe(true);
   });

@@ -24,3 +24,12 @@ export function noteMembers(kind: string, note: string | undefined): ItemData {
   const [own, other] = noteKeys(kind);
   return { [own]: note === '' ? undefined : note, [other]: undefined };
 }
+
+/**
+ * The fields that write an item's favourite mark: `pinned`, but `favorite` on a File item, with the
+ * other removed, so unticking the box takes the mark off whoever set it. `isFavorite` reads both.
+ */
+export function pinMembers(kind: string, on: boolean): ItemData {
+  const [own, other] = kind === 'file' ? ['favorite', 'pinned'] : ['pinned', 'favorite'];
+  return { [own]: on ? true : undefined, [other]: undefined };
+}

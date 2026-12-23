@@ -7,6 +7,7 @@ import { type Control, type FieldValues, useFormState } from 'react-hook-form';
 import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
+import { isFavorite } from '../favorite';
 import type { VaultItem } from '../vault';
 
 export type Described = { id: MessageId; values?: Record<string, string | number> } | undefined;
@@ -80,5 +81,5 @@ export function orUndefined(value: string): string | undefined {
 }
 
 export function isPinned(item?: VaultItem): boolean {
-  return item?.data?.['pinned'] === true;
+  return item !== undefined && isFavorite(item);
 }

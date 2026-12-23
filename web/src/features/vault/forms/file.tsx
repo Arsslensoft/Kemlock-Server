@@ -11,12 +11,12 @@ import { CheckField, Field } from '@/ui/fields';
 import { Icon } from '@/ui/Icon';
 import { type AttachmentEntry, attachmentSchema, entryBody, newAttachment, readFileEntry } from '../attachments';
 import { formLinks, linksFields } from '../links';
-import { itemNote, noteMembers } from '../members';
+import { itemNote, noteMembers, pinMembers } from '../members';
 import { type ItemData, type VaultItem, itemName } from '../vault';
 import { FileRow } from './AttachmentsEditor';
 import { LinkedSection } from './ExtrasSections';
 import { extrasShape } from './extras';
-import { Actions, type FormProps } from './parts';
+import { Actions, type FormProps, isPinned } from './parts';
 
 export const fileFormSchema = z
   .object({
@@ -33,7 +33,7 @@ export function fileDefaults(item?: VaultItem): FileFormValues {
   return {
     name: item ? itemName(item) : '',
     notes: itemNote('file', item?.data),
-    favorite: item?.data?.favorite === true,
+    favorite: isPinned(item),
     file: readFileEntry(item?.data),
     links: formLinks(item?.data),
   };
@@ -50,7 +50,7 @@ export function fileFields(values: FileFormValues, existing?: VaultItem): ItemDa
   return {
     name: values.name,
     ...noteMembers('file', values.notes),
-    favorite: values.favorite ? true : undefined,
+    ...pinMembers('file', values.favorite),
     // A replaced or removed file leaves the body as it was until the new one is up.
     ...(stored !== undefined ? { file: stored } : {}),
     ...linksFields(existing?.data, values.links),

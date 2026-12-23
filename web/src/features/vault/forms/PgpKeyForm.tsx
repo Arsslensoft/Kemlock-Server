@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { CheckField, Field, RadioCards } from '@/ui/fields';
-import { itemNote, noteMembers } from '../members';
+import { itemNote, noteMembers, pinMembers } from '../members';
 import { CryptoWarningNotices } from '../CryptoWarningNotices';
 import { warningsForPgpBase64, warningsForPgpKeyType } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
@@ -73,7 +73,7 @@ export function pgpKeyFields(values: PgpKeyValues, existing?: VaultItem): ItemDa
   const fields: ItemData = {
     name: values.name,
     ...noteMembers('pgp-key', values.note),
-    pinned: values.pinned ? true : undefined,
+    ...pinMembers('pgp-key', values.pinned),
     ...extrasFields(values, existing),
   };
   if (existing) return fields;
