@@ -942,6 +942,16 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             // Stopped at the page limit: the rest is taken at the next visit, soon.
             self.state().dirty.insert(peer.id);
         }
+        // The signed manifest follows the items it lists, only when all of them came.
+        if peer.advertises(crate::manifests::MANIFESTS_CAPABILITY)
+            && report.counts.retry == 0
+            && report.pages < crate::message::MAX_PAGES_PER_VISIT
+            && let Err(e) = replica
+                .sync_manifest(channel, peer.id, owner, unix_now())
+                .await
+        {
+            tracing::info!(error = %e, "a manifest didn't sync");
+        }
         run.status.pulled = report.counts;
 
         // Duplicate tags follow the revisions just pulled, where server matching is on.

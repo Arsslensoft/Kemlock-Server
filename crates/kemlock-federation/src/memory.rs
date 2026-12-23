@@ -195,6 +195,8 @@ struct Extras {
     unowned: HashSet<Owner>,
     /// Personal vaults whose account lives on this store (not a copy), for `erase_vault`.
     local_accounts: HashSet<Owner>,
+    manifests: HashMap<Owner, kemlock_domain::manifest::SignedManifest>,
+    signer_bundles: HashMap<UserId, Vec<u8>>,
     /// The attachment rows, for `BlobSync`.
     attachments: Vec<kemlock_domain::Attachment>,
     /// Where each peer's list of a vault's attachments stopped.
@@ -394,6 +396,10 @@ impl MemoryStore {
     }
 
     /// An account that lives on this store, as `member_account` answers for it.
+    pub fn set_signer_bundle(&self, user: UserId, bundle: Vec<u8>) {
+        self.extras().signer_bundles.insert(user, bundle);
+    }
+
     pub fn set_member_account(&self, account: crate::members::MemberAccount) {
         self.extras().accounts_held.insert(account.id, account);
     }
@@ -1059,6 +1065,33 @@ impl crate::extra::FedAdminRepo for MemoryStore {
     }
 }
 impl crate::extra::MemberStore for MemoryStore {
+    async fn latest_manifest(
+        &self,
+        vault: Owner,
+    ) -> Result<Option<kemlock_domain::manifest::SignedManifest>, StoreError> {
+        Ok(self.extras().manifests.get(&vault).cloned())
+    }
+
+    async fn signer_bundle(&self, user: UserId) -> Result<Option<Vec<u8>>, StoreError> {
+        Ok(self.extras().signer_bundles.get(&user).cloned())
+    }
+
+    async fn keep_manifest(
+        &self,
+        manifest: &kemlock_domain::manifest::SignedManifest,
+    ) -> Result<bool, StoreError> {
+        let mut extras = self.extras();
+        if extras
+            .manifests
+            .get(&manifest.owner)
+            .is_some_and(|held| held.counter >= manifest.counter)
+        {
+            return Ok(false);
+        }
+        extras.manifests.insert(manifest.owner, manifest.clone());
+        Ok(true)
+    }
+
     async fn member_ids(&self, vault: Owner) -> Result<Vec<UserId>, StoreError> {
         Ok(self
             .extras()

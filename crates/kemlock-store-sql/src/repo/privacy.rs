@@ -22,9 +22,10 @@ use crate::tables::federation_wiring::{
     federation_erasures, peer_blob_cursors, replicated_accounts, vault_offers, vault_rank_pins,
 };
 use crate::tables::items;
-use crate::tables::items::owner_parts;
+use crate::tables::items::{owner_from, owner_parts};
 use crate::tables::pending_erasures;
 use crate::tables::settings;
+use crate::tables::signed_manifests;
 use crate::tables::sign_in_log;
 use crate::tables::space_recovery;
 use crate::tables::space_report_meta;
@@ -308,6 +309,11 @@ pub(super) async fn delete_owner_data(
     attachments::Entity::delete_many()
         .filter(attachments::Column::OwnerType.eq(owner_type))
         .filter(attachments::Column::OwnerId.eq(owner_id))
+        .exec(txn)
+        .await
+        .store()?;
+
+    signed_manifests::Entity::delete_by_id(owner_from(owner_type, owner_id)?.to_string())
         .exec(txn)
         .await
         .store()?;

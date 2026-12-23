@@ -727,6 +727,18 @@ the whole limit, so a replica answers 503 (`send-home-unavailable`, with the hom
 with no limit is opened at any server that holds it. Its deletion and expiry dates apply everywhere.
 
 
+**Signed manifests.** The latest signed manifest of a vault's items (`docs/crypto.md`, "Signed
+manifest") travels between the servers that hold it, so a device that fails over still finds the one
+it has seen. After a server has pulled a vault's items from a peer it sends `Manifest` (request type
+18: `{0: 18, 1: vault, 2: the counter held here}`), and the peer answers with type 114: `{0: 114,
+1: vault, 2: the version vector the peer held when it answered, 3: signer user id, 4: manifest bytes,
+5: signature}`, the last three empty when its counter is not higher. The receiver keeps it only when
+it has pulled everything in that vector, the signer is an account of the vault held here, the
+signature verifies under that account's published bundle, the manifest is this vault's, and the
+counter is above the held one by at most 2^32. The highest counter wins, so one stored at a replica
+reaches the home the same way. `Manifest` is asked only of a peer whose descriptor lists
+`x-kemlock-manifests1`; an older server gets none and gives none.
+
 **Member accounts.** The home publishes one home record of kind `member-account` per member of the
 vault (for a personal vault, its account; for a space, its confirmed members) whenever the account
 changes. The payload is deterministic CBOR (`kemlock-federation`, `members.rs`): the user id, email,

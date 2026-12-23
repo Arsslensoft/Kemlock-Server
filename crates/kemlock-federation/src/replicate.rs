@@ -696,6 +696,10 @@ impl<S: FedStore> Replica<S> {
                     self.serve_sends(peer, *vault, *after, *limit).await?,
                 ))
             }
+            Request::Manifest { vault, have } => {
+                self.authorize(peer, *vault).await?;
+                Ok(answer(self.serve_manifest(*vault, *have).await?))
+            }
         }
     }
 

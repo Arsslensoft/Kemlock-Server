@@ -11,6 +11,7 @@ use crate::members::MemberAccount;
 use crate::message::OfferState;
 use crate::ports::Peer;
 use kemlock_app::ports::StoreError;
+use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::{Attachment, AttachmentId, BlobId, ItemId, Owner, ServerId, UserId};
 use std::future::{Future, ready};
 
@@ -236,6 +237,29 @@ pub trait MemberStore: Send + Sync {
     /// its confirmed members.
     fn member_ids(&self, _vault: Owner) -> impl Future<Output = R<Vec<UserId>>> + Send {
         ready(Ok(Vec::new()))
+    }
+
+    /// The latest signed manifest of `vault` held here.
+    fn latest_manifest(
+        &self,
+        _vault: Owner,
+    ) -> impl Future<Output = R<Option<SignedManifest>>> + Send {
+        ready(Ok(None))
+    }
+
+    /// The published key bundle of the account `user` held here, which a manifest it signed is
+    /// checked under.
+    fn signer_bundle(&self, _user: UserId) -> impl Future<Output = R<Option<Vec<u8>>>> + Send {
+        ready(Ok(None))
+    }
+
+    /// Stores a manifest another server held, already checked, when its counter is above the
+    /// stored one.
+    fn keep_manifest(
+        &self,
+        _manifest: &SignedManifest,
+    ) -> impl Future<Output = R<bool>> + Send {
+        ready(Ok(false))
     }
 
     /// The accounts that may have written an item of `vault`: its members, and those who were (a

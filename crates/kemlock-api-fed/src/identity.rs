@@ -483,6 +483,7 @@ fn advertising_identity(
         kemlock_federation::sendsync::SENDS_CAPABILITY,
         kemlock_federation::writes::SIGNED_WRITES_CAPABILITY,
         kemlock_federation::writes::PAST_BUNDLES_CAPABILITY,
+        kemlock_federation::manifests::MANIFESTS_CAPABILITY,
     ];
     if signing.suite() == SigSuite::Sig2 {
         extras.push(kemlock_federation::suite::SIG2_CAPABILITY);

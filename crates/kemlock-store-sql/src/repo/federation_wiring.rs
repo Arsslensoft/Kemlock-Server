@@ -19,8 +19,10 @@ use crate::tables::federation_wiring::{
 };
 use crate::tables::items::{owner_from, owner_parts};
 use crate::tables::settings;
+use kemlock_app::manifests::ManifestRepo;
 use kemlock_app::ports::{DeviceRepo, Event, StoreError, UserRepo};
 use kemlock_app::spaces::SpaceRepo;
+use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::spaces::MemberState;
 use kemlock_domain::{
     Attachment, AttachmentId, BlobId, Device, DeviceId, Email, ItemId, Owner, Role, ServerId, User,
@@ -518,6 +520,21 @@ fn user_of(account: &MemberAccount, existing: Option<&User>) -> Result<User, Sto
 }
 
 impl MemberStore for SqlStore {
+    async fn latest_manifest(&self, vault: Owner) -> Result<Option<SignedManifest>, StoreError> {
+        ManifestRepo::manifest(self, vault).await
+    }
+
+    async fn signer_bundle(&self, user: UserId) -> Result<Option<Vec<u8>>, StoreError> {
+        Ok(UserRepo::by_id(self, user)
+            .await?
+            .map(|account| account.public_bundle)
+            .filter(|bundle| !bundle.is_empty()))
+    }
+
+    async fn keep_manifest(&self, manifest: &SignedManifest) -> Result<bool, StoreError> {
+        ManifestRepo::put_manifest(self, manifest).await
+    }
+
     async fn member_ids(&self, vault: Owner) -> Result<Vec<UserId>, StoreError> {
         match vault {
             Owner::User(user) => Ok(UserRepo::by_id(self, user)

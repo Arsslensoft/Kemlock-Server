@@ -52,6 +52,7 @@ pub mod identity;
 pub mod insight;
 pub mod job;
 pub mod keyrecs;
+pub mod manifests;
 pub mod members;
 pub mod memory;
 pub mod message;
