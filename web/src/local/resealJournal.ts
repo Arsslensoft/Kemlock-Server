@@ -118,6 +118,11 @@ export function createResealJournal(factory: () => IDBFactory | undefined) {
   return {
     forget,
 
+    /** Whether something is kept that `finish` has still to write. */
+    async pending(account: string): Promise<boolean> {
+      return (await load(account)) !== null;
+    },
+
     /** The keys the browser is on (`./gate`), kept in the clear beside the journal. */
     async marked(account: string): Promise<KeyMark | undefined> {
       const idb = factory();

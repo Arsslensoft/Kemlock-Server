@@ -362,12 +362,29 @@ export async function sendKept(env: RestoreEnv): Promise<RestoreResult> {
   return { ...result, left };
 }
 
+/**
+ * `list`, read once for each owner: a run asks for every copy, and each read fetches the whole list.
+ * A read that fails is not kept.
+ */
+function readOnce(list: RestoreEnv['list']): RestoreEnv['list'] {
+  if (!list) return undefined;
+  const reads = new Map<string, Promise<readonly ManifestEntry[] | null>>();
+  return (owner) => {
+    let read = reads.get(owner);
+    if (!read) {
+      reads.set(owner, (read = list(owner)));
+      read.catch(() => reads.delete(owner));
+    }
+    return read;
+  };
+}
+
 /** Whether the signed list names `entry`'s item at the revision this browser has of it, or above. */
-async function inList(env: Pick<RestoreEnv, 'list' | 'store'>, entry: Unsent): Promise<boolean> {
-  if (!env.list) return true;
-  const entries = await env.list(entry.owner).catch(() => null);
+async function inList(store: VaultStore, list: RestoreEnv['list'], entry: Unsent): Promise<boolean> {
+  if (!list) return true;
+  const entries = await list(entry.owner).catch(() => null);
   const named = entries?.find((candidate) => candidate.id === entry.id);
-  return named !== undefined && !named.deleted && named.revision >= (env.store.items.get(entry.id)?.revision ?? 1);
+  return named !== undefined && !named.deleted && named.revision >= (store.items.get(entry.id)?.revision ?? 1);
 }
 
 /**
@@ -381,8 +398,10 @@ async function awaitingList(env: RestoreEnv, written: Unsent[], left: Unsent[]):
   for (const owner of new Set(written.map((entry) => entry.owner))) {
     if (!asked.has(owner)) await env.publish?.(owner)?.catch(() => undefined);
   }
+  // Read anew: publishing changed them.
+  const list = readOnce(env.list);
   const out: Unsent[] = [];
-  for (const entry of written) if (!(await inList(env, entry))) out.push({ ...entry, unlisted: true });
+  for (const entry of written) if (!(await inList(env.store, list, entry))) out.push({ ...entry, unlisted: true });
   return out;
 }
 
@@ -456,10 +475,11 @@ export async function sendUnsent(
     !entry.deleted && entry.kind !== SETTINGS_KIND && (entry.otherSent || had.has(keyOf(entry)));
   // What a run cut short leaves, each older copy marked before the newer one is forgotten.
   const rest = (index: number) => entries.slice(index).map((entry) => (older(entry) ? beside(entry) : entry));
+  const listedNow = readOnce(list);
   // What the signed list says against writing an item at `revision`.
   const against = async (entry: Unsent, revision: number): Promise<'newer' | 'deleted' | 'unreadable' | undefined> => {
-    if (!list) return undefined;
-    const entries = await list(entry.owner);
+    if (!listedNow) return undefined;
+    const entries = await listedNow(entry.owner);
     if (!entries) return 'unreadable';
     const named = entries.find((candidate) => candidate.id === entry.id);
     if (!named) return undefined;
@@ -676,6 +696,7 @@ export async function dropConfirmed(
   if (store.epoch !== epoch || store.cursor === undefined) return;
   const done = new Set<string>();
   const offer: Unsent[] = [];
+  const list = readOnce(env.list);
   // The newest copy put by, per item, that the server has.
   const had = new Map<string, Unsent>();
   for (const entry of undecided) {
@@ -690,7 +711,7 @@ export async function dropConfirmed(
     const here = served?.owner === entry.owner ? served : undefined;
     if (here && here.collectionId === entry.collectionId && covers(here.data, entry)) {
       // One sent from here is let go of once the signed list names it.
-      if (!entry.unlisted || (await inList(env, entry))) done.add(signatureOf(entry));
+      if (!entry.unlisted || (await inList(store, list, entry))) done.add(signatureOf(entry));
       continue;
     }
     const newest = had.get(keyOf(entry));

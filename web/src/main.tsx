@@ -2,7 +2,8 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Root } from '@/app/Root';
-import { keepRootSealed, restoreSession } from '@/app/persistence';
+import { wireKeys } from '@/app/keyWiring';
+import { restoreSession } from '@/app/persistence';
 import { createAppRouter } from '@/app/router';
 import { forgetEndedSession, lockVault, signOut } from '@/app/actions';
 import { startAutoLock } from '@/app/autoLock';
@@ -19,9 +20,6 @@ import { claimTabKey, keepTabKeyAlive, purgeClosedTabKeys } from '@/app/tabKey';
 import { vaultCrypto } from '@/crypto-port';
 import { I18nProvider } from '@/i18n';
 import { installImportWorker } from '@/import/install';
-import { decodeB64 } from '@/lib/b64url';
-import { localReady, resealAgain, setKeyWatch, setResealFinisher } from '@/local/gate';
-import { resealJournal } from '@/local/resealJournal';
 import './styles/index.css';
 
 // Before anything can read the address: an invitation link's token leaves it (features/invite).
@@ -47,36 +45,17 @@ const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root');
 
 const persistence = { session, api, crypto: vaultCrypto, claimTab: claimTabKey };
-keepRootSealed(persistence);
-// A key replacement that a reload or a lock cut short is finished as the vault opens again, before
-// anything reads what this browser keeps sealed (`local/gate.ts`).
-setResealFinisher(async (account) => (await import('@/local/finishReseal')).finishReseal(account));
-// A tab left with the keys from before a replacement locks, and touches nothing kept (`local/gate.ts`).
-setKeyWatch({
-  held: () => vaultCrypto.ownKeyVersion(),
-  identify: () => vaultCrypto.ownFingerprint(),
-  served: async () => {
-    const keys = await api.accountKeys();
-    return { version: keys.keyVersion, id: await vaultCrypto.fingerprint(decodeB64(keys.publicBundle)) };
-  },
-  marked: (account) => resealJournal.marked(account),
-  mark: (account, keys) => resealJournal.setMarked(account, keys),
+// Seals the reload copy of the root key at each unlock, and sets up what stands before this
+// browser's sealed stores (`app/keyWiring.ts`).
+wireKeys({
+  ...persistence,
   behind: () => {
     if (session.getState().status !== 'unlocked') return;
     const next = router.state.location.href;
     void lockVault().then(() => router.navigate({ to: '/unlock', search: { next } }));
   },
 });
-let status = session.getState().status;
-session.subscribe(() => {
-  const now = session.getState();
-  const opened = now.status === 'unlocked' && status !== 'unlocked';
-  status = now.status;
-  const account = now.userId;
-  if (!opened || !account) return;
-  resealAgain();
-  void localReady(account).catch(() => undefined);
-});
+
 // A reload keeps the person signed in and the vault open. The route guards read the session
 // synchronously, so the router waits for this (a spinner shows meanwhile, and a server that does not
 // answer is given up on after a few seconds); on any failure the vault is just shut.

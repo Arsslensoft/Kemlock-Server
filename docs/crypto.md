@@ -3470,7 +3470,12 @@ restore loses nothing; where the browser's storage takes nothing, the person is 
 on. An owner's entries are sent only once the person has said its server was restored, and each
 stays until the server has it and a stored signed list names it. A copy written back pins the
 item's floor to the very revision written. None is written below what the signed list names, or
-while that list is refused: the person keeps it as a new item. Of two copies of one item the one
+while that list is refused: the person keeps it as a new item. The pinned floor no longer refuses
+what lies between it and the revision seen before, so a server that kept an earlier signed copy of
+the item can serve it over the one written back, and it is taken in as newer. What comes back that
+way is one of the person's own earlier versions. The signed list can't tell it from an edit made
+since the write, and the web vault keeps no second floor at the old revision, which would hold such
+an edit as an older copy until a list named it. Of two copies of one item the one
 edited last is sent and the others stay listed (by revision where an edit time is missing), and the
 settings item is merged field by field with what is served. Entries of an owner nothing was said of are dropped only once the
 server is seen to have them: the very copy, or a newer or deleted one where the owner's signed list

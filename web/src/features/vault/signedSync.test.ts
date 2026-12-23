@@ -12,7 +12,7 @@ import { decodeB64, encodeB64, utf8 } from '@/lib/b64url';
 import { TOMBSTONE_HASH, ciphertextHash } from '@/manifest/format';
 import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
 import { type SignedFloor, memoryFloorStore, parseFloor } from '@/spaces/anchors';
-import { type VaultDeps, VaultStore, syncVault } from './vault';
+import { type VaultDeps, VaultStore, forgetFloor, pinFloor, syncVault } from './vault';
 
 const ACCOUNT = '99999999-9999-4999-8999-999999999999';
 const OWN = `user:${ACCOUNT}`;
@@ -351,6 +351,54 @@ describe('syncing with write signatures', () => {
     await syncVault(deps, store);
     expect(store.items.get(A)?.revision).toBe(1);
     expect(served).toHaveBeenCalledWith(expect.anything(), true, undefined);
+  });
+});
+
+describe('a floor changed while the kept one could not be read', () => {
+  async function unread() {
+    const kept = memoryFloorStore();
+    await kept.save(ACCOUNT, OWN, { [A]: { revision: 7 }, [B]: { revision: 3 } });
+    let broken = true;
+    const run = setup({
+      load: async (account, owner) => {
+        if (broken) throw new Error('indexeddb');
+        return kept.load(account, owner);
+      },
+      save: kept.save,
+    });
+    return { ...run, kept, mend: () => void (broken = false) };
+  }
+
+  it('is not put back by the next good read where it was pinned', async () => {
+    const run = await unread();
+    const written = await signedItem(crypto, await sealed(A, 1));
+    await pinFloor(run.deps, run.store, written);
+    run.mend();
+    await run.sync(written);
+    expect(run.store.items.get(A)?.revision).toBe(1);
+    expect(run.store.held.has(A)).toBe(false);
+    const saved = await run.kept.load(ACCOUNT, OWN);
+    expect(saved[A]?.revision).toBe(1);
+    // What nothing here touched is as it was.
+    expect(saved[B]?.revision).toBe(3);
+  });
+
+  it('nor where it was dropped', async () => {
+    const run = await unread();
+    await forgetFloor(run.deps, run.store, OWN, A);
+    run.mend();
+    await run.sync(await signedItem(crypto, await sealed(A, 1)));
+    expect(run.store.items.get(A)?.revision).toBe(1);
+  });
+
+  it('nor over what a restored server served', async () => {
+    const run = await unread();
+    run.store.restoring.add(OWN);
+    await run.sync(await signedItem(crypto, await sealed(A, 2)));
+    run.store.restoring.clear();
+    run.mend();
+    await run.sync(await signedItem(crypto, await sealed(B, 3)));
+    expect((await run.kept.load(ACCOUNT, OWN))[A]?.revision).toBe(2);
   });
 });
 

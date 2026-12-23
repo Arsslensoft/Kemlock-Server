@@ -132,6 +132,11 @@ export class VaultStore {
   readonly dirtyFloors = new Set<string>();
   /** Owners whose kept floor couldn't be read: asked again, and not saved over meanwhile. */
   readonly unreadFloors = new Set<string>();
+  /**
+   * Per such owner, by item id, what was pinned, dropped or read back from a restored server
+   * meanwhile: a kept entry above the revision noted here is older news than that.
+   */
+  readonly outranked = new Map<string, Map<string, number>>();
   /** By item id, the newest revision served that is held aside. */
   readonly held = new Map<string, HeldRevision>();
   /**
@@ -180,6 +185,7 @@ export class VaultStore {
     this.floors.clear();
     this.dirtyFloors.clear();
     this.unreadFloors.clear();
+    this.outranked.clear();
     this.held.clear();
     this.unopened.clear();
     this.deletedServed.clear();
@@ -461,15 +467,32 @@ async function floorOf(deps: VaultDeps, store: VaultStore, owner: string): Promi
   // A store that was reset meanwhile can't be read: that floor is not the next session's.
   if (store.epoch !== epoch) return new Map(Object.entries(kept ?? {}));
   const floor = store.floors.get(owner) ?? new Map<string, FloorEntry>();
+  const outranked = store.outranked.get(owner);
   for (const [id, entry] of Object.entries(kept ?? {})) {
+    if (entry.revision > (outranked?.get(id) ?? Infinity)) continue;
     const seen = floor.get(id);
     if (!seen || seen.revision < entry.revision) floor.set(id, entry);
   }
   store.floors.set(owner, floor);
-  if (kept) store.unreadFloors.delete(owner);
-  else store.unreadFloors.add(owner);
+  if (kept) {
+    store.unreadFloors.delete(owner);
+    store.outranked.delete(owner);
+  } else {
+    store.unreadFloors.add(owner);
+  }
   if (floor.size > 0) store.signedOwners.add(owner);
   return floor;
+}
+
+/**
+ * Where the owner's kept floor is still unread, notes that its entry for `id` above `revision` is
+ * not to come back over what this session does now.
+ */
+function outrank(store: VaultStore, owner: string, id: string, revision: number): void {
+  if (!store.unreadFloors.has(owner)) return;
+  let ids = store.outranked.get(owner);
+  if (!ids) store.outranked.set(owner, (ids = new Map()));
+  ids.set(id, Math.min(revision, ids.get(id) ?? Infinity));
 }
 
 /** Keeps the floors that changed. Never throws: a failure only means less is remembered. */
@@ -711,9 +734,12 @@ async function judgeServed(deps: VaultDeps, store: VaultStore, dto: ItemDto): Pr
   if (aside && aside.dto.revision <= dto.revision) store.held.delete(dto.id);
   const floor = await floorOf(deps, store, dto.owner);
   if (stale()) return;
-  if (store.restoring.has(dto.owner) && (floor.get(dto.id)?.revision ?? 0) > dto.revision) {
-    floor.delete(dto.id);
-    store.dirtyFloors.add(dto.owner);
+  if (store.restoring.has(dto.owner)) {
+    outrank(store, dto.owner, dto.id, dto.revision);
+    if ((floor.get(dto.id)?.revision ?? 0) > dto.revision) {
+      floor.delete(dto.id);
+      store.dirtyFloors.add(dto.owner);
+    }
   }
   // Where the copy accepted before sits: the writer of this one must have edit there as well.
   let verdict = await deps.writes?.verdict(dto, current?.collectionId ?? floor.get(dto.id)?.collection);
@@ -1365,6 +1391,7 @@ export async function pinFloor(deps: VaultDeps, store: VaultStore, dto: ItemDto)
   const hash = await dtoHash(dto);
   const floor = await floorOf(deps, store, dto.owner);
   if (store.epoch !== epoch) return;
+  outrank(store, dto.owner, dto.id, 0);
   floor.set(dto.id, floorEntry(dto, hash));
   store.signedOwners.add(dto.owner);
   store.dirtyFloors.add(dto.owner);
@@ -1374,6 +1401,7 @@ export async function pinFloor(deps: VaultDeps, store: VaultStore, dto: ItemDto)
 /** Drops what is remembered of an item that is about to be written anew. */
 export async function forgetFloor(deps: VaultDeps, store: VaultStore, owner: string, id: string): Promise<void> {
   const floor = await floorOf(deps, store, owner);
+  outrank(store, owner, id, 0);
   if (!floor.delete(id)) return;
   store.dirtyFloors.add(owner);
   await keepFloors(deps, store);

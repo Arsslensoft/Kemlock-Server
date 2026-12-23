@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { CryptoError } from '@/crypto/types';
-import { setResealFinisher } from '@/local/gate';
+import { OtherAccountError, setKeyWatch, setResealFinisher } from '@/local/gate';
 import { registerLocalStore } from '@/local/registry';
 import { createResealJournal } from '@/local/resealJournal';
 import {
@@ -334,6 +334,37 @@ describe('what this browser keeps across a rotation of the root key', () => {
   });
 });
 
+describe('an account signed in while a value is read', () => {
+  it('drops nothing of the one before', async () => {
+    const { factory, stores } = fakeIndexedDb();
+    const worker = keyed();
+    const { anchors } = indexedDbStores(worker, factory);
+    await anchors.save(A, SPACE, at(3));
+    const kept = JSON.stringify([...stores.anchors]);
+    // The other's keys are in the worker once the value is read: neither it nor the canary opens.
+    let other = false;
+    setKeyWatch({
+      held: async () => {
+        if (other) throw new OtherAccountError();
+        return 1;
+      },
+      marked: async () => undefined,
+      mark: async () => undefined,
+      behind: () => undefined,
+    });
+    worker.openLocal = async () => {
+      other = true;
+      throw new CryptoError('invalid');
+    };
+    try {
+      await expect(anchors.load(A, SPACE)).rejects.toBeInstanceOf(OtherAccountError);
+      expect(JSON.stringify([...stores.anchors])).toBe(kept);
+    } finally {
+      setKeyWatch(undefined);
+    }
+  });
+});
+
 describe('a rotation cut short by a reload', () => {
   it('is finished before anything reads what this browser keeps', async () => {
     const { factory, stores } = fakeIndexedDb();
@@ -352,7 +383,9 @@ describe('a rotation cut short by a reload', () => {
     const journal = createResealJournal(() => factory);
     await journal.prepare(A, async (label, sealed) => `2|${label}|${await worker.openLocal(label, sealed)}`);
     worker.epoch = 2;
-    setResealFinisher((account) => journal.finish(account, (label, sealed) => worker.openLocal(label, sealed)));
+    setResealFinisher(async (account) => () =>
+      journal.finish(account, (label, sealed) => worker.openLocal(label, sealed)),
+    );
     try {
       expect(await anchors.load(A, SPACE)).toEqual(at(3));
       expect(await pins.load(A, B)).toBe('12345 67890');
