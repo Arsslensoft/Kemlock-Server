@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import { renderWithIntl } from '@/test/render';
-import Invite from './Invite';
+import Invite, { SignUp } from './Invite';
 import { forgetInviteToken, heldInviteToken, takeInviteToken } from './token';
 
 const mocks = vi.hoisted(() => ({
@@ -145,5 +145,18 @@ describe('the invitation page', () => {
     open();
     expect(await screen.findByText(/Another tab of this browser is signed in/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Make my account' })).toBeInTheDocument();
+  });
+});
+
+describe('the sign-up page', () => {
+  it('makes an account with no invitation token', async () => {
+    renderWithIntl(<SignUp />);
+    const user = userEvent.setup({ delay: null });
+    await user.type(screen.getByLabelText('Email'), 'ada@example.co');
+    await user.type(screen.getByLabelText('Master password', { selector: 'input' }), 'correct horse battery');
+    await user.type(screen.getByLabelText('Type it again', { selector: 'input' }), 'correct horse battery');
+    await user.click(screen.getByRole('button', { name: 'Make my account' }));
+    expect(await screen.findByRole('heading', { name: 'Your account is ready' })).toBeInTheDocument();
+    expect(mocks.register.mock.calls[0]?.[1]).not.toHaveProperty('inviteToken');
   });
 });

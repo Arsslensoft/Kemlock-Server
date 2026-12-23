@@ -136,6 +136,18 @@ const invite = createRoute({
   component: lazyRouteComponent(() => import('@/features/invite/Invite')),
 });
 
+/** An account with no invitation, only while the server takes sign-ups. */
+const signUp = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/sign-up',
+  beforeLoad: ({ context }) => {
+    if (!context.config.signupsAllowed) {
+      throw redirect({ to: '/sign-in' });
+    }
+  },
+  component: lazyRouteComponent(() => import('@/features/invite/Invite'), 'SignUp'),
+});
+
 // ---- First-run setup ----------------------------------------------------------------------
 
 /** Steps after the admin account exists need that admin signed in with the vault open. */
@@ -438,6 +450,7 @@ const routeTree = rootRoute.addChildren([
   about,
   confirmEmail,
   invite,
+  signUp,
   setupCode,
   setupAdmin,
   setupTwoStep,

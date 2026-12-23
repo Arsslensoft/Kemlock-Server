@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { getRouteApi, useNavigate, useRouter } from '@tanstack/react-router';
+import { Link, getRouteApi, useNavigate, useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { createDevicesApi } from '@/api/devices';
@@ -126,6 +126,7 @@ export default function SignIn() {
   const navigate = useNavigate();
   const router = useRouter();
   const { next } = route.useSearch();
+  const { config } = route.useRouteContext();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ReturnType<typeof describeError>>();
   const [offered, setOffered] = useState<{ email: string; methods: string[]; provider?: string }>();
@@ -228,6 +229,11 @@ export default function SignIn() {
             onPassword={() => void navigate({ to: '/sign-in/password', search: { email: offered.email, next } })}
           />
         </div>
+      ) : null}
+      {config.signupsAllowed ? (
+        <p className="hint">
+          <Link to="/sign-up">{t('signIn.create')}</Link>
+        </p>
       ) : null}
       <p className="hint">{t('signIn.footer')}</p>
     </AuthPage>

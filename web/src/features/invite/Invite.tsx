@@ -1,7 +1,7 @@
 // Where an invitation link lands (crates/kemlock-app/src/admin/users.rs, `link`): the person makes
 // the account the invitation is for, here in the browser, and is signed in. The token was taken out
 // of the address before the app started (token.ts); it goes to the two register calls and nowhere
-// else.
+// else. With sign-ups open the same page, at /sign-up, makes an account with no invitation.
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
@@ -31,10 +31,10 @@ type Outcome =
   | { status: 'check-mail'; email: string }
   | { status: 'sign-in'; message?: Described | undefined };
 
-function describeRefusal(error: unknown): Described {
+function describeRefusal(error: unknown, open: boolean): Described {
   // The server does not say which it was: used, expired, another address, or no invitation at all
   // (crates/kemlock-app/src/admin/invites.rs).
-  if (isApiError(error, 'forbidden')) return { id: 'invite.refused' };
+  if (isApiError(error, 'forbidden')) return { id: open ? 'signUp.refused' : 'invite.refused' };
   if (isApiError(error, 'already-exists')) return { id: 'invite.exists' };
   return describeError(error);
 }
@@ -64,10 +64,12 @@ async function signInNew(email: string, registered: Registered): Promise<Outcome
 }
 
 function InviteForm({
+  open,
   onSubmit,
   pending,
   error,
 }: {
+  open: boolean;
   onSubmit: (values: InviteValues) => void;
   pending: boolean;
   error: Described | undefined;
@@ -83,7 +85,7 @@ function InviteForm({
       <Field
         control={control}
         name="email"
-        label={t('invite.email')}
+        label={t(open ? 'field.email' : 'invite.email')}
         type="email"
         autoComplete="username"
         maxLength={254}
@@ -124,8 +126,17 @@ function InviteForm({
 }
 
 export default function Invite() {
+  return <MakeAccount open={false} />;
+}
+
+/** The page at /sign-up, which the router shows only while the server takes sign-ups. */
+export function SignUp() {
+  return <MakeAccount open />;
+}
+
+function MakeAccount({ open }: { open: boolean }) {
   const t = useT();
-  const [token] = useState(heldInviteToken);
+  const [token] = useState(() => (open ? undefined : heldInviteToken()));
   // As the page opened: the sign-in this page makes must not turn it into "already signed in".
   const [signedInAs] = useState(() => {
     const { status, email } = session.getState();
@@ -147,7 +158,7 @@ export default function Invite() {
   }, []);
 
   async function make(values: InviteValues) {
-    if (!token) return;
+    if (!open && !token) return;
     setPending(true);
     setError(undefined);
     const email = values.email.trim();
@@ -156,10 +167,15 @@ export default function Invite() {
       try {
         registered = await registerAccount(
           { api, crypto: vaultCrypto },
-          { email, name: values.name.trim(), password: values.password, inviteToken: token },
+          {
+            email,
+            name: values.name.trim(),
+            password: values.password,
+            ...(token ? { inviteToken: token } : {}),
+          },
         );
       } catch (caught) {
-        setError(describeRefusal(caught));
+        setError(describeRefusal(caught, open));
         return;
       }
       forgetInviteToken();
@@ -228,7 +244,7 @@ export default function Invite() {
         </Link>
       </>
     );
-  } else if (!token) {
+  } else if (!open && !token) {
     body = (
       <>
         <Notice tone="error">
@@ -240,14 +256,14 @@ export default function Invite() {
   } else {
     body = (
       <>
-        <p className="lede">{t('invite.lede')}</p>
+        <p className="lede">{t(open ? 'signUp.lede' : 'invite.lede')}</p>
         {otherTab ? (
           <Notice>
             <p>{t('invite.otherTab')}</p>
           </Notice>
         ) : null}
-        <InviteForm onSubmit={(values) => void make(values)} pending={pending} error={error} />
-        <p className="hint">{t('invite.app')}</p>
+        <InviteForm open={open} onSubmit={(values) => void make(values)} pending={pending} error={error} />
+        {open ? null : <p className="hint">{t('invite.app')}</p>}
         <p className="hint">
           <Link to="/sign-in">{t('invite.have')}</Link>
         </p>

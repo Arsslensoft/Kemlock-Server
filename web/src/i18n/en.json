@@ -308,6 +308,9 @@
   "sso.domainNotVerified": "Your email address's domain has not been verified on this server, so single sign-on cannot sign you in. Ask your administrator.",
   "sso.linkingOff": "An account with your email address is already here, and this server does not link single sign-on to it. Sign in with your master password.",
   "sso.noAccount": "There is no account for you on this server, and it does not make one from single sign-on. Ask your administrator for an invitation.",
+  "signIn.create": "Create an account",
+  "signUp.lede": "Your keys are made here, in this browser: the master password never leaves it.",
+  "signUp.refused": "This server didn't take that address for a new account. Ask your administrator for an invitation.",
   "signIn.footer": "Your master password unlocks your vault in this browser. The server never receives it.",
   "signIn.opening": "Opening your vault",
 
