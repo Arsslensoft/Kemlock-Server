@@ -134,6 +134,8 @@ pub struct Counts {
     /// signature, an unsigned change for a signed-only owner, a rollback) will be refused again, so
     /// a pull that left only those has nothing to compare.
     pub retry: usize,
+    /// Of the refused, the ones no key this server holds verifies: the admin is told of them.
+    pub unverified: usize,
 }
 
 impl Counts {
@@ -143,6 +145,7 @@ impl Counts {
         self.duplicates += other.duplicates;
         self.refused += other.refused;
         self.retry += other.retry;
+        self.unverified += other.unverified;
     }
 }
 
@@ -928,6 +931,7 @@ impl<S: FedStore> Replica<S> {
                 Ok(record) => record,
                 Err(retry) => {
                     counts.refused += 1;
+                    counts.unverified += 1;
                     counts.retry += usize::from(retry);
                     continue;
                 }

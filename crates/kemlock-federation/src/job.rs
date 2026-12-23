@@ -115,6 +115,8 @@ pub struct VaultStatus {
     pub events_pulled: usize,
     /// Items that got duplicate tags from the peer, where server matching is on.
     pub tags_pulled: usize,
+    /// Items of the vault the peer gave that no key held here verifies, as last found.
+    pub unverified: usize,
     /// Hash trees were compared this run, and matched.
     pub in_step: Option<bool>,
     /// Why the vault wasn't (fully) synced, if it wasn't.
@@ -139,6 +141,7 @@ impl VaultStatus {
             sends_copied: 0,
             events_pulled: 0,
             tags_pulled: 0,
+            unverified: 0,
             in_step: None,
             note: None,
             active: true,
@@ -230,6 +233,8 @@ struct RunnerState {
     peers: HashMap<ServerId, PeerStatus>,
     /// When each vault was last compared by hash tree with each peer, Unix seconds.
     reconciled: HashMap<(ServerId, Owner), u64>,
+    /// Items of a vault from a peer that no key verifies.
+    unverified: HashMap<(ServerId, Owner), usize>,
     /// The vector this server last told each peer it holds, per vault.
     told: HashMap<(ServerId, Owner), VersionVector>,
     /// Promotions already announced: (peer, vault, epoch).
@@ -439,6 +444,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         state.peers.remove(&peer);
         state.dirty.remove(&peer);
         state.reconciled.retain(|(p, _), _| *p != peer);
+        state.unverified.retain(|(p, _), _| *p != peer);
         state.told_keys.retain(|(p, _, _, _)| *p != peer);
         state.told.retain(|(p, _), _| *p != peer);
         state.health.remove(&peer);
@@ -686,6 +692,13 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             .into_iter()
             .map(|run| VaultStatus {
                 active: run.active,
+                // Found by a pull or a comparison, and true until a comparison says otherwise.
+                unverified: self
+                    .state()
+                    .unverified
+                    .get(&(peer.id, run.status.vault))
+                    .copied()
+                    .unwrap_or(0),
                 ..run.status
             })
             .collect();
@@ -986,6 +999,11 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             }
         };
         run.pull_retry = report.counts.retry;
+        if report.counts.unverified > 0 {
+            let mut state = self.state();
+            let held = state.unverified.entry((peer.id, owner)).or_insert(0);
+            *held = (*held).max(report.counts.unverified);
+        }
         if report.pages >= crate::message::MAX_PAGES_PER_VISIT {
             // Stopped at the page limit: the rest is taken at the next visit, soon.
             self.state().dirty.insert(peer.id);
@@ -1041,7 +1059,12 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             Ok(reconciled) => {
                 run.status.in_step = Some(reconciled.in_step);
                 run.push = !reconciled.to_push.is_empty();
-                self.state().reconciled.insert((peer.id, owner), now);
+                let mut state = self.state();
+                state.reconciled.insert((peer.id, owner), now);
+                // A comparison fetches everything that differs, so its count is the whole one.
+                state
+                    .unverified
+                    .insert((peer.id, owner), reconciled.fetched.unverified);
             }
             Err(e) if is_unknown_vault(&e) => self.vault_failed(peer, run, &e),
             Err(e @ (FedError::Refused(_) | FedError::Remote(_))) => {

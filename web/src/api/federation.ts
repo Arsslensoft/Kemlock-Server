@@ -64,6 +64,8 @@ export interface WireVaultStatus {
   tagsPulled: number;
   /** Hash trees were compared this run: `true` when they matched. */
   inStep: boolean | null;
+  /** Items the peer gave that no key held here verifies. */
+  unverified?: number;
   note: string | null;
 }
 
@@ -362,6 +364,7 @@ export function peerOf(peer: WirePeer, ownOperator: string): Peer {
     theySendLogs: peer.theySendLogs,
     signedWrites: peer.signedWrites,
     pastBundles: peer.pastBundles,
+    unverified: status?.vaults.reduce((sum, vault) => sum + (vault.unverified ?? 0), 0) ?? 0,
     mismatch: (status?.keyMismatch !== null && status?.keyMismatch !== undefined) || peer.health === 'key-mismatch',
   };
 }

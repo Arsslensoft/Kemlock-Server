@@ -73,6 +73,12 @@ describe('FederationView', () => {
     expect(screen.queryByText('Upgrade needed')).toBeNull();
   });
 
+  it('says how many of a peer’s items could not be checked, and nothing when all could', () => {
+    view({ ...OVERVIEW, peers: [peer({ unverified: 3 })] });
+    expect(screen.getByText('Items left out')).toBeInTheDocument();
+    expect(screen.getByText(/could not be checked, and are not here: 3\./)).toBeInTheDocument();
+  });
+
   it('says when a peer sends its logs and this server does not pull them', () => {
     view({ ...OVERVIEW, peers: [peer({ theySendLogs: true, pullLogs: false })] });
     expect(screen.getByText('It sends, but Pull is off here')).toBeInTheDocument();

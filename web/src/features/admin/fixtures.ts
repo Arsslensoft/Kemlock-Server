@@ -189,6 +189,7 @@ export function peer(patch: Partial<Peer> = {}): Peer {
     theySendLogs: false,
     signedWrites: true,
     pastBundles: true,
+    unverified: 0,
     mismatch: false,
     ...patch,
   };
