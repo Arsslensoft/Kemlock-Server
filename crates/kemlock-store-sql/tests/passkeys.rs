@@ -504,6 +504,21 @@ async fn a_passwordless_vault_keeps_something_that_opens_it(store: &SqlStore) {
         .await
         .expect("a copy");
 
+    // Said without writing, so a route can refuse before a proof is spent.
+    assert_eq!(
+        PasskeyRepo::check_vault_without_passkey(store, pwless.id, opener.id).await,
+        Err(StoreError::LastWayIn)
+    );
+    assert_eq!(
+        PasskeyRepo::check_vault_without_passkey(store, pwless.id, other.id).await,
+        Ok(())
+    );
+    // There is no kit to lose: the passkey's copy stays whatever becomes of one.
+    assert_eq!(
+        RecoveryKitRepo::check_vault_without_kit(store, pwless.id).await,
+        Ok(())
+    );
+
     // The only copy of the root key stays, though the other passkey would still sign in.
     assert_eq!(
         PasskeyRepo::delete_passkey(store, pwless.id, opener.id).await,

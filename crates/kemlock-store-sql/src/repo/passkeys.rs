@@ -64,6 +64,20 @@ pub(super) async fn keep_vault_open(
     Ok(())
 }
 
+/// [`keep_vault_open`] on its own, to say before a change what the change would be refused for.
+pub(super) async fn check_vault_stays_open(
+    store: &SqlStore,
+    user: UserId,
+    copy: Option<Uuid>,
+    kit: bool,
+) -> Result<(), StoreError> {
+    let txn = begin_locked(store, user).await?;
+    if let Some(account) = users::Entity::find_by_id(user.0).one(&txn).await.store()? {
+        keep_vault_open(&txn, &account, copy, kit).await?;
+    }
+    txn.commit().await.store()
+}
+
 impl SqlStore {
     /// Whether the account has this passkey. MySQL counts only changed rows for an update, so an
     /// update that changed nothing needs this to tell "same value" from "no such row".
@@ -79,6 +93,14 @@ impl SqlStore {
 }
 
 impl PasskeyRepo for SqlStore {
+    async fn check_vault_without_passkey(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> Result<(), StoreError> {
+        check_vault_stays_open(self, user, Some(id.0), false).await
+    }
+
     async fn passkeys_of(&self, user: UserId) -> Result<Vec<Passkey>, StoreError> {
         passkeys::Entity::find()
             .filter(passkeys::Column::UserId.eq(user.0))
