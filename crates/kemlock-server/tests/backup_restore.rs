@@ -424,8 +424,8 @@ async fn inspecting_an_archive_says_what_it_is_without_changing_anything() {
     assert!(error.contains("server.key"), "{error}");
 }
 
-/// An archive as v0.4.1 wrote it: its table list names `learned_keys`, which is no part of a
-/// snapshot now, with `learned` rows in its file. It has an attachment too.
+/// An archive as v0.4.1 wrote it: it holds `learned_keys` in the shape it had then, with `learned`
+/// rows in its file. It has an attachment too.
 async fn v0_4_1_archive(f: &Fixture, learned: u64) -> PathBuf {
     let layout = layout(&f.config).expect("a layout");
     let attachments = layout
@@ -445,6 +445,7 @@ async fn v0_4_1_archive(f: &Fixture, learned: u64) -> PathBuf {
         table.push_str("[\"00000000-0000-0000-0000-000000000001\"]\n");
     }
     std::fs::write(rows.join("learned_keys.jsonl"), table).expect("the old table");
+    snapshot.tables.retain(|t| t.name != "learned_keys");
     snapshot.tables.push(SnapshotTable {
         name: "learned_keys".to_owned(),
         columns: vec!["owner_id".to_owned()],
