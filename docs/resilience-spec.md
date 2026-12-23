@@ -150,7 +150,7 @@ Analogous to `opaqueSeen` in `km_signin.dart`:
   - *Option B (Device Approval):* Existing `kx1` device-approval flow can optionally transfer `secretKey` alongside `rootKey` inside the authenticated sealed box (or continue transferring `rootKey` directly without needing `secretKey` for that session).
 - **Emergency Sheet & Recovery Kit:**
   - On registration (or 2SKD enrolment), clients generate a printable/PDF **Emergency Sheet** containing the server URL, email, `KL1-...` Secret Key (text + QR), and space/guidance for the 2-of-3 Recovery Kit shares.
-  - The 2-of-3 **Recovery Kit** ([recovery_kit.rs](file:///var/home/arsslen/src/Kemlock/kemlock-server/crates/kemlock-api-kem/src/routes/recovery_kit.rs)) wraps `rootKey` directly and remains an independent unlock path if a user loses *either* their Master Password or their Secret Key. After recovering `rootKey` via the Recovery Kit (or Passkey PRF), the user can enrol a fresh password + Secret Key via `PUT /kem/v1/account/password`.
+  - The 2-of-3 **Recovery Kit** ([recovery_kit.rs](../crates/kemlock-api-kem/src/routes/recovery_kit.rs)) wraps `rootKey` directly and remains an independent unlock path if a user loses *either* their Master Password or their Secret Key. After recovering `rootKey` via the Recovery Kit (or Passkey PRF), the user can enrol a fresh password + Secret Key via `PUT /kem/v1/account/password`.
 
 ### 3.7 Enrolling / Rotating the Secret Key (Existing `v1` Accounts & Post-Compromise)
 
