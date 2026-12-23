@@ -6,6 +6,7 @@
 //! answers "nothing here", so a store that doesn't do a part (the in-memory fake) needs only an
 //! empty `impl`. `kemlock-store-sql` implements them all on `SqlStore`.
 
+use crate::home::VaultFederation;
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use crate::members::MemberAccount;
 use crate::message::OfferState;
@@ -146,6 +147,27 @@ pub trait FedAdminRepo: Send + Sync {
 
     fn offer(&self, _vault: Owner) -> impl Future<Output = R<Option<StoredOffer>>> + Send {
         ready(Ok(None))
+    }
+
+    /// Writes the vault as `vault` and its offer as `accepted`, in one, and only while the stored
+    /// offer is still `read`. False when it isn't.
+    fn accept_stored_offer(
+        &self,
+        read: &StoredOffer,
+        accepted: &StoredOffer,
+        vault: &VaultFederation,
+    ) -> impl Future<Output = R<bool>> + Send
+    where
+        Self: crate::ports::VaultRepo,
+    {
+        async move {
+            if self.offer(read.vault).await?.as_ref() != Some(read) {
+                return Ok(false);
+            }
+            self.put_vault(vault).await?;
+            self.put_offer(accepted).await?;
+            Ok(true)
+        }
     }
 
     fn list_offers(&self) -> impl Future<Output = R<Vec<StoredOffer>>> + Send {

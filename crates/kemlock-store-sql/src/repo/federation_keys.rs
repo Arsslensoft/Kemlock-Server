@@ -2,6 +2,8 @@
 //! peer.
 
 use crate::convert::{from_i64, to_i64};
+use super::federation::lock_meta;
+use super::federation_wiring::{trust_addresses_in, update_descriptor_in};
 use crate::error::StoreResult;
 use crate::store::SqlStore;
 use crate::tables::federation::peers;
@@ -17,7 +19,7 @@ use kemlock_federation::keyrecs::{
 use kemlock_federation::relay::{LearnedKey, OriginKeys};
 use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::Expr;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait};
 
 /// One address change as the domain has it.
 fn pending_of(row: peer_pending_addresses::Model) -> Result<PendingAddresses, StoreError> {
@@ -187,6 +189,39 @@ impl KeyStore for SqlStore {
             .into_iter()
             .map(pending_of)
             .collect()
+    }
+
+    async fn approve_pending_addresses(
+        &self,
+        pending: &PendingAddresses,
+    ) -> Result<bool, StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        lock_meta(&txn).await?;
+        let held = peer_pending_addresses::Entity::find_by_id(pending.peer.0)
+            .lock_exclusive()
+            .one(&txn)
+            .await
+            .store()?
+            .map(pending_of)
+            .transpose()?;
+        if held.as_ref() != Some(pending) {
+            return Ok(false);
+        }
+        update_descriptor_in(
+            &txn,
+            pending.peer,
+            &pending.operator,
+            &pending.addresses,
+            &pending.suites,
+        )
+        .await?;
+        trust_addresses_in(&txn, pending.peer, &pending.addresses).await?;
+        peer_pending_addresses::Entity::delete_by_id(pending.peer.0)
+            .exec(&txn)
+            .await
+            .store()?;
+        txn.commit().await.store()?;
+        Ok(true)
     }
 
     async fn clear_pending_addresses(&self, peer: ServerId) -> Result<(), StoreError> {

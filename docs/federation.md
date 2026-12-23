@@ -683,7 +683,10 @@ order the home sends under the same epoch; nothing is copied to a replica that h
 An offer of a personal vault whose account this server holds as a copy that came from another server
 is kept, but its admin can accept it only as a re-homing (`POST .../offers/{owner}/accept?rehome=true`):
 the account then follows the offering server, so one acceptance of what looks like a new vault can't
-hand a peer an account another peer owns.
+hand a peer an account another peer owns. While an offer waits for the admin, another server's
+offer of the same vault is not kept in its place (declining the first makes way). Accepting names
+what the admin read, `{home, epoch, replicas}` as `GET .../offers` gave them: the answer is 409 when
+the stored offer says something else by then.
 
 **Files.** `Blobs` pages through the ready attachments of a vault in attachment id order; a replica
 adds a row for each it lacks and, for a file of at most 50 MiB, fetches it with `Blob` requests of
@@ -898,8 +901,9 @@ one, with when it replaced it. A rotation that keeps the server's
 addresses takes the descriptor's operator and suites at once. One that **brings other addresses**
 does not: this server keeps dialling the addresses it knew, and the new addresses, operator and
 suites wait for its admin (`GET /admin/v1/federation/address-changes`; `POST` on
-`/admin/v1/federation/peers/{id}/address-change` follows the server, `DELETE` keeps the old
-addresses, both with a step-up token). The key that signed a rotation may be a stolen one, and the
+`/admin/v1/federation/peers/{id}/address-change` with `{addresses}`, the ones the admin read,
+follows the server and answers 409 when others wait by then; `DELETE` keeps the old addresses; both
+take a step-up token). The key that signed a rotation may be a stolen one, and the
 addresses decide where this server connects.
 
 A **revocation** is signed with `sig1("federation-key-revocation", body)` by the key it revokes. A

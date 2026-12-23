@@ -305,6 +305,34 @@ pub trait KeyStore: Send + Sync {
         ready(Ok(()))
     }
 
+    /// Follows the peer to the addresses the admin read in `pending`: its description is updated,
+    /// the addresses are trusted and the waiting change is dropped, all in one, and only while
+    /// `pending` is still what waits. False when it isn't.
+    fn approve_pending_addresses(
+        &self,
+        pending: &PendingAddresses,
+    ) -> impl Future<Output = R<bool>> + Send
+    where
+        Self: crate::extra::FedAdminRepo,
+    {
+        async move {
+            if self.pending_addresses(pending.peer).await?.as_ref() != Some(pending) {
+                return Ok(false);
+            }
+            self.update_peer_descriptor(
+                pending.peer,
+                &pending.operator,
+                &pending.addresses,
+                &pending.suites,
+            )
+            .await?;
+            self.trust_addresses(pending.peer, &pending.addresses)
+                .await?;
+            self.clear_pending_addresses(pending.peer).await?;
+            Ok(true)
+        }
+    }
+
     /// Keeps a rotation for the admin. True when it is held (a repeat of one already held is), false
     /// when [`MAX_HELD_ROTATIONS`] of that server already wait.
     fn put_held_rotation(&self, _held: &HeldRotation) -> impl Future<Output = R<bool>> + Send {
@@ -705,19 +733,19 @@ impl<S: FedStore> Replica<S> {
     }
 
     /// The admin accepts the address change that came with `peer`'s rotation: it takes effect now.
-    /// `Refused` when none waits.
-    pub async fn approve_address_change(&self, peer: ServerId) -> Result<()> {
+    /// `seen` is the addresses the admin was shown. `Refused` when none waits, or others do by now.
+    pub async fn approve_address_change(&self, peer: ServerId, seen: &[String]) -> Result<()> {
         let pending = self
             .store
             .pending_addresses(peer)
             .await?
             .ok_or(FedError::Refused("no address change waits for this peer"))?;
-        self.store
-            .update_peer_descriptor(peer, &pending.operator, &pending.addresses, &pending.suites)
-            .await?;
-        // The admin looked at the new addresses and approved them.
-        self.store.trust_addresses(peer, &pending.addresses).await?;
-        self.store.clear_pending_addresses(peer).await?;
+        // A later rotation replaces what waits: only what the admin read is approved.
+        if pending.addresses != seen || !self.store.approve_pending_addresses(&pending).await? {
+            return Err(FedError::Refused(
+                "other addresses wait now than the ones shown: look again",
+            ));
+        }
         Ok(())
     }
 
@@ -1129,7 +1157,11 @@ mod tests {
         );
         assert_eq!(peer_of(&p).await.addresses, before.addresses);
         assert!(p.b.refuse_address_change(p.old.server).await.is_err());
-        assert!(p.b.approve_address_change(p.old.server).await.is_err());
+        assert!(
+            p.b.approve_address_change(p.old.server, &[])
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -1144,7 +1176,15 @@ mod tests {
             peer_of(&p).await.addresses,
             vec!["https://new-home.example.org".to_owned()]
         );
-        p.b.approve_address_change(p.old.server)
+        // Not what was shown: nothing moves.
+        let shown = vec!["https://new-home.example.org".to_owned()];
+        assert!(
+            p.b.approve_address_change(p.old.server, &["https://other.example.org".to_owned()])
+                .await
+                .is_err()
+        );
+        assert_ne!(peer_of(&p).await.addresses, shown);
+        p.b.approve_address_change(p.old.server, &shown)
             .await
             .expect("approved");
         assert_eq!(

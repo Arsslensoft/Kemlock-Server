@@ -135,7 +135,7 @@ pub(super) async fn replace_peer_in(
 }
 
 /// Takes the `server_meta` row's lock by rewriting a column with its own value, as item writes do.
-async fn lock_meta(txn: &DatabaseTransaction) -> Result<(), StoreError> {
+pub(super) async fn lock_meta(txn: &DatabaseTransaction) -> Result<(), StoreError> {
     server_meta::Entity::update_many()
         .col_expr(
             server_meta::Column::LastHlc,
@@ -151,7 +151,7 @@ async fn lock_meta(txn: &DatabaseTransaction) -> Result<(), StoreError> {
 /// Writes a vault's federation row, and for a federated personal vault moves the account copy's
 /// marker to the vault's home with it: after a promotion the copy follows the new home, so that
 /// unpairing the old one can't take the account with it.
-async fn write_vault(
+pub(super) async fn write_vault(
     txn: &DatabaseTransaction,
     vault: &VaultFederation,
 ) -> Result<(), StoreError> {

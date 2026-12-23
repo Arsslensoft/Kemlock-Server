@@ -573,7 +573,7 @@ mod tests {
         // The admin approves it: it is trusted, and the probe is now a real attempt that fails
         // for another reason (nothing listens there).
         replica
-            .approve_address_change(peer.id)
+            .approve_address_change(peer.id, &peer.addresses)
             .await
             .expect("approved");
         assert!(

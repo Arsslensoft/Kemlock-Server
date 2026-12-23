@@ -9,6 +9,7 @@
 //! are its other users. Pairing is in [`crate::hub`].
 
 use crate::addr::{self, Trust};
+use crate::consent::OfferTerms;
 use crate::descriptor::{Descriptor, KEM_ROTATION_SECS, SignedDescriptor, kem_key_id};
 use crate::error::{FedError, Result};
 use crate::eventsync::PeerEvent;
@@ -800,6 +801,22 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
         Ok(accepted)
     }
 
+    /// [`accept_offer_rehoming`](Self::accept_offer_rehoming) for the offer as the admin read it:
+    /// refused when the stored one says something else by now.
+    pub async fn accept_offer_as_seen(
+        &self,
+        vault: Owner,
+        rehome: bool,
+        seen: &OfferTerms,
+    ) -> Result<VaultFederation> {
+        let accepted = self
+            .replica
+            .accept_offer_as_seen(vault, rehome, seen)
+            .await?;
+        self.runner.mark_dirty(accepted.home);
+        Ok(accepted)
+    }
+
     pub async fn decline_offer(&self, vault: Owner) -> Result<()> {
         self.replica.decline_offer(vault).await
     }
@@ -905,8 +922,8 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
 
     /// Accepts the address change that came with `peer`'s rotation: this server dials the new
     /// addresses from now on. The caller has checked the admin with a step-up token.
-    pub async fn approve_address_change(&self, peer: ServerId) -> Result<()> {
-        self.replica.approve_address_change(peer).await?;
+    pub async fn approve_address_change(&self, peer: ServerId, seen: &[String]) -> Result<()> {
+        self.replica.approve_address_change(peer, seen).await?;
         self.runner.mark_dirty(peer);
         Ok(())
     }

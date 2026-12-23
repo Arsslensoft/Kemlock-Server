@@ -3,7 +3,7 @@
 //! record), attachments as federation moves them, the erasures a home owes its replicas and a
 //! replica's deletion of its copy, and the lease a replication job runs under.
 
-use super::federation::replace_peer_in;
+use super::federation::{lock_meta, replace_peer_in, write_vault};
 use super::privacy::erase_replica_vault;
 use super::users::{insert_in, update_in};
 use crate::convert::corrupt;
@@ -170,6 +170,91 @@ impl SqlStore {
     }
 }
 
+/// Adds `addresses` to the ones this server's admin trusts for `peer`.
+pub(super) async fn trust_addresses_in(
+    db: &impl ConnectionTrait,
+    peer: ServerId,
+    addresses: &[String],
+) -> Result<(), StoreError> {
+    for address in addresses {
+        let address = address.trim();
+        // The column is a key, so it has a length; a longer address is never trusted.
+        if address.is_empty() || address.len() > 512 {
+            continue;
+        }
+        let inserted =
+            peer_trusted_addresses::Entity::insert(peer_trusted_addresses::ActiveModel {
+                peer: Set(peer.0),
+                address: Set(address.to_owned()),
+            })
+            // Already trusted: a failed insert would end a PostgreSQL transaction.
+            .on_conflict(
+                OnConflict::columns([
+                    peer_trusted_addresses::Column::Peer,
+                    peer_trusted_addresses::Column::Address,
+                ])
+                .do_nothing()
+                .to_owned(),
+            )
+            .exec(db)
+            .await;
+        match inserted {
+            Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => {}
+            Err(err) => return Err(map_db(err)),
+        }
+    }
+    Ok(())
+}
+
+/// Replaces what a peer says of itself.
+pub(super) async fn update_descriptor_in(
+    db: &impl ConnectionTrait,
+    peer: ServerId,
+    operator: &str,
+    addresses: &[String],
+    suites: &[String],
+) -> Result<(), StoreError> {
+    peers::Entity::update_many()
+        .col_expr(
+            peers::Column::Operator,
+            Expr::value(operator.chars().take(128).collect::<String>()),
+        )
+        .col_expr(peers::Column::Addresses, Expr::value(addresses.join("\n")))
+        .col_expr(peers::Column::Suites, Expr::value(suites.join("\n")))
+        .filter(peers::Column::Id.eq(peer.0))
+        .exec(db)
+        .await
+        .store()?;
+    Ok(())
+}
+
+/// Adds or replaces the offer of a vault.
+async fn write_offer(db: &impl ConnectionTrait, offer: &StoredOffer) -> Result<(), StoreError> {
+    let row = vault_offers::active(offer)?;
+    let (owner_type, owner_id) = owner_parts(offer.vault);
+    let exists = vault_offers::Entity::find_by_id((owner_type, owner_id))
+        .one(db)
+        .await
+        .store()?
+        .is_some();
+    if exists {
+        vault_offers::Entity::update_many()
+            .set(vault_offers::ActiveModel {
+                owner_type: NotSet,
+                owner_id: NotSet,
+                ..row
+            })
+            .filter(vault_offers::Column::OwnerType.eq(owner_type))
+            .filter(vault_offers::Column::OwnerId.eq(owner_id))
+            .exec(db)
+            .await
+            .store()?;
+    } else {
+        vault_offers::Entity::insert(row).exec(db).await.store()?;
+    }
+    Ok(())
+}
+
 impl FedAdminRepo for SqlStore {
     async fn trusted_addresses(&self, peer: ServerId) -> Result<Vec<String>, StoreError> {
         Ok(peer_trusted_addresses::Entity::find()
@@ -240,28 +325,7 @@ impl FedAdminRepo for SqlStore {
         peer: ServerId,
         addresses: &[String],
     ) -> Result<(), StoreError> {
-        let held = self.trusted_addresses(peer).await?;
-        for address in addresses {
-            let address = address.trim();
-            // The column is a key, so it has a length; a longer address is never trusted.
-            if address.is_empty() || address.len() > 512 || held.iter().any(|h| h == address) {
-                continue;
-            }
-            let inserted =
-                peer_trusted_addresses::Entity::insert(peer_trusted_addresses::ActiveModel {
-                    peer: Set(peer.0),
-                    address: Set(address.to_owned()),
-                })
-                .exec(self.writer())
-                .await;
-            match inserted {
-                Ok(_) => {}
-                // Another write put it there between the read and this one.
-                Err(err) if is_unique_violation(&err) => {}
-                Err(err) => return Err(map_db(err)),
-            }
-        }
-        Ok(())
+        trust_addresses_in(self.writer(), peer, addresses).await
     }
 
     async fn promotion_mode(&self) -> Result<PromotionMode, StoreError> {
@@ -289,18 +353,7 @@ impl FedAdminRepo for SqlStore {
         addresses: &[String],
         suites: &[String],
     ) -> Result<(), StoreError> {
-        peers::Entity::update_many()
-            .col_expr(
-                peers::Column::Operator,
-                Expr::value(operator.chars().take(128).collect::<String>()),
-            )
-            .col_expr(peers::Column::Addresses, Expr::value(addresses.join("\n")))
-            .col_expr(peers::Column::Suites, Expr::value(suites.join("\n")))
-            .filter(peers::Column::Id.eq(peer.0))
-            .exec(self.writer())
-            .await
-            .store()?;
-        Ok(())
+        update_descriptor_in(self.writer(), peer, operator, addresses, suites).await
     }
 
     async fn put_acknowledgement(
@@ -338,32 +391,32 @@ impl FedAdminRepo for SqlStore {
     }
 
     async fn put_offer(&self, offer: &StoredOffer) -> Result<(), StoreError> {
-        let row = vault_offers::active(offer)?;
-        let (owner_type, owner_id) = owner_parts(offer.vault);
-        let exists = vault_offers::Entity::find_by_id((owner_type, owner_id))
-            .one(self.writer())
+        write_offer(self.writer(), offer).await
+    }
+
+    async fn accept_stored_offer(
+        &self,
+        read: &StoredOffer,
+        accepted: &StoredOffer,
+        vault: &VaultFederation,
+    ) -> Result<bool, StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        lock_meta(&txn).await?;
+        // The row is held until the commit, so another offer can't slip in behind the check.
+        let held = vault_offers::Entity::find_by_id(owner_parts(read.vault))
+            .lock_exclusive()
+            .one(&txn)
             .await
             .store()?
-            .is_some();
-        if exists {
-            vault_offers::Entity::update_many()
-                .set(vault_offers::ActiveModel {
-                    owner_type: NotSet,
-                    owner_id: NotSet,
-                    ..row
-                })
-                .filter(vault_offers::Column::OwnerType.eq(owner_type))
-                .filter(vault_offers::Column::OwnerId.eq(owner_id))
-                .exec(self.writer())
-                .await
-                .store()?;
-        } else {
-            vault_offers::Entity::insert(row)
-                .exec(self.writer())
-                .await
-                .store()?;
+            .map(vault_offers::Model::into_domain)
+            .transpose()?;
+        if held.as_ref() != Some(read) {
+            return Ok(false);
         }
-        Ok(())
+        write_vault(&txn, vault).await?;
+        write_offer(&txn, accepted).await?;
+        txn.commit().await.store()?;
+        Ok(true)
     }
 
     async fn offer(&self, vault: Owner) -> Result<Option<StoredOffer>, StoreError> {

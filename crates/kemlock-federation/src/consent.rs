@@ -18,6 +18,30 @@ use crate::publish::entity_key;
 use crate::replicate::{Channel, FedStore, Replica};
 use kemlock_domain::{Owner, ServerId, UserId};
 
+const OFFER_CHANGED: &str = "the offer changed since it was read: look again";
+
+/// What an admin was shown of an offer before accepting it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OfferTerms {
+    pub home: ServerId,
+    pub epoch: u64,
+    pub replicas: Vec<ServerId>,
+}
+
+impl OfferTerms {
+    /// Whether the stored offer still says this. An accepted one keeps the set the vault was given,
+    /// which holds the servers offered and may hold more.
+    fn matches(&self, offer: &StoredOffer) -> bool {
+        self.home == offer.home
+            && self.epoch == offer.epoch
+            && if offer.state == OfferState::Accepted {
+                self.replicas.iter().all(|r| offer.replicas.contains(r))
+            } else {
+                self.replicas == offer.replicas
+            }
+    }
+}
+
 /// The most offers (not yet accepted) this server keeps from one peer. A paired peer can offer any
 /// vault id it likes; past this its offers are answered as before and not kept, so it can't fill the
 /// table, or the admin's list, with them.
@@ -139,6 +163,12 @@ impl<S: FedStore> Replica<S> {
             return Ok(OfferState::Pending);
         }
         match self.store.offer(vault).await? {
+            // Another server's offer waits for the admin. It stays: replaced, the admin could
+            // accept this one in its place. Declined, it makes way.
+            Some(existing) if existing.home != home && existing.state == OfferState::Pending => {
+                tracing::warn!(%peer, "ignored an offer of a vault another server has offered and the admin has not answered");
+                Ok(OfferState::Pending)
+            }
             Some(mut existing) if existing.home == home => {
                 if existing.state == OfferState::Pending
                     && (existing.epoch != epoch || existing.replicas != replicas)
@@ -247,11 +277,34 @@ impl<S: FedStore> Replica<S> {
         vault: Owner,
         rehome: bool,
     ) -> Result<VaultFederation> {
-        let mut offer = self
+        self.accept_read_offer(vault, rehome, None).await
+    }
+
+    /// [`accept_offer_rehoming`](Self::accept_offer_rehoming) for the offer as the admin read it:
+    /// refused when the stored one says something else by now.
+    pub async fn accept_offer_as_seen(
+        &self,
+        vault: Owner,
+        rehome: bool,
+        seen: &OfferTerms,
+    ) -> Result<VaultFederation> {
+        self.accept_read_offer(vault, rehome, Some(seen)).await
+    }
+
+    async fn accept_read_offer(
+        &self,
+        vault: Owner,
+        rehome: bool,
+        seen: Option<&OfferTerms>,
+    ) -> Result<VaultFederation> {
+        let offer = self
             .store
             .offer(vault)
             .await?
             .ok_or(FedError::UnknownVault)?;
+        if seen.is_some_and(|seen| !seen.matches(&offer)) {
+            return Err(FedError::Refused(OFFER_CHANGED));
+        }
         if offer.state == OfferState::Accepted {
             return self
                 .store
@@ -288,10 +341,19 @@ impl<S: FedStore> Replica<S> {
         if !federation.holds(self.server_id()) {
             return Err(FedError::Refused("this server is not in the vault's set"));
         }
-        self.store.put_vault(&federation).await?;
-        offer.state = OfferState::Accepted;
-        offer.replicas = federation.replicas.clone();
-        self.store.put_offer(&offer).await?;
+        let accepted = StoredOffer {
+            state: OfferState::Accepted,
+            replicas: federation.replicas.clone(),
+            ..offer.clone()
+        };
+        // Written only while the offer still reads as it did: another can arrive at any moment.
+        if !self
+            .store
+            .accept_stored_offer(&offer, &accepted, &federation)
+            .await?
+        {
+            return Err(FedError::Refused(OFFER_CHANGED));
+        }
         Ok(federation)
     }
 
@@ -1016,6 +1078,53 @@ mod tests {
             replica.store.list_offers().await.expect("list").len(),
             MAX_OFFERS_PER_PEER
         );
+    }
+
+    #[tokio::test]
+    async fn an_offer_is_accepted_only_as_it_was_read_and_another_server_cannot_replace_it() {
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let (home, me) = (ia.server, ib.server);
+        let other = identity(3, NOW, &Suite::IMPLEMENTED).server;
+        let replica = Replica::new(MemoryStore::new(me), Arc::new(ib));
+        let vault = Owner::User(UserId::random());
+        replica.store.set_owned(vault, false);
+        replica
+            .receive_offer(home, vault, home, 1, &[me], NOW)
+            .await
+            .expect("offered");
+        let read = OfferTerms {
+            home,
+            epoch: 1,
+            replicas: vec![me],
+        };
+        // Another server's offer of the same vault doesn't take its place.
+        assert_eq!(
+            replica
+                .receive_offer(other, vault, other, 1, &[me], NOW)
+                .await,
+            Ok(OfferState::Pending)
+        );
+        let held = replica.store.offer(vault).await.expect("read");
+        assert_eq!(held.map(|o| o.home), Some(home));
+        // The home widens the set after the admin read it.
+        replica
+            .receive_offer(home, vault, home, 1, &[me, other], NOW)
+            .await
+            .expect("offered again");
+        assert!(matches!(
+            replica.accept_offer_as_seen(vault, false, &read).await,
+            Err(FedError::Refused(_))
+        ));
+        let read = OfferTerms {
+            replicas: vec![me, other],
+            ..read
+        };
+        let held = replica
+            .accept_offer_as_seen(vault, false, &read)
+            .await
+            .expect("accepted as read");
+        assert_eq!(held.home, home);
     }
 
     #[tokio::test]

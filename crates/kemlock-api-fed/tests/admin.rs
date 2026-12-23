@@ -718,7 +718,14 @@ async fn an_address_change_that_came_with_a_rotation_waits_for_a_step_up_token()
         StatusCode::FORBIDDEN,
         "a recent sign-in is not enough"
     );
+    // Saying nothing, or naming other addresses than the ones that wait, approves nothing.
     let (status, _) = admin(&e.app, Method::POST, &uri, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let other_addresses = json!({"addresses": ["https://other.example.org"]});
+    let (status, _) = admin(&e.app, Method::POST, &uri, Some(other_addresses)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let shown = json!({"addresses": ["https://moved.example.org"]});
+    let (status, _) = admin(&e.app, Method::POST, &uri, Some(shown.clone())).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let moved = e
         .replica
@@ -740,7 +747,7 @@ async fn an_address_change_that_came_with_a_rotation_waits_for_a_step_up_token()
     .await;
     assert_eq!(listed, json!([]));
     // Nothing is left to approve or refuse.
-    let (status, _) = admin(&e.app, Method::POST, &uri, None).await;
+    let (status, _) = admin(&e.app, Method::POST, &uri, Some(shown)).await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (status, _) = admin(&e.app, Method::DELETE, &uri, None).await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -922,13 +929,21 @@ async fn accepting_an_offer_for_an_account_copied_from_another_server_has_its_ow
         .await
         .expect("an offer");
 
-    let (status, body) = admin(
-        &e.app,
-        Method::POST,
-        &format!("/admin/v1/federation/offers/{owner}/accept"),
-        None,
-    )
-    .await;
+    let uri = format!("/admin/v1/federation/offers/{owner}/accept");
+    let seen = |home: ServerId| {
+        json!({
+            "home": home.0.to_string(),
+            "epoch": 1,
+            "replicas": [e.replica.server_id().0.to_string()],
+        })
+    };
+    // The offer the admin read must be the one stored.
+    let (status, _) = admin(&e.app, Method::POST, &uri, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = admin(&e.app, Method::POST, &uri, Some(seen(ServerId::random()))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["type"], "urn:kemlock:problem:refused");
+    let (status, body) = admin(&e.app, Method::POST, &uri, Some(seen(offering))).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(
         body["type"],

@@ -902,3 +902,81 @@ async fn pairing_again_writes_over_a_revoked_peer_and_forgets_its_old_key() {
         vec!["http://192.168.1.5".to_owned()]
     );
 }
+
+#[tokio::test]
+async fn an_approval_is_written_only_while_what_was_read_still_waits() {
+    use kemlock_federation::extra::{FedAdminRepo, StoredOffer};
+    use kemlock_federation::keyrecs::{KeyStore, PendingAddresses};
+    use kemlock_federation::message::OfferState;
+    let store = memory().await;
+    let p = peer(1);
+    store.insert_peer(&p).await.expect("insert");
+
+    let waiting = PendingAddresses {
+        peer: p.id,
+        operator: p.operator.clone(),
+        addresses: vec!["https://moved.example.org".to_owned()],
+        suites: p.suites.clone(),
+        received_at: 5,
+    };
+    store
+        .put_pending_addresses(&waiting)
+        .await
+        .expect("waiting");
+    let mut other = waiting.clone();
+    other.addresses = vec!["https://other.example.org".to_owned()];
+    assert!(
+        !store
+            .approve_pending_addresses(&other)
+            .await
+            .expect("answered")
+    );
+    assert!(
+        store
+            .approve_pending_addresses(&waiting)
+            .await
+            .expect("approved")
+    );
+    let moved = store.get_peer(p.id).await.expect("get").expect("peer");
+    assert_eq!(moved.addresses, waiting.addresses);
+    assert_eq!(
+        store.trusted_addresses(p.id).await.expect("trusted"),
+        waiting.addresses
+    );
+    assert_eq!(store.pending_addresses(p.id).await.expect("read"), None);
+
+    let vault = user_owner();
+    let offer = StoredOffer {
+        vault,
+        home: p.id,
+        epoch: 1,
+        replicas: vec![ServerId::random()],
+        state: OfferState::Pending,
+        received_at: 5,
+    };
+    store.put_offer(&offer).await.expect("offered");
+    let accepted = StoredOffer {
+        state: OfferState::Accepted,
+        ..offer.clone()
+    };
+    let settings = VaultFederation::federated(vault, p.id, offer.replicas.clone());
+    let stale = StoredOffer {
+        epoch: 2,
+        ..offer.clone()
+    };
+    assert!(
+        !store
+            .accept_stored_offer(&stale, &accepted, &settings)
+            .await
+            .expect("answered")
+    );
+    assert_eq!(store.get_vault(vault).await.expect("read"), None);
+    assert!(
+        store
+            .accept_stored_offer(&offer, &accepted, &settings)
+            .await
+            .expect("accepted")
+    );
+    assert_eq!(store.get_vault(vault).await.expect("read"), Some(settings));
+    assert_eq!(store.offer(vault).await.expect("read"), Some(accepted));
+}
