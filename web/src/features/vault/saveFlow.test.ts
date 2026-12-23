@@ -1,3 +1,4 @@
+import { vaultItem } from '@/test/tools-fixtures';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import { fileKeyText, kma1Length } from '@/lib/kma1';
@@ -263,6 +264,28 @@ describe('files are sent after the item is saved', () => {
       sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
       kemlockFile: expect.stringMatching(/^file-/),
     });
+  });
+
+  it('goes on with a File item whose first save got no file, as that first save', async () => {
+    const w = world();
+    const entry = chosen();
+    const half = vaultItem('file', { name: 'Lease' });
+    await saveWithExtras(
+      w.deps,
+      {
+        ...request({
+        existing: half,
+        result: result({
+          fields: { name: 'Lease 2' },
+          files: [entry],
+          uploads: [entry],
+          withUploaded: (uploaded) => ({ file: entryBody(uploaded[0] as AttachmentEntry) }),
+        }),
+        }),
+        kind: 'file',
+      },
+    );
+    expect(w.inputs.map((input) => input.completesFirst)).toEqual([true, true]);
   });
 
   it('removes the upload it started when the bytes could not be sent, keeps the item and does not save it again', async () => {

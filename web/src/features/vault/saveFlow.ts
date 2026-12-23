@@ -245,13 +245,16 @@ export async function saveWithExtras(deps: SaveDeps, request: SaveRequest): Prom
   const already = result.uploads.map((entry) => held.get(entry.id)).filter((e): e is AttachmentEntry => e !== undefined);
   const todo = result.uploads.filter((entry) => !held.has(entry.id));
 
+  // A File item without its file is what a first save that failed half way left.
+  const halfMade = request.kind === 'file' && request.existing?.data != null && request.existing.data['file'] === undefined;
+  const completesFirst = !request.existing || halfMade;
   const input: SaveInput = {
     ...base,
     existing: request.existing,
+    ...(halfMade ? { completesFirst } : {}),
     fields: already.length > 0 ? { ...result.fields, ...result.withUploaded(already) } : result.fields,
   };
   let item = await (request.existing || request.id === undefined ? deps.save(input) : create(deps, input, request.id));
-  const completesFirst = !request.existing;
   const sent: AttachmentEntry[] = [];
   let named = already;
 
