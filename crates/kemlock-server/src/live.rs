@@ -19,7 +19,9 @@
 use crate::adapters::ServerCrypto;
 use crate::config::Config;
 use kemlock_api_kem::Limits;
-use kemlock_app::admin::settings::{DEFINITIONS, Kind, SettingView, Source, validate};
+use kemlock_app::admin::settings::{
+    DEFINITIONS, Kind, SettingView, Source, misread_bool, validate,
+};
 use kemlock_app::admin::{AdminError, EnvSettings, Live, Settings, SettingsRepo};
 use kemlock_app::notices::BoxFuture;
 use kemlock_app::ports::SecretSeal;
@@ -161,7 +163,7 @@ pub fn check_settings(set: &Layered) -> Vec<String> {
                 _ if d.key == "backup_schedule" && Schedule::parse(&value).is_some() => {
                     "it still works, but write off, nightly or 6h".to_owned()
                 }
-                Kind::Bool => format!("{why}; until then it counts as false"),
+                Kind::Bool => format!("{why}; until then it counts as {}", misread_bool(d.key)),
                 Kind::Int { .. } => format!("{why}; until then {} is used", d.default),
                 _ => why.to_string(),
             };
@@ -929,6 +931,30 @@ mod tests {
         assert_eq!(snapshot.rate_sign_in_per_minute, 20);
         assert_eq!(snapshot.rate_register_per_hour, 10, "the default");
         assert_eq!(snapshot.max_file_size, Some(250 * MIB));
+    }
+
+    #[tokio::test]
+    async fn a_misspelt_address_check_is_on_and_a_misspelt_opening_is_off() {
+        let store = new_store().await;
+        let mail = [
+            ("KEMLOCK_SMTP_HOST", "mail.example.org"),
+            ("KEMLOCK_SMTP_FROM", "ops@example.org"),
+            ("KEMLOCK_SIGNUPS_ALLOWED", "ture"),
+        ];
+        let from_env = [&mail[..], &[("KEMLOCK_SIGNUPS_VERIFY", "ture")]].concat();
+        for env in [
+            layered(&from_env, &[]),
+            layered(&mail, &[("signups_verify", "ture")]),
+        ] {
+            let snapshot = watching(&store, env).await.current();
+            assert!(snapshot.signups_verify);
+            assert!(!snapshot.signups_allowed);
+        }
+        let warnings = check_settings(&layered(&from_env, &[]));
+        assert!(
+            warnings.iter().any(|w| w.contains("KEMLOCK_SIGNUPS_VERIFY") && w.contains("counts as true")),
+            "{warnings:?}"
+        );
     }
 
     #[tokio::test]
