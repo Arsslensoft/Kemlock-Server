@@ -43,6 +43,8 @@ fn request(user: UserId, created_at: OffsetDateTime) -> AuthRequest {
         sealed_key: None,
         answered_at: None,
         approver_auth_time: None,
+        approver_device: None,
+        approver_stamp: None,
         created_at,
         expires_at: created_at + Duration::minutes(15),
     }

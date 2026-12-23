@@ -4,6 +4,7 @@ use crate::device::DeviceKind;
 use crate::ids::{DeviceId, UserId};
 use std::net::IpAddr;
 use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 
 uuid_id!(
     /// A device approval request.
@@ -102,6 +103,10 @@ pub struct AuthRequest {
     /// inherits that freshness instead of minting a fresh `auth_time`. `None` while pending, when
     /// denied, or for rows written before this column existed.
     pub approver_auth_time: Option<OffsetDateTime>,
+    /// The device that approved the request, and the account's security stamp as it did: the
+    /// approval stands only while that device is signed in and the stamp is unchanged.
+    pub approver_device: Option<DeviceId>,
+    pub approver_stamp: Option<Uuid>,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
 }
@@ -187,6 +192,8 @@ mod tests {
             sealed_key: None,
             answered_at: None,
             approver_auth_time: None,
+            approver_device: None,
+            approver_stamp: None,
             created_at: NOW,
             expires_at: NOW + REQUEST_TTL,
         }

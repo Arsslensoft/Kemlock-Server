@@ -5,7 +5,7 @@ mod fakes;
 use fakes::unlock::*;
 use fakes::*;
 use kemlock_app::devices::{Answer, ApprovalRequestInput, Poll, Requested};
-use kemlock_app::ports::{Clock, UserRepo};
+use kemlock_app::ports::{Clock, DeviceRepo, UserRepo};
 use kemlock_app::{Actor, AppError, DeviceInfo, SignedIn, TokenPair};
 use kemlock_domain::unlock::{ApprovalState, KX1_PUBLIC_KEY_LEN, SEALED_BOX_OVERHEAD};
 use kemlock_domain::{DeviceKind, UserId};
@@ -370,4 +370,38 @@ async fn an_approval_does_not_sign_a_web_vault_in_where_the_web_vault_is_off() {
         .verify(&challenge, NEW_JKT)
         .await
         .expect("the browser signs in where the web vault is on");
+}
+
+#[tokio::test]
+async fn an_approval_ends_with_the_session_that_gave_it() {
+    // "Sign out my other devices" with a new password moves the stamp.
+    let s = scene().await;
+    let requested = s.approved().await;
+    let mut account = s.world.store.user(s.user).expect("the account");
+    account.security_stamp = uuid::Uuid::from_u128(1);
+    s.world.store.put_user(account);
+    assert_eq!(
+        device_sign_in(&s.world)
+            .challenge(requested.id, NEW_JKT)
+            .await
+            .map(|_| ()),
+        Err(AppError::Unauthorized)
+    );
+
+    // The approving device is signed out after the challenge was given.
+    let s = scene().await;
+    let requested = s.approved().await;
+    let sign_in = device_sign_in(&s.world);
+    let challenge = sign_in
+        .challenge(requested.id, NEW_JKT)
+        .await
+        .expect("a challenge");
+    DeviceRepo::remove(&s.world.store, s.open.device)
+        .await
+        .expect("signed out");
+    assert_eq!(
+        sign_in.verify(&challenge, NEW_JKT).await.map(|_| ()),
+        Err(AppError::Unauthorized)
+    );
+    assert!(s.world.store.devices_of(s.user).is_empty());
 }

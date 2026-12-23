@@ -277,8 +277,9 @@ impl<S: Store + DevicesStore, P: Crypto, K: TokenSigner + Clone + 'static> Api<S
         }
     }
 
-    fn answer_approval(&self) -> AnswerApproval<S, P, S> {
+    fn answer_approval(&self) -> AnswerApproval<S, S, P, S> {
         AnswerApproval {
+            users: self.store.clone(),
             approvals: self.store.clone(),
             env: self.crypto.clone(),
             events: self.store.clone(),

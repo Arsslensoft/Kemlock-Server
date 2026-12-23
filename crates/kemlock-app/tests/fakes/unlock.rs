@@ -373,8 +373,11 @@ pub(crate) fn list_approvals(world: &World) -> ListApprovals<FakeStore, FakeEnv>
     }
 }
 
-pub(crate) fn answer_approval(world: &World) -> AnswerApproval<FakeStore, FakeEnv, FakeStore> {
+pub(crate) fn answer_approval(
+    world: &World,
+) -> AnswerApproval<FakeStore, FakeStore, FakeEnv, FakeStore> {
     AnswerApproval {
+        users: world.store.clone(),
         approvals: world.store.clone(),
         env: world.env.clone(),
         events: world.store.clone(),

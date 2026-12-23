@@ -151,6 +151,8 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
             sealed_key: None,
             answered_at: None,
             approver_auth_time: None,
+            approver_device: None,
+            approver_stamp: None,
             created_at: now,
             expires_at,
         };
@@ -282,13 +284,14 @@ pub enum Answer {
 
 /// An open device answers a request.
 #[derive(Debug)]
-pub struct AnswerApproval<A, E, V> {
+pub struct AnswerApproval<U, A, E, V> {
+    pub users: U,
     pub approvals: A,
     pub env: E,
     pub events: V,
 }
 
-impl<A: ApprovalRepo, E: Platform, V: EventLog> AnswerApproval<A, E, V> {
+impl<U: UserRepo, A: ApprovalRepo, E: Platform, V: EventLog> AnswerApproval<U, A, E, V> {
     /// Only a device of the account the request names can answer, and only once, before the
     /// request expires. A request of another account is `NotFound`. `approver_auth_time` is when
     /// the answering session originally signed in; on approval it is stored on the request so the
@@ -316,6 +319,13 @@ impl<A: ApprovalRepo, E: Platform, V: EventLog> AnswerApproval<A, E, V> {
                 request
                     .approve(sealed_key, approver_auth_time, now)
                     .map_err(answer_error)?;
+                let account = self
+                    .users
+                    .by_id(actor.user)
+                    .await?
+                    .ok_or(AppError::Unauthorized)?;
+                request.approver_device = Some(actor.device);
+                request.approver_stamp = Some(account.security_stamp);
                 "device.approval_approved"
             }
             Answer::Deny => {

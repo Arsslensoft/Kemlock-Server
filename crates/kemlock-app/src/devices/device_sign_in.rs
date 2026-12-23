@@ -20,6 +20,7 @@ use crate::ports::{
 use crate::privacy::ensure_not_pending;
 use crate::session::{DeviceInfo, Sessions, TokenPair};
 use crate::sso::{MembershipFacts, RequireSso, SignInMethod};
+use kemlock_domain::User;
 use kemlock_domain::unlock::{ApprovalId, ApprovalState, AuthRequest};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -181,6 +182,7 @@ where
             return Err(AppError::AccountDisabled);
         }
         ensure_not_pending(&self.users, user.id).await?;
+        self.approver_stands(&user, request).await?;
         self.sso
             .check(&user, SignInMethod::PhoneApproval)
             .await
@@ -189,6 +191,22 @@ where
         self.sessions
             .ensure_web_vault(&self.users, user.id, request.device_kind)
             .await
+    }
+
+    /// An approval is worth no more than the session that gave it: a new password with "sign out
+    /// my other devices", or signing the approving device out, ends it.
+    async fn approver_stands(&self, user: &User, request: &AuthRequest) -> Result<(), AppError> {
+        if request.approver_stamp != Some(user.security_stamp) {
+            return Err(AppError::Unauthorized);
+        }
+        let device = request.approver_device.ok_or(AppError::Unauthorized)?;
+        self.sessions
+            .devices
+            .get(device)
+            .await?
+            .filter(|device| device.user == user.id && device.dpop_jkt.is_some())
+            .map(|_| ())
+            .ok_or(AppError::Unauthorized)
     }
 
     /// The request, if it is approved, unexpired and belongs to this key.

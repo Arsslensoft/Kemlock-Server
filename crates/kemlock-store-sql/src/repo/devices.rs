@@ -4,7 +4,7 @@ use crate::convert::utc;
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
 use crate::tables::sso::sessions as sso_sessions;
-use crate::tables::{devices, refresh_tokens};
+use crate::tables::{auth_requests, devices, refresh_tokens};
 use kemlock_app::devices::{DeviceUseRepo, USE_GRANULARITY};
 use kemlock_app::ports::{DeviceRepo, StoreError};
 use kemlock_app::sso::SsoSession;
@@ -192,6 +192,12 @@ impl DeviceRepo for SqlStore {
         let outcome = async {
             refresh_tokens::Entity::delete_many()
                 .filter(refresh_tokens::Column::DeviceId.eq(id.0))
+                .exec(&txn)
+                .await
+                .store()?;
+            // What this device approved goes with it.
+            auth_requests::Entity::delete_many()
+                .filter(auth_requests::Column::ApproverDevice.eq(id.0))
                 .exec(&txn)
                 .await
                 .store()?;
