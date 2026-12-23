@@ -401,6 +401,12 @@ describe('the calls', () => {
     expect(view.peers[0]?.serverId).toBe(HOME);
   });
 
+  it('polls only the waiting pairings while none waits', async () => {
+    const { admin, calls } = transport({ [`GET ${BASE}/pairings`]: [] });
+    expect(await admin.pairing()).toEqual({ code: null, session: null });
+    expect(calls).toHaveLength(1);
+  });
+
   it('connects with POST /pairing and reads this server for the other half of the session', async () => {
     const { admin, calls } = transport({
       [`POST ${BASE}/pairing`]: awaiting(),

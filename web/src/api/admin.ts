@@ -1122,8 +1122,10 @@ export function createAdminApi(api: AdminTransport) {
      * vaults this server could offer the new peer (`GET .../shareable`).
      */
     pairing: async (): Promise<PairingState> => {
+      // The page reads this every few seconds: the waiting pairings are all it needs until one waits.
+      const waiting = await get<WireAwaiting[]>('/federation/pairings');
+      if (waiting.length === 0) return { code: null, session: null };
       const overview = await get<WireOverview>('/federation');
-      if (overview.pairings.length === 0) return pairingOf(overview);
       return pairingOf(overview, await get<WireShareable[]>('/federation/shareable'));
     },
     /**
