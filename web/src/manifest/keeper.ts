@@ -164,6 +164,14 @@ function recordedManifest(record: ManifestRecord | undefined): Manifest | null {
   }
 }
 
+/** The served manifest is refused: nothing is signed over it until the person says why. */
+class ManifestHeld extends Error {
+  constructor() {
+    super('the served manifest is refused');
+    this.name = 'ManifestHeld';
+  }
+}
+
 interface Checked {
   /** What to compare against and to build on: the newest manifest known to be good. */
   accepted: Manifest | undefined;
@@ -190,6 +198,11 @@ export function createManifestKeeper(deps: KeeperDeps) {
   const refused = new Set<string>();
   /** Owners whose last manifest could not be stored. */
   const failed = new Set<string>();
+  /**
+   * `account|owner` the person said were restored from a backup, until a manifest is stored again:
+   * what is served is taken as the base. Kept across `reset`: the full sync that follows resets.
+   */
+  const restored = new Set<string>();
   let complete = false;
   let dirty = false;
   let lastVerify = 0;
@@ -298,6 +311,11 @@ export function createManifestKeeper(deps: KeeperDeps) {
     }
     const verified = await read(owner, served, record);
     if (!verified) {
+      // Restored, on the person's word: a list that can't be read is signed over, above its counter.
+      if (restored.has(key) && served.counter <= checked.floor + MAX_JUMP) {
+        checked.floor = Math.max(checked.floor, served.counter);
+        return checked;
+      }
       checked.problem = 'invalid';
       return checked;
     }
@@ -383,6 +401,13 @@ export function createManifestKeeper(deps: KeeperDeps) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const checked = await check(owner, account);
       if (mine !== epoch) return;
+      // Signing over a rolled-back, missing or unreadable list would make the loss permanent, and
+      // leave out what this browser can't open: the warning asks first.
+      if (checked.problem) {
+        results.set(owner, { problem: checked.problem, findings: results.get(owner)?.findings ?? [] });
+        pending.add(owner);
+        throw new ManifestHeld();
+      }
       const ledger = ledgers.get(owner);
       if (!ledger) return;
       const base = checked.accepted;
@@ -420,6 +445,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
         counter,
         deleted: recordDeleted(deleted, next, ledger, now()),
       });
+      restored.delete(checked.key);
       return;
     }
   }
@@ -656,6 +682,31 @@ export function createManifestKeeper(deps: KeeperDeps) {
     },
 
     flush,
+
+    /**
+     * The person said the server was restored from a backup: what it serves for `owner` is the new
+     * base, whatever this browser saw before (docs/crypto.md, "Sync cursor").
+     */
+    acceptServed(owner: string): Promise<void> {
+      const account = deps.accountId();
+      if (!account) return Promise.resolve();
+      return serially(async () => {
+        const key = `${account}|${owner}`;
+        await deps.records.remove(key);
+        restored.add(key);
+        results.delete(owner);
+        failed.delete(owner);
+        pending.delete(owner);
+        for (const [id, anomaly] of anomalies) if (anomaly.owner === owner) anomalies.delete(id);
+        publishWarning();
+      });
+    },
+
+    /** Signs the list of `owner` as this browser now has it, after a restore. */
+    republish(owner: string): Promise<boolean> {
+      pending.add(owner);
+      return flush();
+    },
 
     getWarning: (): ManifestWarning => warning,
     subscribe(listener: () => void): () => void {

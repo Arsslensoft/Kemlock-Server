@@ -57,5 +57,10 @@
   "repair.body": "An import, a merge or an interrupted device can leave items like these. Check that you know them. Keeping them signs them as yours and adds them to your signed list, so every device shows them.",
   "repair.more": "{count, plural, one {And # more item.} other {And # more items.}}",
   "repair.keep": "Keep and sign",
+  "manifest.notice.restored": "The server was restored from a backup",
+  "manifest.restore.title": "Use what the server has now?",
+  "manifest.restore.body": "Only do this if your administrator says the server was restored from a backup. Kemlock takes what the server has now as correct, sends back anything newer that this page still has, and signs a new list. Changes made after the backup that no device still has are lost.",
+  "manifest.restore.confirm": "It was restored",
+  "manifest.restore.notSent": "{count, plural, one {# item could not be sent back to the server.} other {# items could not be sent back to the server.}}",
   "manifest.notice.hint": "Treat this as unreliable until you have checked it on another device that is signed in. It can be a fault on the server, or someone tampering with it: tell your administrator."
 }

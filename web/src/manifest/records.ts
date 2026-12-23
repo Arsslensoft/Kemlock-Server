@@ -24,6 +24,8 @@ export interface RecordStore {
    * write are atomic against concurrent tabs.
    */
   put(key: string, record: ManifestRecord): Promise<void>;
+  /** Forgets the record, so a lower counter is taken: only on the person's word (a restore). */
+  remove(key: string): Promise<void>;
 }
 
 export interface MemoryRecordStore extends RecordStore {
@@ -37,6 +39,9 @@ export function memoryRecordStore(): MemoryRecordStore {
     put: async (key, record) => {
       const held = records.get(key);
       if (!held || held.counter <= record.counter) records.set(key, record);
+    },
+    remove: async (key) => {
+      records.delete(key);
     },
     clear: () => records.clear(),
   };
@@ -116,6 +121,9 @@ export function indexedDbRecordStore(factory: IDBFactory, seal: LocalSeal): Reco
   }
 
   return {
+    async remove(key) {
+      await withStore(factory, 'readwrite', (s) => s.delete(key));
+    },
     async get(key) {
       const raw: unknown = await withStore(factory, 'readonly', (s) => s.get(key));
       const record = await decodeRaw(key, raw);
@@ -237,6 +245,11 @@ export function browserRecordStore(factory: IDBFactory | undefined, seal: LocalS
       } catch {
         // Storage that is blocked or full leaves only this page's memory.
       }
+    },
+    async remove(key) {
+      await memory.remove(key);
+      // A record left behind would refuse the server again: the caller is told.
+      await persistent.remove(key);
     },
   };
 }

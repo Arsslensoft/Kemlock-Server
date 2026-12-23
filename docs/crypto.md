@@ -3279,6 +3279,13 @@ items, because that cursor can't say which owners it was issued for; a device th
 missing starts over with no cursor. Federation's cursors between servers stay version 1, one per
 vault.
 
+**A server restored from a backup** serves older items and an older signed list than its devices
+saw, and no client can tell that from a rollback. Every earlier cursor is then refused
+(full-sync-required), and a client that finds the list older, gone or unreadable signs nothing over
+it: it shows that and asks. Only when the person says the server was restored does it drop what it
+remembered of that owner, take what is served as the base, send back what it still holds that is
+newer, and sign a new list.
+
 ## Server-side secrets
 
 `server.key` is 32 random bytes in `data/server.key` (mode 0600), an environment variable or a

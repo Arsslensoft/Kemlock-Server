@@ -2,11 +2,16 @@
 // (src/manifest): older copies of items, items that are gone and deleted items that came back,
 // or a signed list that is itself rolled back, forged or withheld. It shows nothing when all
 // is as signed.
-import { useSyncExternalStore } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useState, useSyncExternalStore } from 'react';
 import { type MessageId, useT } from '@/i18n';
+import { describeError } from '@/lib/errors';
 import { manifestKeeper } from '@/manifest/instance';
 import type { ManifestProblem, ManifestWarning } from '@/manifest/keeper';
+import { Button } from '@/ui/Button';
+import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
+import { acceptRestored } from './hooks';
 
 const PROBLEM: Record<ManifestProblem, MessageId> = {
   'rolled-back': 'manifest.notice.manifestRolledBack',
@@ -15,7 +20,14 @@ const PROBLEM: Record<ManifestProblem, MessageId> = {
 };
 
 /** The notice for a warning. Takes the warning, so it is shown and tested without the keeper. */
-export function ManifestNoticeView({ warning }: { warning: ManifestWarning }) {
+export function ManifestNoticeView({
+  warning,
+  onRestored,
+}: {
+  warning: ManifestWarning;
+  /** The person says the server was restored from a backup; offered when a list is refused. */
+  onRestored?: (() => void) | undefined;
+}) {
   const t = useT();
   if (warning.manifests.length === 0 && warning.items.length === 0 && !warning.publishFailed) return null;
   // The title and the advice are for a mismatch; a list that could not be saved says only that.
@@ -53,6 +65,13 @@ export function ManifestNoticeView({ warning }: { warning: ManifestWarning }) {
       {unsigned > 0 ? <p>{t('manifest.notice.unsigned', { count: unsigned })}</p> : null}
       {afterRemoval > 0 ? <p>{t('manifest.notice.afterRemoval', { count: afterRemoval })}</p> : null}
       {mismatch ? <p className="hint">{t('manifest.notice.hint')}</p> : null}
+      {problems.length > 0 && onRestored ? (
+        <div className="actions">
+          <Button size="small" onPress={onRestored}>
+            {t('manifest.notice.restored')}
+          </Button>
+        </div>
+      ) : null}
     </Notice>
   );
 }
@@ -63,5 +82,42 @@ export function ManifestNotice() {
     manifestKeeper.getWarning,
     manifestKeeper.getWarning,
   );
-  return <ManifestNoticeView warning={warning} />;
+  const t = useT();
+  const [asking, setAsking] = useState(false);
+  const [failed, setFailed] = useState<number>(0);
+  const accept = useMutation({
+    mutationFn: () => acceptRestored(warning.manifests.map((entry) => entry.owner)),
+    onSuccess: (result) => {
+      setFailed(result.failed);
+      setAsking(false);
+    },
+  });
+  const described = accept.error ? describeError(accept.error) : undefined;
+  return (
+    <>
+      <ManifestNoticeView
+        warning={warning}
+        onRestored={() => {
+          accept.reset();
+          setAsking(true);
+        }}
+      />
+      {failed > 0 ? (
+        <Notice tone="warn" live>
+          <p>{t('manifest.restore.notSent', { count: failed })}</p>
+        </Notice>
+      ) : null}
+      <ConfirmDialog
+        isOpen={asking}
+        onOpenChange={setAsking}
+        title={t('manifest.restore.title')}
+        confirmLabel={t('manifest.restore.confirm')}
+        pending={accept.isPending}
+        error={described ? t(described.id, described.values) : undefined}
+        onConfirm={() => accept.mutate()}
+      >
+        <p>{t('manifest.restore.body')}</p>
+      </ConfirmDialog>
+    </>
+  );
 }

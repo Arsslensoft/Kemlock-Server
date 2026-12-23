@@ -576,10 +576,54 @@ describe('signing the next manifest after this browser writes', () => {
     expect(entries).toHaveLength(4);
   });
 
+  it('does not sign over a list it refused until told the server was restored', async () => {
+    const run = setup();
+    await run.records.put(`${ACCOUNT}|${OWN}`, {
+      manifest: encodeB64(encodeManifest({ owner: OWN, counter: 5, entries: [await listed(A, 3)] })),
+      counter: 5,
+      deleted: {},
+    });
+    // A server restored from a backup: an older, genuine list, and A as it was then.
+    run.stored.set(OWN, served({ owner: OWN, counter: 4, entries: [await listed(A, 1)] }));
+    await run.sync([item(A, 1)]);
+    await run.keeper.wrote([item(B, 1)]);
+    expect(await run.keeper.flush()).toBe(false);
+    expect(run.api.put).not.toHaveBeenCalled();
+    expect(run.keeper.getWarning().manifests).toEqual([{ owner: OWN, problem: 'rolled-back' }]);
+
+    await run.keeper.acceptServed(OWN);
+    expect(await run.keeper.republish(OWN)).toBe(true);
+    expect(putBody(run.api).manifest?.counter).toBe(5);
+    expect(putBody(run.api).manifest?.entries.map((entry) => [entry.id, entry.revision])).toEqual([
+      [A, 1],
+      [B, 1],
+    ]);
+  });
+
+  it('signs over a list it can not read only when told so, and above its counter', async () => {
+    const run = setup();
+    run.stored.set(OWN, served({ owner: OWN, counter: 9, entries: [] }, ACCOUNT, true));
+    await run.sync([]);
+    await run.keeper.wrote([item(A, 1)]);
+    await run.keeper.flush();
+    expect(run.api.put).not.toHaveBeenCalled();
+    await run.keeper.acceptServed(OWN);
+    await run.keeper.republish(OWN);
+    expect(putBody(run.api).manifest?.counter).toBe(10);
+    expect(run.stored.get(OWN)?.counter).toBe(10);
+  });
+
   it('goes above the counter the server says it holds when it answers 409', async () => {
     const run = setup();
-    // The server holds a manifest this browser can not verify, at a high counter.
-    run.stored.set(OWN, served({ owner: OWN, counter: 9, entries: [] }, ACCOUNT, true));
+    // Another device wrote first.
+    run.api.put.mockRejectedValueOnce(
+      new ApiError(409, {
+        type: 'urn:kemlock:problem:stale-manifest',
+        title: 'stale',
+        status: 409,
+        currentCounter: 9,
+      }),
+    );
     await run.sync([]);
     await run.keeper.wrote([item(A, 1)]);
     await run.keeper.flush();

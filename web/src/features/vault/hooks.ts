@@ -26,6 +26,7 @@ import { saveBatch } from './batch';
 import { linkInputs, unlinkInputs } from './links';
 import { type MoveTarget, moveItem } from './move';
 import { findUnlisted, keepUnlisted } from './repair';
+import { resendNewer } from './restore';
 import {
   type ItemData,
   type SaveInput,
@@ -152,6 +153,32 @@ vaultHooks.chainedSpaces = createVaultChainedSpaceStore({
     return saved;
   },
 });
+
+/**
+ * The person said the server was restored from a backup. What it serves for these owners is taken
+ * as the base, everything is read again, what this page held that is newer is written back, and the
+ * signed lists are made anew.
+ */
+export async function acceptRestored(owners: string[]): Promise<{ sent: number; failed: number }> {
+  const account = session.getState().userId;
+  const held = [...vaultStore.items.values()].filter((item) => owners.includes(item.owner));
+  for (const owner of owners) {
+    await manifestKeeper.acceptServed(owner);
+    // What this browser saw signed is of the server before the restore.
+    if (account) await floorStore.save(account, owner, {});
+  }
+  syncCoordinator.reset();
+  vaultStore.reset();
+  spaceKeys.forget();
+  manifestKeeper.reset();
+  await syncCoordinator.runSync();
+  const result = await resendNewer(deps, vaultStore, held);
+  publish();
+  await manifestKeeper.settled();
+  for (const owner of owners) await manifestKeeper.republish(owner);
+  void manifestKeeper.verify(true);
+  return result;
+}
 
 /** Forgets the opened items (on lock and sign-out). */
 export function clearVault(): void {
