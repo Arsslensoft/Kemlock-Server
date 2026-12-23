@@ -527,6 +527,8 @@ pub enum SkipReason {
     OverLimit,
     /// A file that was too large or over the ZIP limits.
     FileOverLimit,
+    /// The entry is imported, but a field that points at another entry kept the reference.
+    UnresolvedReference,
     /// Anything else, with the detail.
     #[default]
     Other,
