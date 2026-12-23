@@ -629,6 +629,10 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         S: 'static,
         C: 'static,
     {
+        // What was stored before this version knew how to apply it, once.
+        if let Err(e) = self.replica.replay_member_records().await {
+            tracing::warn!(error = %e, "stored member records couldn't be applied: tried again at the next start");
+        }
         let mut every = tokio::time::interval(TICK);
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {

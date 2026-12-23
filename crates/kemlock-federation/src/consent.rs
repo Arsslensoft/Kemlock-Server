@@ -14,10 +14,10 @@ use crate::home::{HomeRecord, Policy, VaultFederation};
 use crate::members::{self, Inherited, MemberAccount, SignedOut};
 use crate::message::{OfferState, Request, Response};
 use crate::ports::{PeerState, StoredHomeRecord};
-use crate::publish::{Publisher, entity_key};
+use crate::publish::{entity_key, whole_records};
 use crate::replicate::{Channel, FedStore, Replica};
-use kemlock_domain::{DeviceId, Owner, ServerId, UserId};
-use std::collections::BTreeSet;
+use kemlock_domain::{Owner, ServerId, UserId};
+use std::collections::HashMap;
 
 const OFFER_CHANGED: &str = "the offer changed since it was read: look again";
 
@@ -98,36 +98,28 @@ fn account_predates_member(records: &[StoredHomeRecord], user: UserId) -> bool {
     }
 }
 
-/// The devices `user` had in an earlier record of the vault and has not among `held`: signed out
-/// here, or at a home before this one.
-fn signed_out(publisher: &Publisher, user: UserId, held: &[DeviceId]) -> Vec<DeviceId> {
-    let key = user.0.as_bytes();
-    let ids = |account: MemberAccount| account.devices.into_iter().map(|d| d.id);
-    let mut known = BTreeSet::new();
-    if let Some(Ok(account)) = publisher
-        .last(members::KIND, key)
-        .map(MemberAccount::from_payload)
-    {
-        known.extend(ids(account));
+/// The account `record` carries in a `member-account` record, or in a `member-heir` one.
+fn carried_account(record: &HomeRecord) -> Option<MemberAccount> {
+    match record.kind.as_str() {
+        members::KIND => MemberAccount::from_payload(&record.payload).ok(),
+        members::HEIR_KIND => Inherited::from_payload(&record.payload)
+            .ok()
+            .map(|heir| heir.account),
+        _ => None,
     }
-    if let Some(Ok(heir)) = publisher
-        .last(members::HEIR_KIND, key)
-        .map(Inherited::from_payload)
-    {
-        known.extend(ids(heir.account));
-    }
-    if let Some(Ok(gone)) = publisher
-        .last(members::SIGNED_OUT_KIND, key)
-        .map(SignedOut::from_payload)
-    {
-        known.extend(gone.devices);
-    }
-    for id in held {
-        known.remove(id);
-    }
-    let mut gone: Vec<DeviceId> = known.into_iter().collect();
-    gone.drain(..gone.len().saturating_sub(members::MAX_SIGNED_OUT));
-    gone
+}
+
+/// Whether `records`, a space's own, hold the word of `server` itself that `account` is its
+/// member's: a `member-account` record it signed with the same sealed keys. No other server can
+/// make that up, and whoever has the word was told those keys by it.
+fn told_by(records: &[HomeRecord], server: ServerId, account: &MemberAccount) -> bool {
+    records
+        .iter()
+        .filter(|r| r.signer == server && r.kind == members::KIND)
+        .filter_map(carried_account)
+        .any(|said| {
+            said.id == account.id && said.sealed_private_keys == account.sealed_private_keys
+        })
 }
 
 impl<S: FedStore> Replica<S> {
@@ -521,37 +513,98 @@ impl<S: FedStore> Replica<S> {
         }
     }
 
-    /// Applies a `member-signed-out` home record this server stored as applied.
-    pub(crate) async fn apply_signed_out_record(&self, record: &HomeRecord) {
+    /// Applies a `member-signed-out` home record this server stored as applied. `false` when the
+    /// store failed, so it is worth doing again.
+    pub(crate) async fn apply_signed_out_record(&self, record: &HomeRecord) -> bool {
         let gone = match SignedOut::from_payload(&record.payload) {
             Ok(gone) => gone,
             Err(e) => {
                 tracing::warn!(error = %e, "a signed-out record is not valid");
-                return;
+                return true;
             }
         };
         if !matches!(record.vault, Owner::Space(_))
             || !self.belongs_to(record.vault, gone.user).await
         {
-            return;
+            return true;
         }
+        // The servers this space has a record of the account by. A space whose home was never
+        // that of the member has none, so it can't touch the copy.
+        let records = match self.held_home_records(record.vault).await {
+            Ok(records) => whole_records(&records),
+            Err(e) => {
+                tracing::warn!(error = %e, "the records of a space could not be read");
+                return false;
+            }
+        };
+        let vouched: Vec<ServerId> = records
+            .iter()
+            .filter(|r| carried_account(r).is_some_and(|a| a.id == gone.user))
+            .map(|r| r.signer)
+            .collect();
         if let Err(e) = self
             .store
-            .sign_out_copied_devices(
-                record.vault,
-                record.signer,
-                gone.user,
-                gone.origin,
-                &gone.devices,
-            )
+            .sign_out_copied_devices(record.signer, gone.user, &vouched, &gone.devices)
             .await
         {
             tracing::warn!(error = %e, "a member's devices could not be signed out");
+            return false;
         }
+        true
+    }
+
+    /// Applies, once, the member records of the kinds a server stored before it knew them: a
+    /// replica updated after they arrived keeps them as applied, and is not sent them again.
+    pub async fn replay_member_records(&self) -> Result<()> {
+        if self.store.member_records_replayed().await? {
+            return Ok(());
+        }
+        // What this server signed itself it has nothing to learn from.
+        let me = self.server_id();
+        let mut complete = true;
+        for settings in self.store.list_vaults().await? {
+            if !matches!(settings.owner, Owner::Space(_)) || settings.policy != Policy::Federated {
+                continue;
+            }
+            let records = whole_records(&self.held_home_records(settings.owner).await?);
+            // The newest account record of each user, and every record of what they signed out.
+            let mut accounts = HashMap::new();
+            let mut signed_out = Vec::new();
+            for record in &records {
+                let Some(key) = entity_key(&record.payload) else {
+                    continue;
+                };
+                match record.kind.as_str() {
+                    members::KIND | members::HEIR_KIND => {
+                        accounts.insert(key, record);
+                    }
+                    members::SIGNED_OUT_KIND if record.signer != me => signed_out.push(record),
+                    _ => {}
+                }
+            }
+            // The sign-outs go on both sides of the accounts, as when a member's record arrives.
+            for record in &signed_out {
+                complete &= self.apply_signed_out_record(record).await;
+            }
+            for record in accounts.values() {
+                if record.kind == members::HEIR_KIND && record.signer != me {
+                    complete &= self.apply_member_record(record).await;
+                }
+            }
+            for record in &signed_out {
+                complete &= self.apply_signed_out_record(record).await;
+            }
+        }
+        // What the store failed to take is tried again at the next start.
+        if complete {
+            self.store.mark_member_records_replayed().await?;
+        }
+        Ok(())
     }
 
     /// Applies a `member-account` or `member-heir` home record this server stored as applied.
-    pub(crate) async fn apply_member_record(&self, record: &HomeRecord) {
+    /// `false` when the store failed, so it is worth doing again.
+    pub(crate) async fn apply_member_record(&self, record: &HomeRecord) -> bool {
         let parsed = if record.kind == members::HEIR_KIND {
             Inherited::from_payload(&record.payload).map(|h| (Some(h.origin), h.account))
         } else {
@@ -561,11 +614,11 @@ impl<S: FedStore> Replica<S> {
             Ok(parsed) => parsed,
             Err(e) => {
                 tracing::warn!(error = %e, "a member account record is not valid");
-                return;
+                return true;
             }
         };
         if origin.is_some() && !matches!(record.vault, Owner::Space(_)) {
-            return;
+            return true;
         }
         // The home may only publish accounts that belong to its vault: the owner of a personal
         // vault, or a confirmed member of a space as this server knows it. Otherwise the home of
@@ -577,7 +630,7 @@ impl<S: FedStore> Replica<S> {
                 vault = ?record.vault,
                 "a member account record for an account that is not in the vault was refused"
             );
-            return;
+            return true;
         }
         // The server keeps only a public-key bundle whose own signature verifies (docs/crypto.md),
         // and a peer's copy is no exception. An account with no keys yet has an empty bundle.
@@ -586,14 +639,14 @@ impl<S: FedStore> Replica<S> {
                 user = %account.id,
                 "a member account record whose public-key bundle does not verify was refused"
             );
-            return;
+            return true;
         }
         if !past_bundles_are_signed(&account) {
             tracing::warn!(
                 user = %account.id,
                 "a member account record whose past bundles do not verify was refused"
             );
-            return;
+            return true;
         }
         let applied = match origin {
             Some(origin) => {
@@ -613,8 +666,12 @@ impl<S: FedStore> Replica<S> {
                 "a member's account was not copied: this server has an account with that id or email"
             ),
             Ok(MemberApply::Applied | MemberApply::Unchanged) => {}
-            Err(e) => tracing::warn!(error = %e, "a member account could not be stored"),
+            Err(e) => {
+                tracing::warn!(error = %e, "a member account could not be stored");
+                return false;
+            }
         }
+        true
     }
 
     /// At the home: publishes a home record for every member account of `vault` that changed since
@@ -632,42 +689,35 @@ impl<S: FedStore> Replica<S> {
         };
         // A space that was taken over from another home has members whose accounts that home
         // spoke for, and its replicas may hold copies that follow it.
-        let former = match vault {
-            Owner::Space(_) => publisher.former_homes(),
-            Owner::User(_) => Vec::new(),
+        let taken_over = matches!(vault, Owner::Space(_)) && publisher.taken_over();
+        let told = if taken_over {
+            whole_records(&existing)
+        } else {
+            Vec::new()
         };
         for user in self.store.member_ids(vault).await? {
             let key = user.0.as_bytes();
             let (origin, account) = match self.store.member_account(user).await? {
                 Some(account) => (None, Some(account)),
-                None if former.is_empty() => (None, None),
-                None => {
-                    // A former home, or the server one of them said the copy came from.
-                    let mut speakers = former.clone();
-                    if let Some(Ok(heir)) = publisher
-                        .last(members::HEIR_KIND, key)
-                        .map(Inherited::from_payload)
-                    {
-                        speakers.push(heir.origin);
+                None if !taken_over => (None, None),
+                // This server's copy, only where the space has the word of the server it
+                // follows: what a former home alone says of a member is published by no one.
+                None => match self.store.copied_account(user).await? {
+                    Some((follows, account)) if told_by(&told, follows, &account) => {
+                        (Some(follows), Some(account))
                     }
-                    match self.store.inherited_account(user, &speakers).await? {
-                        Some((origin, account)) => (Some(origin), Some(account)),
-                        None => (None, None),
-                    }
-                }
+                    _ => (None, None),
+                },
             };
             // Before the account: the record made now no longer lists what was signed out.
-            if !former.is_empty()
-                && let Some(from) = self.store.copy_origin(user).await?
-            {
-                let held = self.store.member_device_ids(user).await?;
-                let devices = signed_out(&publisher, user, &held);
+            if taken_over {
+                let mut devices = self
+                    .store
+                    .signed_out_devices(user, members::MAX_SIGNED_OUT)
+                    .await?;
+                devices.sort();
                 if !devices.is_empty() || publisher.last(members::SIGNED_OUT_KIND, key).is_some() {
-                    let gone = SignedOut {
-                        user,
-                        origin: from,
-                        devices,
-                    };
+                    let gone = SignedOut { user, devices };
                     self.publish(&mut publisher, members::SIGNED_OUT_KIND, gone.to_payload())
                         .await?;
                 }

@@ -632,6 +632,8 @@
   "admin.fed.promote.epoch": "Its home epoch goes from {from} to {to}. That fences {old}: it can't order changes with the old epoch, and when it's back it becomes replica 1 and catches up.",
   "admin.fed.noWayIn": "Nobody can sign in to this account on {self}: it has no password here, no device this server would let in, no passkey and no single sign-on that works here. If {self} becomes its home, it holds the vault, but the owner cannot sign in to open it.",
   "admin.fed.promote.apps": "Kemlock apps learn the new server list on their next sync. You can make the old home the home again later.",
+  "admin.fed.promote.brokenInto": "If you are doing this because {old} was broken into, unpair it too. While it stays paired, it can still change the accounts that are its own.",
+  "admin.fed.promote.signedOut": "A device signed out here stays signed in on {old} and comes back with it. Sign a lost or stolen device out there too.",
   "admin.fed.promote.down": "{old} is down, not only cut off from this server",
   "admin.fed.promote.downHint": "If it still answers some apps, they keep writing to the old home until it hears about the new one.",
   "admin.fed.consistency": "Consistency check",

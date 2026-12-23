@@ -373,40 +373,49 @@ pub trait MemberStore: Send + Sync {
         ready(Ok(None))
     }
 
-    /// The account of a copy another server still speaks for, when that server is one of
-    /// `speakers` (former homes of a space): what the space's new home publishes, with the server
-    /// the copy came from. `None` otherwise.
-    fn inherited_account(
+    /// The account of a copy this server doesn't speak for, with the server it follows: what a
+    /// space's new home may publish, where the space has that server's word for the account.
+    /// `None` for an account that began here or one this server speaks for.
+    fn copied_account(
         &self,
         _user: UserId,
-        _speakers: &[ServerId],
     ) -> impl Future<Output = R<Option<(ServerId, MemberAccount)>>> + Send {
         ready(Ok(None))
     }
 
-    /// The server the copy `user` came from, `None` for an account that began here.
-    fn copy_origin(&self, _user: UserId) -> impl Future<Output = R<Option<ServerId>>> + Send {
-        ready(Ok(None))
-    }
-
-    /// The ids of every device `user` has here.
-    fn member_device_ids(&self, _user: UserId) -> impl Future<Output = R<Vec<DeviceId>>> + Send {
+    /// The devices of `user` that were really removed here and are not registered again, the
+    /// latest first, at most `limit`.
+    fn signed_out_devices(
+        &self,
+        _user: UserId,
+        _limit: usize,
+    ) -> impl Future<Output = R<Vec<DeviceId>>> + Send {
         ready(Ok(Vec::new()))
     }
 
-    /// Takes away devices that `home`, the home of the space `vault`, says `user` no longer has,
-    /// from a copy that follows an earlier home of the space, or `origin` where the personal
-    /// vault isn't federated here. It only ever takes away: nothing for an account that began
-    /// here or a copy this server or `home` speaks for. Returns how many devices went.
+    /// Takes away, from the copy of `user` held here, devices that `signer`, the home of a space,
+    /// says were signed out, and records that they were. It only ever takes away, and only where
+    /// the copy follows `signer` or one of `vouched` (the servers the space has a record of this
+    /// account by): never from an account that began here, a copy this server speaks for, or one
+    /// whose personal vault is federated here. Returns how many devices went.
     fn sign_out_copied_devices(
         &self,
-        _vault: Owner,
-        _home: ServerId,
+        _signer: ServerId,
         _user: UserId,
-        _origin: ServerId,
+        _vouched: &[ServerId],
         _devices: &[DeviceId],
     ) -> impl Future<Output = R<u64>> + Send {
         ready(Ok(0))
+    }
+
+    /// Whether the stored member records were applied again since this version first ran.
+    fn member_records_replayed(&self) -> impl Future<Output = R<bool>> + Send {
+        ready(Ok(false))
+    }
+
+    /// Notes that they were.
+    fn mark_member_records_replayed(&self) -> impl Future<Output = R<()>> + Send {
+        ready(Ok(()))
     }
 
     /// [`apply_member_account`](Self::apply_member_account) for an account `home` publishes in

@@ -31,7 +31,7 @@
 
 use crate::cbor::{Fields, Value};
 use crate::error::{FedError, Result};
-use crate::publish::{GONE_KEY, Publisher};
+use crate::publish::{GONE_KEY, Publisher, whole_records};
 use crate::replicate::{FedStore, Replica};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::policies::{MasterPasswordPolicy, SpacePolicies, TimeoutAction};
@@ -871,26 +871,28 @@ impl<S: FedStore> Replica<S> {
         };
         let key = user.0.as_bytes().to_vec();
         let mut account = None;
-        let mut signed_out = None;
-        // In index order, so the last of each is the newest.
-        for stored in records {
-            if stored.status != crate::ports::HomeStatus::Applied
-                || crate::publish::entity_key(&stored.record.payload).as_deref()
-                    != Some(key.as_slice())
-            {
+        let mut signed_out = Vec::new();
+        // In index order, so the last account record is the newest.
+        for record in whole_records(&records) {
+            if crate::publish::entity_key(&record.payload).as_deref() != Some(key.as_slice()) {
                 continue;
             }
-            match stored.record.kind.as_str() {
-                crate::members::KIND | crate::members::HEIR_KIND => account = Some(stored.record),
-                crate::members::SIGNED_OUT_KIND => signed_out = Some(stored.record),
+            match record.kind.as_str() {
+                crate::members::KIND | crate::members::HEIR_KIND => account = Some(record),
+                crate::members::SIGNED_OUT_KIND => signed_out.push(record),
                 _ => {}
             }
+        }
+        // The sign-outs go on both sides of the account: before, so a removal is recorded while
+        // the device is still listed, and after, so no older list brings a device back.
+        for record in &signed_out {
+            self.apply_signed_out_record(record).await;
         }
         if let Some(record) = account {
             self.apply_member_record(&record).await;
         }
-        if let Some(record) = signed_out {
-            self.apply_signed_out_record(&record).await;
+        for record in &signed_out {
+            self.apply_signed_out_record(record).await;
         }
     }
 

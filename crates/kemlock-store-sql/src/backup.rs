@@ -246,6 +246,8 @@ fn registry() -> Result<Vec<TableSpec>, StoreError> {
         federation_wiring::peer_acknowledgements::Entity,
         federation_wiring::vault_offers::Entity,
         federation_wiring::replicated_accounts::Entity,
+        federation_wiring::signed_out_devices::Entity,
+        federation_wiring::erased_accounts::Entity,
         federation_wiring::federation_erasures::Entity,
         federation_wiring::federation_replicated_sends::Entity,
         federation_wiring::federation_withheld::Entity,

@@ -4,11 +4,13 @@
 //! Lists the console shows are read as a few small columns and put together here, so a page of
 //! accounts never loads a sealed private key and the code is the same on every backend.
 
+use super::privacy::mark_account_erased;
 use crate::convert::utc;
 use crate::error::{StoreResult, map_db};
 use crate::store::SqlStore;
 use crate::tables::admin::{event_rows, invites, requests, user_state};
 use crate::tables::federation::item_siblings;
+use crate::tables::federation_wiring::signed_out_devices;
 use crate::tables::space_recovery;
 use crate::tables::space_tables::collection_grants::GRANTEE_MEMBER;
 use crate::tables::space_tables::{
@@ -300,7 +302,10 @@ impl AdminUserRepo for SqlStore {
 
     async fn erase_user(&self, user: UserId) -> Result<(), StoreError> {
         let txn = self.writer().begin().await.store()?;
-        let outcome = erase_in(&txn, user).await;
+        let outcome = match erase_in(&txn, user).await {
+            Ok(()) => mark_account_erased(&txn, user.0).await,
+            refused => refused,
+        };
         finish(txn, outcome, "erasing an account").await
     }
 
@@ -513,6 +518,11 @@ async fn erase_in(txn: &DatabaseTransaction, user: UserId) -> Result<(), StoreEr
         .store()?;
     refresh_tokens::Entity::delete_many()
         .filter(refresh_tokens::Column::UserId.eq(user.0))
+        .exec(txn)
+        .await
+        .store()?;
+    signed_out_devices::Entity::delete_many()
+        .filter(signed_out_devices::Column::UserId.eq(user.0))
         .exec(txn)
         .await
         .store()?;
