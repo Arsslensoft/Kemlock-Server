@@ -33,6 +33,24 @@ struct UnlockInner {
     first_told: HashMap<GrantId, OffsetDateTime>,
 }
 
+impl UnlockInner {
+    /// A request that begins has had no warning yet.
+    fn forget_warnings(&mut self, grant: &EmergencyGrant, from: EmergencyState) {
+        if grant.state == EmergencyState::RecoveryInitiated && from != grant.state {
+            self.told.remove(&grant.id);
+            self.first_told.remove(&grant.id);
+        }
+    }
+
+    /// Whether the request that began at `since` is the one running.
+    fn request_runs(&self, id: GrantId, since: OffsetDateTime) -> bool {
+        self.grants.get(&id).is_some_and(|g| {
+            g.state == EmergencyState::RecoveryInitiated
+                && g.recovery_initiated_at.is_some_and(|at| at <= since)
+        })
+    }
+}
+
 /// The maps behind the three repositories.
 #[derive(Clone, Default)]
 pub(crate) struct UnlockState(Arc<Mutex<UnlockInner>>);
@@ -269,6 +287,7 @@ impl EmergencyRepo for FakeStore {
         match g.grants.get_mut(&grant.id) {
             Some(stored) if stored.state == from => {
                 *stored = grant.clone();
+                g.forget_warnings(grant, from);
                 Ok(true)
             }
             _ => Ok(false),
@@ -290,6 +309,7 @@ impl EmergencyRepo for FakeStore {
                     && version.is_none_or(|version| stored.updated_at == version) =>
             {
                 *stored = grant.clone();
+                g.forget_warnings(grant, from);
                 Ok(true)
             }
             _ => Ok(false),
@@ -325,7 +345,10 @@ impl EmergencyRepo for FakeStore {
         at: OffsetDateTime,
     ) -> Result<(), StoreError> {
         self.note_request_seen(id, since, at).await?;
-        self.unlock.lock().told.insert(id, at);
+        let mut g = self.unlock.lock();
+        if g.request_runs(id, since) {
+            g.told.insert(id, at.max(since));
+        }
         Ok(())
     }
 
@@ -336,6 +359,10 @@ impl EmergencyRepo for FakeStore {
         at: OffsetDateTime,
     ) -> Result<(), StoreError> {
         let mut g = self.unlock.lock();
+        if !g.request_runs(id, since) {
+            return Ok(());
+        }
+        let at = at.max(since);
         let first = g.first_told.entry(id).or_insert(at);
         if *first < since {
             *first = at;

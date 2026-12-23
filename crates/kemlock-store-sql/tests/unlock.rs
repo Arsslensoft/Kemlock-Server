@@ -394,15 +394,41 @@ async fn emergency(store: &SqlStore) {
         EmergencyRepo::request_first_told_at(store, grant.id).await,
         Ok(Some(started))
     );
-    // A warning of a later request replaces one from before it.
+    // The owner refuses and the contact asks again: that request has had no warning yet.
     let again = started + Duration::days(1);
-    EmergencyRepo::note_request_seen(store, grant.id, again, again)
+    grant.reject(again).expect("running");
+    assert!(
+        EmergencyRepo::save_grant(store, &grant, EmergencyState::RecoveryInitiated)
+            .await
+            .expect("save")
+    );
+    grant.initiate(again).expect("refused");
+    assert!(
+        EmergencyRepo::save_grant(store, &grant, EmergencyState::Rejected)
+            .await
+            .expect("save")
+    );
+    // The mail about the refused request goes out only now, and counts for nothing.
+    EmergencyRepo::note_request_mailed(store, grant.id, started, again + Duration::seconds(5))
+        .await
+        .expect("noted");
+    assert_eq!(
+        EmergencyRepo::request_told_at(store, grant.id).await,
+        Ok(None)
+    );
+    assert_eq!(
+        EmergencyRepo::request_first_told_at(store, grant.id).await,
+        Ok(None)
+    );
+    // A warning noted by a clock a little behind counts from the request on.
+    EmergencyRepo::note_request_seen(store, grant.id, again, again - Duration::seconds(1))
         .await
         .expect("noted");
     assert_eq!(
         EmergencyRepo::request_first_told_at(store, grant.id).await,
         Ok(Some(again))
     );
+    let started = again;
     EmergencyRepo::note_request_mailed(store, grant.id, started, started)
         .await
         .expect("noted");
