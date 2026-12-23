@@ -27,7 +27,9 @@ pub struct RemovePassword<U, P, K, E> {
 }
 
 impl<U: UserRepo, P: PasskeyRepo, K: RecoveryKitRepo, E: Platform> RemovePassword<U, P, K, E> {
-    pub async fn execute(&self, user: UserId) -> Result<User, ProfileError> {
+    /// The account, when its password can be removed. [`execute`](Self::execute) checks this
+    /// again; asked on its own before a one-time proof is spent on a removal that can't happen.
+    pub async fn check(&self, user: UserId) -> Result<User, ProfileError> {
         let before = account(&self.users, user).await?;
         if !has_password(&before) {
             return Err(ProfileError::NoPassword);
@@ -52,6 +54,11 @@ impl<U: UserRepo, P: PasskeyRepo, K: RecoveryKitRepo, E: Platform> RemovePasswor
         if prf_count < 2 || !has_current_kit {
             return Err(ProfileError::PasswordlessNotReady);
         }
+        Ok(before)
+    }
+
+    pub async fn execute(&self, user: UserId) -> Result<User, ProfileError> {
+        let before = self.check(user).await?;
 
         let now = self.env.now();
         let after = User {

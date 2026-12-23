@@ -657,6 +657,10 @@ where
     guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
     let request: ProofRequest = body.json()?;
     let id = passkey_id(&id)?;
+    // Refusals known beforehand come first, so none of them costs the one-time proof.
+    manage(&api, &runtime)
+        .check_delete(authed.actor.user, id)
+        .await?;
     // A passkey is a way in that a stolen session could take away from the owner, so it goes only
     // on a fresh proof, as a security key does.
     require_proof(
@@ -715,6 +719,10 @@ where
         return Ok(StatusCode::NO_CONTENT);
     }
     guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
+    // A stale or malformed copy, or a passkey that isn't there, is refused before the proof.
+    manage(&api, &runtime)
+        .check_wrap(authed.actor.user, id, &wrap)
+        .await?;
     let proof = request
         .proof
         .as_ref()
@@ -862,6 +870,9 @@ where
 {
     guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
     let request: ProofRequest = body.json()?;
+    security_keys(&api, &runtime)
+        .check_remove(authed.actor.user, slot)
+        .await?;
     require_proof(
         &api,
         &authed,

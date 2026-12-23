@@ -550,6 +550,14 @@ where
         self.store_registration(user, checked).await
     }
 
+    /// Whether there is a key in `slot` to remove: asked before a one-time proof is spent on it.
+    pub async fn check_remove(&self, user: UserId, slot: u8) -> Result<(), AppError> {
+        if !self.load(user).await?.keys.iter().any(|k| k.id == slot) {
+            return Err(AppError::NotFound);
+        }
+        Ok(())
+    }
+
     /// Removes the key in `slot`; `NotFound` when the slot is empty. With the last key gone the
     /// method is off.
     pub async fn remove(&self, user: UserId, slot: u8) -> Result<KeyList, AppError> {

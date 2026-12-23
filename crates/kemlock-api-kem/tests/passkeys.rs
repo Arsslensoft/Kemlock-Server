@@ -1861,6 +1861,43 @@ fn the_openapi_document_names_the_routes() {
 }
 
 #[tokio::test]
+async fn a_passkey_that_is_not_there_costs_no_proof() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sam@example.org").await;
+    let token = Some(s1.access_token.as_str());
+    let (id, _) = pk.new_passkey(&d1, &s1, "Laptop", None).await;
+
+    let proof = pk.password_proof(&d1, &s1).await;
+    let unknown = format!("/kem/v1/account/passkeys/{}", uuid::Uuid::new_v4());
+    let missing = pk
+        .call(
+            &d1,
+            "DELETE",
+            &unknown,
+            token,
+            Some(json!({"proof": proof})),
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    // The same one-time proof still works.
+    let deleted = pk
+        .call(
+            &d1,
+            "DELETE",
+            &format!("/kem/v1/account/passkeys/{id}"),
+            token,
+            Some(json!({"proof": proof})),
+        )
+        .await;
+    assert_eq!(
+        deleted.status,
+        StatusCode::NO_CONTENT,
+        "{:?}",
+        deleted.json()
+    );
+}
+
+#[tokio::test]
 async fn deleting_the_last_passkey_of_a_passwordless_non_sso_account_answers_409_last_way_in() {
     let pk = pk();
     let (d1, s1) = pk.signed_in("last-way@example.org").await;

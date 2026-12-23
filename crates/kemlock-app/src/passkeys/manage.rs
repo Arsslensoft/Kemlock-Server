@@ -250,6 +250,15 @@ where
     /// [`AppError::LastWayIn`] when deleting this passkey would leave an account without a master
     /// password or confirmed single sign-on identity with no way to sign in.
     pub async fn delete(&self, user: UserId, id: PasskeyId) -> Result<(), AppError> {
+        self.check_delete(user, id).await?;
+        self.passkeys.delete_passkey(user, id).await?;
+        self.record("passkey.delete", user, id).await;
+        Ok(())
+    }
+
+    /// Whether [`delete`](Self::delete) would go ahead. It checks this itself; asked on its own
+    /// before a one-time proof is spent on it.
+    pub async fn check_delete(&self, user: UserId, id: PasskeyId) -> Result<(), AppError> {
         let account = self.account(user).await?;
         let passkeys = self.passkeys.passkeys_of(user).await?;
         if !passkeys.iter().any(|p| p.id == id) {
@@ -261,8 +270,22 @@ where
         {
             return Err(AppError::LastWayIn);
         }
-        self.passkeys.delete_passkey(user, id).await?;
-        self.record("passkey.delete", user, id).await;
+        Ok(())
+    }
+
+    /// Whether [`set_wrap`](Self::set_wrap) would take this copy, for the same reason as
+    /// [`check_delete`](Self::check_delete).
+    pub async fn check_wrap(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+        wrap: &PrfWrap,
+    ) -> Result<(), AppError> {
+        let account = self.account(user).await?;
+        checked_wrap(&account, wrap.clone())?;
+        if !self.list(user).await?.iter().any(|p| p.id == id) {
+            return Err(AppError::NotFound);
+        }
         Ok(())
     }
 
