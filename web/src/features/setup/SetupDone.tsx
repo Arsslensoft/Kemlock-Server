@@ -1,5 +1,7 @@
+import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
+import { admin as adminApi } from '@/features/admin/client';
 import { useT } from '@/i18n';
 import type { ServerBasicsValues } from '@/lib/schemas';
 import { AuthPage } from '@/ui/AuthPage';
@@ -22,6 +24,13 @@ export default function SetupDone() {
   const memory = setupMemory.get();
   const basics: ServerBasicsValues | undefined = memory.basics;
   const admin = memory.adminName ? `${memory.adminName}, ${memory.adminEmail ?? ''}` : null;
+  // Mail can be set by the server's environment, with nothing typed on the setup page.
+  const overview = useQuery({
+    queryKey: ['admin', 'overview'],
+    queryFn: () => adminApi.overview(),
+    enabled: basics !== undefined && !basics.mailHost,
+    retry: false,
+  });
   return (
     <AuthPage badge="admin" width={680}>
       <SetupSteps current={4} />
@@ -54,7 +63,7 @@ export default function SetupDone() {
                   : t('setup.server.join.anyone')}
             </Row>
             <Row term={t('setup.done.email')}>
-              {basics.mailHost ? basics.mailHost : t('setup.done.off')}
+              {basics.mailHost ? basics.mailHost : overview.data?.mailConfigured ? t('setup.done.on') : t('setup.done.off')}
             </Row>
             <Row term={t('setup.done.push')}>{basics.push ? t('setup.done.on') : t('setup.done.off')}</Row>
             <Row term={t('setup.done.files')}>
