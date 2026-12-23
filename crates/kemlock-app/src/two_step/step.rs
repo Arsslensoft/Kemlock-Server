@@ -84,7 +84,9 @@ where
     }
 
     /// Sends a code to the address the account set up. An account without the method gets
-    /// `Unauthorized`, like any wrong answer to a second step.
+    /// `Unauthorized`, like any wrong answer to a second step. A challenge with less time left
+    /// than a code lives is `ChallengeExpired`: the person signs in again, rather than get a
+    /// code that dies early.
     pub async fn send_email_code(&self, challenge: &[u8], jkt: &str) -> Result<(), AppError> {
         let challenge = self.bound(challenge, jkt)?;
         let user = self
@@ -93,6 +95,18 @@ where
             .await?
             .ok_or(AppError::Unauthorized)?;
         challenge.require_current(&user)?;
+        let left = challenge.expires_at - self.sessions.env.now().unix_timestamp();
+        if left < i64::from(self.two_step.settings.email_expiration_secs)
+            && self
+                .two_step
+                .two_factor
+                .list(user.id)
+                .await?
+                .iter()
+                .any(|t| t.method == TwoFactorMethod::Email && t.enabled)
+        {
+            return Err(AppError::ChallengeExpired);
+        }
         self.two_step
             .email_send_login_code(&user)
             .await

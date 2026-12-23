@@ -41,6 +41,8 @@ pub struct ConfigResponse {
     pub domain: String,
     /// `"needs-admin"`, `"pending"` or `"complete"`.
     pub setup: String,
+    /// Whether someone without an invitation may register: sign-ups are on, or a domain
+    /// whitelist lists domains (which addresses those are isn't said here).
     pub signups_allowed: bool,
     pub features: Vec<String>,
     /// The servers of each federated vault asked for with `?vault=`: the home first, then the

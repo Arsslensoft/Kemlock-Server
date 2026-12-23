@@ -802,7 +802,7 @@ the replica (same id or email: refused and logged). A record is applied only for
 belongs to its vault: the owner of a personal vault, or a confirmed member of a space as the
 replica already knows it (so the home publishes a space's own records before its members'
 accounts), and a copy follows the one server it came from: another home's record for it is
-refused. A member whose account record came before the member's own record is not lost: when the
+refused (a space that changed homes has its own records, below). A member whose account record came before the member's own record is not lost: when the
 replica applies the member record it applies that account record again, and a space's home makes
 an account record once more for a member whose latest one is older than the member's first record
 (homes made them in that order before). The home of an account's personal vault speaks for the
@@ -813,6 +813,28 @@ refused. A stale-epoch record is quarantined like any home-only write.
 
 A copy carries at most 64 device registrations: where a server allows an account more, those used
 last go.
+
+**Members of a space that changed homes.** A space's new home holds the members of a former home as
+copies that it does not speak for. For each confirmed member whose copy follows a former home of the
+space (or the server such a record named), it publishes a `member-heir` record: `{0: 1, 1: user id,
+2: the server the copy came from, 3: the account as a member-account payload}`. A replica applies it
+as it applies a member's account, except that it only makes a copy where there is none or updates one
+that follows this home: never an account that began there, a copy that follows another server, or
+one whose personal vault it federates. A copy made this way remembers where the account came from,
+takes that server's own record when one arrives, and follows it from then on. This carries members
+on to a replica added after a promotion, and through the next one.
+
+The new home also publishes `member-signed-out`: `{0: 1, 1: user id, 2: the server the copy came
+from, 3: up to 1024 device ids}`, the devices an earlier account record of the space listed that the
+home no longer has, kept from one record to the next. A replica of a space that has changed homes
+removes them, with their sessions, from a copy that follows an earlier home of the space, or the
+server the record names where the replica doesn't federate the personal vault. It is a removal only:
+nothing for an account that began there, or for a copy the signing home speaks for, whose account
+record already lists its devices.
+
+A device the new home never had can't be signed out from there. The account's own server, where it
+still runs, keeps the device and lists it again in its next account record, so sign it out there
+too. A server that predates these two kinds ignores them.
 
 **Which server speaks for an account.** A copy follows the home of its personal vault, or else the
 server it came from. A promotion that makes this server that home makes the account this server's
@@ -860,13 +882,15 @@ before this server began to record registrations, whether or not it was back by 
 like a device the other home listed, it cannot sign in by its key.
 
 **When nobody can sign in.** An account that comes back needs a password record kept here, a device
-that registered here, a passkey or a single sign-on link. It can have none: the person changed the
+that registered here, a passkey or a single sign-on link to the provider that is set up, switched on
+and offered for its address. A device of an account with a link never signs in by its key. It can
+have none: the person changed the
 password at the other home, so this server dropped its record, and signed in only there since, on a
 new phone for example, with nothing else set up here. This server then holds the whole vault and the
 person cannot sign in to it. That is what keeps a former home from planting a way in, and there is no
 other way in: a Recovery Kit opens the vault but signs nobody in. The console says so before the
 server is made the vault's home (`noWayIn`, below). The same holds for a copy promoted with no
-device, passkey or link.
+device, passkey or such a link.
 
 **An account that began on another server** keeps everything when it is promoted here: its home was
 its authority until then, so the devices its home had listed by the promotion sign in by their keys,
@@ -1138,7 +1162,8 @@ document at `/admin/v1/federation/openapi.json`.
 - **Vaults.** Each vault carries `ownerEmail` (an account's vault), `members`, `sizeBytes`,
   `waitingChanges` and `noWayIn`: an account's vault that this server holds and may become the home
   of, where nobody could then sign in to the account (no password record, no device that may sign in
-  by its key, no passkey, no single sign-on link). The console warns before promoting it. A vault's name is ciphertext under a key only its members hold, so the server
+  by its key, no passkey, no single sign-on link the provider set up and switched on here still
+  serves). The console warns before promoting it. A vault's name is ciphertext under a key only its members hold, so the server
   has none to give: a space has no email either, and the console shows its short id. `GET .../shareable` lists the
   vaults homed here that no peer holds yet (a vault whose policy went back to Local counts).
 - **Peers.** Each peer carries `lagChanges` (versions this server holds that its last pull from the

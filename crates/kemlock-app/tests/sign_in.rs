@@ -324,7 +324,7 @@ async fn a_challenge_expires_and_a_method_the_account_lacks_is_refused() {
             jkt: "jkt-1".to_owned(),
         })
         .await;
-    assert!(matches!(late, Err(AppError::Invalid(_))));
+    assert_eq!(late.map(|_| ()), Err(AppError::ChallengeExpired));
 }
 
 #[tokio::test]
@@ -569,7 +569,7 @@ async fn a_challenge_names_its_account_only_while_it_is_fresh_and_genuine() {
     world.env.clock.advance(Duration::minutes(6));
     assert!(matches!(
         world.sign_in().challenge_user(&challenge),
-        Err(AppError::Invalid(_))
+        Err(AppError::ChallengeExpired)
     ));
 }
 

@@ -163,7 +163,9 @@ impl StepFilter {
     }
 
     /// How long the two-step challenge that lists `methods` lives: `base`, and where an emailed
-    /// code is one of them at least as long as the code, so a slow mail can still be used.
+    /// code is one of them at least twice as long as the code, so a slow mail can still be used
+    /// and a code asked for again late still has its whole time
+    /// ([`TwoStepSignIn::send_email_code`] mails none that would not).
     pub fn challenge_ttl(&self, methods: &[TwoFactorMethod], base: Duration) -> Duration {
         if !methods.contains(&TwoFactorMethod::Email) {
             return base;
@@ -172,7 +174,7 @@ impl StepFilter {
             || TwoStepSettings::default().email_expiration_secs,
             |settings| settings.email_expiration_secs,
         );
-        base.max(Duration::seconds(i64::from(code)))
+        base.max(Duration::seconds(2 * i64::from(code)))
     }
 
     /// The methods among `rows` that are on and can be answered.

@@ -6,7 +6,7 @@ use crate::dpop::DpopVerifier;
 use crate::live::LiveHub;
 use crate::ratelimit::{Limiter, Proxy};
 use crate::replay::{Full, TimedSet};
-use kemlock_app::admin::{InviteGate, InviteTicket, Live};
+use kemlock_app::admin::{AccountErasure, AdminError, InviteGate, InviteTicket, Live};
 use kemlock_app::dedup::TagStore;
 use kemlock_app::devices::{DeviceUseRepo, RecordDeviceUse, USE_GRANULARITY};
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
@@ -103,6 +103,29 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Outbox for Behind<S,
 
     fn sends_mail(&self) -> bool {
         self.notices.mails()
+    }
+}
+
+/// [`Api::erasing_to_its_end`]'s erasure.
+struct ToItsEnd<S, P, K> {
+    api: Api<S, P, K>,
+    erasure: Arc<dyn AccountErasure>,
+}
+
+impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> AccountErasure for ToItsEnd<S, P, K> {
+    fn erase(&self, user: UserId, admin: UserId) -> BoxFuture<'_, Result<(), AdminError>> {
+        let erasure = self.erasure.clone();
+        Box::pin(async move {
+            self.api
+                .background
+                .finish("account erasure", async move { erasure.erase(user, admin).await })
+                .await
+                .unwrap_or_else(|| {
+                    Err(AdminError::App(AppError::Store(
+                        "the erasure stopped".to_owned(),
+                    )))
+                })
+        })
     }
 }
 
@@ -447,6 +470,23 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             api: self.clone(),
             notices: self.hub.notices(),
         }))
+    }
+
+    /// `erasure`, run in the server's background tasks and only waited for: a request that is
+    /// dropped (the console closed) doesn't stop it between its rows and its mail.
+    pub fn erasing_to_its_end(
+        &self,
+        erasure: Arc<dyn AccountErasure>,
+    ) -> Arc<dyn AccountErasure>
+    where
+        S: Send + Sync,
+        P: Send + Sync,
+        K: Send + Sync,
+    {
+        Arc::new(ToItsEnd {
+            api: self.clone(),
+            erasure,
+        })
     }
 
     /// Tells the sign-in use cases what this server can answer as a second step, so the methods

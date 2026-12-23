@@ -83,7 +83,8 @@ impl PromotionMode {
 pub trait FedAdminRepo: Send + Sync {
     /// Whether nobody could sign in to `user`'s account here were this server the home of its
     /// vault: no password record, no device that may sign in by its key, no passkey and no single
-    /// sign-on link. The console warns before such a vault is made home here.
+    /// sign-on link to a provider this server offers them. The console warns before such a vault
+    /// is made home here.
     fn no_way_in(&self, _user: UserId) -> impl Future<Output = R<bool>> + Send {
         ready(Ok(false))
     }
@@ -370,6 +371,59 @@ pub trait MemberStore: Send + Sync {
         _user: UserId,
     ) -> impl Future<Output = R<Option<MemberAccount>>> + Send {
         ready(Ok(None))
+    }
+
+    /// The account of a copy another server still speaks for, when that server is one of
+    /// `speakers` (former homes of a space): what the space's new home publishes, with the server
+    /// the copy came from. `None` otherwise.
+    fn inherited_account(
+        &self,
+        _user: UserId,
+        _speakers: &[ServerId],
+    ) -> impl Future<Output = R<Option<(ServerId, MemberAccount)>>> + Send {
+        ready(Ok(None))
+    }
+
+    /// The server the copy `user` came from, `None` for an account that began here.
+    fn copy_origin(&self, _user: UserId) -> impl Future<Output = R<Option<ServerId>>> + Send {
+        ready(Ok(None))
+    }
+
+    /// The ids of every device `user` has here.
+    fn member_device_ids(
+        &self,
+        _user: UserId,
+    ) -> impl Future<Output = R<Vec<DeviceId>>> + Send {
+        ready(Ok(Vec::new()))
+    }
+
+    /// Takes away devices that `home`, the home of the space `vault`, says `user` no longer has,
+    /// from a copy that follows an earlier home of the space, or `origin` where the personal
+    /// vault isn't federated here. It only ever takes away: nothing for an account that began
+    /// here or a copy this server or `home` speaks for. Returns how many devices went.
+    fn sign_out_copied_devices(
+        &self,
+        _vault: Owner,
+        _home: ServerId,
+        _user: UserId,
+        _origin: ServerId,
+        _devices: &[DeviceId],
+    ) -> impl Future<Output = R<u64>> + Send {
+        ready(Ok(0))
+    }
+
+    /// [`apply_member_account`](Self::apply_member_account) for an account `home` publishes in
+    /// the place of `origin`, which spoke for it before `home` took the space over. It makes a
+    /// copy where there is none and updates one that follows `home`, and nothing else; the copy it
+    /// makes takes `origin`'s own record later.
+    fn apply_inherited_account(
+        &self,
+        _vault: Owner,
+        _home: ServerId,
+        _origin: ServerId,
+        _account: &MemberAccount,
+    ) -> impl Future<Output = R<MemberApply>> + Send {
+        ready(Ok(MemberApply::Unchanged))
     }
 
     /// Stores a copy of an account, published by `home` as the home of `vault`, replacing an

@@ -722,7 +722,7 @@ async fn a_sign_in_that_is_not_right_is_unauthorized_and_leaves_no_device() {
         fx.verify(started.challenge, answer, JKT)
             .await
             .expect_err("refused"),
-        unauthorized()
+        SsoError::App(AppError::ChallengeExpired)
     );
 
     // A credential the server doesn't know.

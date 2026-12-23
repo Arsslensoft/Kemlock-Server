@@ -1607,6 +1607,148 @@ async fn after_a_failover_the_old_homes_own_members_keep_their_space() {
     );
 }
 
+/// Whether the server of `phone` refuses the device-key sign-in of `device` outright.
+async fn refuses_device(phone: &Phone, device: DeviceId) -> bool {
+    phone
+        .send(
+            "POST",
+            "/kem/v1/auth/device-key/challenge",
+            None,
+            &[],
+            Some(json!({"deviceId": device.0})),
+        )
+        .await
+        .status
+        == StatusCode::UNAUTHORIZED
+}
+
+/// A space member whose own vault isn't federated is carried on by each new home of the space,
+/// to a replica added after a promotion and through a second promotion, and a device signed out
+/// at the new home is refused at every replica that holds a copy of the account.
+#[tokio::test]
+async fn a_promoted_space_home_carries_its_members_on_and_signs_out_their_devices() {
+    let fabric = Arc::new(Fabric::default());
+    let a = Node::new("heir-a", &fabric).await;
+    let b = Node::new("heir-b", &fabric).await;
+    let c = Node::new("heir-c", &fabric).await;
+    let d = Node::new("heir-d", &fabric).await;
+    for (one, other) in [(&a, &b), (&a, &c), (&a, &d), (&b, &c), (&b, &d), (&c, &d)] {
+        pair(one, other).await;
+    }
+
+    // The member lives at A, with a phone and a laptop; only the space is federated.
+    let owner = new_user("owner@example.org");
+    let member = new_user("member@example.org");
+    for user in [&owner, &member] {
+        UserRepo::insert(a.store(), user).await.expect("an account");
+    }
+    let phone_key = Arc::new(DpopSigner::es256());
+    let laptop_key = Arc::new(DpopSigner::es256());
+    let [phone, laptop] = [&phone_key, &laptop_key].map(|key| Device {
+        id: DeviceId::random(),
+        user: member.id,
+        name: "A device".to_owned(),
+        kind: DeviceKind::KemlockAndroid,
+        dpop_jkt: Some(key.thumbprint()),
+        created_at: OffsetDateTime::now_utc(),
+        last_seen_at: OffsetDateTime::now_utc(),
+    });
+    for device in [&phone, &laptop] {
+        DeviceRepo::upsert(a.store(), device)
+            .await
+            .expect("a device");
+    }
+    let (space, _) = make_space(&a, &[&owner, &member], false).await;
+    let vault = Owner::Space(space);
+    a.facade
+        .set_policy(vault, Policy::Federated, vec![b.id, d.id])
+        .await
+        .expect("the home federates the space");
+    for replica in [&b, &d] {
+        a.visit(replica).await;
+        replica
+            .facade
+            .accept_offer(vault)
+            .await
+            .expect("the replica accepts");
+        a.visit(replica).await;
+        replica.visit(&a).await;
+    }
+
+    // A is lost. B takes the space over and then adds C as a replica.
+    fabric.set_down(a.id, true);
+    b.facade.promote(vault, unix_now()).await.expect("promoted");
+    b.visit(&d).await;
+    d.facade
+        .accept_demotion(vault)
+        .await
+        .expect("D's admin accepts");
+    b.facade
+        .set_policy(vault, Policy::Federated, vec![c.id, d.id, a.id])
+        .await
+        .expect("a new replica");
+    b.visit(&d).await;
+    d.facade
+        .accept_offer(vault)
+        .await
+        .expect("D accepts the new server");
+    b.visit(&d).await;
+    b.visit(&c).await;
+    c.facade.accept_offer(vault).await.expect("C accepts");
+    b.visit(&c).await;
+    c.visit(&b).await;
+    b.visit(&c).await;
+    assert!(
+        UserRepo::by_id(c.store(), member.id)
+            .await
+            .expect("a read")
+            .is_some(),
+        "the new replica holds the member's account"
+    );
+
+    // B is lost too and C takes over: the member signs in there.
+    fabric.set_down(b.id, true);
+    // One phone for each server: a server takes a proof id only once.
+    let [at_b, at_c, at_d] = [&b, &c, &d].map(|node| Phone::new(node, &phone_key));
+    c.facade.promote(vault, unix_now()).await.expect("promoted");
+    c.visit(&d).await;
+    d.facade
+        .accept_demotion(vault)
+        .await
+        .expect("D's admin accepts C");
+    at_c.sign_in(phone.id).await;
+    fabric.set_down(b.id, false);
+    c.visit(&b).await;
+    b.facade
+        .accept_demotion(vault)
+        .await
+        .expect("B's admin accepts C");
+    c.visit(&b).await;
+    c.visit(&d).await;
+    for server in [&at_b, &at_c, &at_d] {
+        server.sign_in(phone.id).await;
+    }
+
+    // The phone is stolen, and the member signs it out at C.
+    DeviceRepo::remove(c.store(), phone.id)
+        .await
+        .expect("signed out");
+    c.visit(&b).await;
+    c.visit(&d).await;
+    for server in [&at_b, &at_c, &at_d] {
+        assert!(
+            refuses_device(server, phone.id).await,
+            "{} still takes the signed-out phone",
+            server.domain
+        );
+    }
+    for node in [&b, &c, &d] {
+        Phone::new(node, &laptop_key)
+            .sign_in(laptop.id)
+            .await;
+    }
+}
+
 // ---- the event logs: only when the sender's Send and the receiver's Pull are both on ----
 
 #[tokio::test]

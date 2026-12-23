@@ -1205,7 +1205,7 @@ where
     request_body = StepChallengeRequest,
     responses(
         (status = 204, description = "A code was mailed to the address the account set up"),
-        (status = 400, description = "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made, or the server can't mail codes", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "`challenge-expired`: the sign-in took too long, or has less time left than a mailed code lives, start again from the first step; `invalid-request`: not a challenge this server made, or the server can't mail codes", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Another device key, or the account has no email method", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Too many codes asked for", body = ProblemDoc, content_type = "application/problem+json"),
     )

@@ -584,7 +584,8 @@ async fn an_emailed_code_is_set_up_with_the_code_and_turned_off_only_with_a_proo
             Some(json!({"address": "mfa@example.org", "code": "nope"})),
         )
         .await;
-    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
+    assert_eq!(wrong.problem(), "code-wrong");
 
     let (_, code) = rig.mailbox.last();
     // Turning on the first step takes a fresh proof too: the master password, with none on yet.
@@ -1804,7 +1805,7 @@ async fn a_mailed_code_can_be_used_after_six_minutes_and_not_after_the_code_ran_
         .await;
     assert_eq!(signed.status, StatusCode::OK, "{:?}", signed.json());
 
-    rig.app.clock.advance(time::Duration::minutes(4));
+    rig.app.clock.advance(time::Duration::minutes(14));
     every_route_says(&rig, &late_device, &late_challenge, "challenge-expired").await;
 }
 

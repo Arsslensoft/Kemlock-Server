@@ -586,10 +586,7 @@ where
                 api.crypto.clone(),
             ))
             // "Delete user" takes the whole erasure: Sends, files, the sign-in log, federated peers.
-            .with_account_erasure(Arc::new(crate::privacy::ToItsEnd {
-                erasure: Arc::new(admin_erasure),
-                api: api.clone(),
-            }))
+            .with_account_erasure(api.erasing_to_its_end(Arc::new(admin_erasure)))
             .on_settings_saved({
                 let settings = settings.clone();
                 move || settings.nudge()
@@ -829,12 +826,16 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         shutdown_signal(),
     )
     .await;
-    // Mail still on its way goes out before the process ends.
+    // Mail still on its way goes out, and an account erasure under way finishes, before the
+    // process ends.
     if tokio::time::timeout(MAIL_DRAIN_TIMEOUT, api.background.drain())
         .await
         .is_err()
     {
-        tracing::warn!("some mail was not sent before the server stopped");
+        tracing::warn!(
+            "the server stopped before its background work was done: some mail may not have been \
+             sent, and an account erasure may not have finished"
+        );
     }
     background.abort();
     retention.abort();
