@@ -38,11 +38,16 @@ beforeEach(async () => {
 
 function setup(served: ItemDto[]) {
   const batches: ItemDto[][] = [];
+  /** The single writes as the server gets them, so signed. */
+  const puts: ItemDto[] = [];
   const store = new VaultStore();
   const deps: VaultDeps = {
     api: signedApi(
       {
-        putItem: async (item) => ({ item, etag: null }),
+        putItem: async (item) => {
+          puts.push(item);
+          return { item, etag: null };
+        },
         putBatch: async (request) => {
           batches.push(request.writes.map((write) => write.item));
           return request.writes.map((write) => write.item);
@@ -57,7 +62,7 @@ function setup(served: ItemDto[]) {
     crypto,
     writes: createWriteChecker({ crypto, accountId: () => ACCOUNT, spaceSigner: async () => null }),
   };
-  return { store, deps, batches };
+  return { store, deps, batches, puts };
 }
 
 describe('items no signed list names', () => {
@@ -115,16 +120,10 @@ describe('a deletion that came without a signature', () => {
   async function held() {
     const served = [await signedItem(crypto, await sealed(B, 1))];
     const run = setup(served);
-    const puts: ItemDto[] = [];
-    const put = run.deps.api.putItem;
-    run.deps.api.putItem = async (item, condition) => {
-      puts.push(item);
-      return put(item, condition);
-    };
     await syncVault(run.deps, run.store);
     served.splice(0, served.length, { id: B, owner: OWN, kind: 'login', format: 'kem1', revision: 2, keyVersion: 1, deleted: true });
     await syncVault(run.deps, run.store);
-    return { ...run, puts };
+    return run;
   }
 
   it('is offered, and keeping the item writes it signed above the deletion', async () => {

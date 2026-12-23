@@ -158,13 +158,16 @@ const putBody = (api: ReturnType<typeof setup>['api'], call = 0) => {
 };
 
 describe('what the person may be asked to keep', () => {
-  it('is what no signed list names, or lists older, and nothing said to be deleted', async () => {
+  it('is what no signed list names, or lists older, deletions included', async () => {
     const run = setup();
     run.stored.set(OWN, served({ owner: OWN, counter: 2, entries: [await listed(A, 2), tomb(C, 3)] }));
     const ask = (id: string, revision: number) => ({ id, revision });
     // A is listed at its revision, or higher than it: not offered; above its entry, it is. B is unlisted.
-    expect(await run.keeper.repairable(OWN, [ask(A, 2), ask(C, 5)])).toEqual(new Set());
+    expect(await run.keeper.repairable(OWN, [ask(A, 2), ask(C, 2)])).toEqual(new Set());
     expect(await run.keeper.repairable(OWN, [ask(A, 3), ask(B, 1)])).toEqual(new Set([A, B]));
+    // C is listed deleted at 3: a copy at or below that is an old one, one above was written since.
+    expect(await run.keeper.repairable(OWN, [ask(C, 3)])).toEqual(new Set());
+    expect(await run.keeper.repairable(OWN, [ask(C, 5)])).toEqual(new Set([C]));
   });
 
   it('is nothing while the signed list is refused', async () => {

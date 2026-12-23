@@ -25,7 +25,10 @@ vi.mock('@/features/vault/hooks', () => ({
   itemFiles: {},
   vaultKey: ['vault'],
 }));
-vi.mock('@/features/vault/fileCopy', () => ({ removeFiles: h.removed }));
+vi.mock('@/features/vault/fileCopy', async (original) => ({
+  ...(await original<typeof import('@/features/vault/fileCopy')>()),
+  removeFiles: h.removed,
+}));
 vi.mock('./attachmentCopy', async (original) => ({
   ...(await original<typeof import('./attachmentCopy')>()),
   copyAttachments: async (_files: unknown, _kept: string, copies: unknown[]) => ({
