@@ -7,6 +7,7 @@ mod privacy_fakes;
 use fakes::*;
 use kemlock_app::b64url;
 use kemlock_app::error::AppError;
+use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::ports::{Clock, DeviceRepo, Event, UserRepo};
 use kemlock_app::privacy::{
     AccountEraser, EraseAccount, ErasedRows, Erasure, ExportAccount, ExportIncident,
@@ -20,6 +21,7 @@ use kemlock_domain::{
 };
 use privacy_fakes::FakePrivacy;
 use std::net::IpAddr;
+use std::sync::{Arc, Mutex};
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
@@ -69,6 +71,17 @@ fn export(world: &World, privacy: &FakePrivacy) -> Export {
     }
 }
 
+/// Keeps what would have been mailed.
+#[derive(Clone, Default)]
+struct Sent(Arc<Mutex<Vec<Notice>>>);
+
+impl Outbox for Sent {
+    fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
+        self.0.lock().expect("lock").push(notice);
+        Box::pin(async {})
+    }
+}
+
 type Erase = EraseAccount<FakeStore, FakePrivacy, FakePrivacy, FakePrivacy, FakePrivacy, FakeEnv>;
 
 fn erase(world: &World, privacy: &FakePrivacy) -> Erase {
@@ -79,6 +92,7 @@ fn erase(world: &World, privacy: &FakePrivacy) -> Erase {
         settings: privacy.clone(),
         log: privacy.clone(),
         env: world.env.clone(),
+        notices: Notices::logging(),
     }
 }
 
@@ -240,11 +254,21 @@ async fn erasing_an_account_removes_its_rows_and_files() {
     let privacy = FakePrivacy::new(&world.store);
     let blob = canned_rows(&privacy);
 
-    let outcome = erase(&world, &privacy)
-        .execute(user.id, Requester::Account)
-        .await
-        .expect("the erasure works");
+    let sent = Sent::default();
+    let outcome = EraseAccount {
+        notices: Notices::with_outbox(Arc::new(sent.clone())),
+        ..erase(&world, &privacy)
+    }
+    .execute(user.id, Requester::Account)
+    .await
+    .expect("the erasure works");
 
+    // The address it had is told, once.
+    let mail = sent.0.lock().expect("lock").clone();
+    assert!(
+        matches!(mail.as_slice(), [Notice::AccountDeleted(n)] if n.to == user.email),
+        "{mail:?}"
+    );
     let Erasure::Erased(report) = outcome else {
         panic!("expected an erasure, got {outcome:?}");
     };

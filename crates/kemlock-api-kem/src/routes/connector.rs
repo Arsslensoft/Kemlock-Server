@@ -168,7 +168,7 @@ mod tests {
         // The last line of defence: an assertion never leaves the page for that address.
         assert!(SCRIPT.contains("if (delivery.redirect === APP_REDIRECT && carriesAssertion(payload)) payload = { error: 'invalid' };"));
         assert!(SCRIPT.contains(
-            "response.signature !== undefined || response.authenticatorData !== undefined"
+            "response.signature !== undefined || response.attestationObject === undefined"
         ));
         // Its refusal reaches the app as `invalid`, like any other bad request.
         assert!(SCRIPT.contains("if (error && error.message === 'invalid') return 'invalid';"));

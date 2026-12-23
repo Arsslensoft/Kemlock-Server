@@ -208,6 +208,13 @@ pub struct EmergencyContactRekeyedNotice {
     pub at: OffsetDateTime,
 }
 
+/// The account was deleted, mailed to the address it had.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountDeletedNotice {
+    pub to: Email,
+    pub at: OffsetDateTime,
+}
+
 /// Everything the server emails.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
@@ -243,6 +250,8 @@ pub enum Notice {
     EmergencyContactRekeyed(EmergencyContactRekeyedNotice),
     /// The link that confirms the address of a new account, mailed to that address.
     SignupVerify(SignupVerifyNotice),
+    /// The account and its data were deleted, mailed to the address it had.
+    AccountDeleted(AccountDeletedNotice),
 }
 
 impl Notice {
@@ -267,6 +276,7 @@ impl Notice {
             Notice::KeysRotated(_) => "keys-rotated",
             Notice::EmergencyContactRekeyed(_) => "emergency-contact-rekeyed",
             Notice::SignupVerify(_) => "signup-verify",
+            Notice::AccountDeleted(_) => "account-deleted",
         }
     }
 }

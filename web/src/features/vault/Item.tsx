@@ -8,7 +8,7 @@
 import { Link, getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useCallback, useState } from 'react';
 import { useT } from '@/i18n';
-import { describeError } from '@/lib/errors';
+import { ErrorText } from '@/ui/ErrorText';
 import { Button, IconButton, buttonClass } from '@/ui/Button';
 import { CopyButton } from '@/ui/CopyButton';
 import { Icon } from '@/ui/Icon';
@@ -249,7 +249,9 @@ export default function Item() {
       ) : null}
       {failure ? (
         <Notice tone="error" live>
-          <p>{t(describeError(failure).id)}</p>
+          <p>
+            <ErrorText error={failure} />
+          </p>
         </Notice>
       ) : null}
       {item.data === null ? (

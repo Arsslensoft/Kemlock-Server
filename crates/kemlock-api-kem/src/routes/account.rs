@@ -208,6 +208,7 @@ where
         settings: env.privacy.clone(),
         log: env.privacy.clone(),
         env: api.crypto.clone(),
+        notices: api.hub.notices(),
     }
     .execute(user.id, Requester::Account)
     .await?;

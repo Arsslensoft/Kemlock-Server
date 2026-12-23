@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import { renderWithIntl } from '@/test/render';
-import Invite from './Invite';
+import Invite, { SignUp } from './Invite';
 import { forgetInviteToken, heldInviteToken, takeInviteToken } from './token';
 
 const mocks = vi.hoisted(() => ({
@@ -145,5 +145,63 @@ describe('the invitation page', () => {
     open();
     expect(await screen.findByText(/Another tab of this browser is signed in/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Make my account' })).toBeInTheDocument();
+  });
+});
+
+describe('the sign-up page', () => {
+  async function signUp() {
+    renderWithIntl(<SignUp />);
+    const user = userEvent.setup({ delay: null });
+    await user.type(screen.getByLabelText('Email'), 'ada@example.co');
+    await user.type(screen.getByLabelText('Master password', { selector: 'input' }), 'correct horse battery');
+    await user.type(screen.getByLabelText('Type it again', { selector: 'input' }), 'correct horse battery');
+    await user.click(screen.getByRole('button', { name: 'Make my account' }));
+  }
+
+  const refusal = (type: string, status: number) =>
+    new ApiError(status, { type: `urn:kemlock:problem:${type}`, title: type, status });
+
+  it('makes an account with no invitation token, and keeps nothing in the browser', async () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    await signUp();
+    expect(await screen.findByRole('heading', { name: 'Your account is ready' })).toBeInTheDocument();
+    expect(mocks.register.mock.calls[0]?.[1]).not.toHaveProperty('inviteToken');
+    expect(localStorage.length + sessionStorage.length).toBe(0);
+  });
+
+  it('says a taken address has an account, and signs nothing in', async () => {
+    mocks.register.mockRejectedValue(refusal('already-exists', 409));
+    await signUp();
+    expect(await screen.findByText(/already an account for this address/)).toBeInTheDocument();
+    expect(mocks.start).not.toHaveBeenCalled();
+  });
+
+  it('points at the administrator when the server takes no such account', async () => {
+    mocks.register.mockRejectedValue(refusal('forbidden', 403));
+    await signUp();
+    expect(await screen.findByText(/Ask your administrator for an invitation/)).toBeInTheDocument();
+  });
+
+  it('keeps no key while the address waits to be confirmed', async () => {
+    mocks.register.mockResolvedValue({ ...REGISTERED, masterKey: new Uint8Array([9]), emailConfirmationRequired: true });
+    await signUp();
+    expect(await screen.findByText(/Open the link mailed to ada@example.co/)).toBeInTheDocument();
+    expect(mocks.release).toHaveBeenCalled();
+    expect(mocks.start).not.toHaveBeenCalled();
+  });
+
+  it('leaves a signed-in tab as it is, without speaking of an invitation', () => {
+    mocks.session.status = 'unlocked';
+    mocks.session.email = 'sam@example.co';
+    renderWithIntl(<SignUp />);
+    expect(screen.getByText(/sign out first, or open this page in a private window/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Make my account' })).not.toBeInTheDocument();
+  });
+
+  it('says another tab is signed in and stays so', async () => {
+    mocks.otherTab.mockResolvedValueOnce(true);
+    renderWithIntl(<SignUp />);
+    expect(await screen.findByText(/Another tab of this browser is signed in/)).toBeInTheDocument();
   });
 });

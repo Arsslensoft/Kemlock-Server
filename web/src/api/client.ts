@@ -402,6 +402,14 @@ export function createApi(deps: ApiDeps) {
         mode: 'proof',
         body,
       }),
+    /** Mails a code to the address set up for two-step login, during a sign-in. */
+    sendEmailStep: (body: { challenge: string }) =>
+      none({ method: 'POST', path: `${BASE}/auth/two-factor/email/send`, mode: 'proof', body }),
+    emailStep: (body: { challenge: string; code: string }) =>
+      json<TokenResponse>({ method: 'POST', path: `${BASE}/auth/two-factor/email`, mode: 'proof', body }),
+    /** The recovery code as the second step: it turns every two-step method off. */
+    recoveryStep: (body: { challenge: string; code: string }) =>
+      json<TokenResponse>({ method: 'POST', path: `${BASE}/auth/two-factor/recovery`, mode: 'proof', body }),
     refresh,
 
     totpEnrol: () =>

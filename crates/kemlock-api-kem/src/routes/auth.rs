@@ -684,7 +684,10 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         super::two_step::refuse_if_on(&api, authed.actor.user, TwoFactorMethod::Totp).await?;
         // Check the code first so a wrong entry leaves the fresh proof usable on retry.
         let confirm = api.confirm_totp();
-        let checked = confirm.check(authed.actor.user, &request.code).await?;
+        let checked = confirm
+            .check(authed.actor.user, &request.code)
+            .await
+            .map_err(Problem::from_code_check)?;
         // Beside another second step that is on, the recovery code proves it is the owner.
         super::two_step::require_proof_to_add_via_api(
             &api,

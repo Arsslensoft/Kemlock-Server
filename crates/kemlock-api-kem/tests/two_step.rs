@@ -1059,7 +1059,8 @@ async fn a_request_that_fails_its_own_checks_does_not_spend_the_proof() {
             Some(json!({"address": "mfa@example.org", "code": "nope", "proof": proof})),
         )
         .await;
-    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED, "{:?}", wrong.json());
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{:?}", wrong.json());
+    assert_eq!(wrong.problem(), "code-wrong");
 
     // The proof is still good, once, for the request that is right.
     let added = rig
@@ -1120,7 +1121,8 @@ async fn a_wrong_totp_code_does_not_spend_the_proof() {
             Some(json!({"code": "nope", "proof": proof})),
         )
         .await;
-    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED, "{:?}", wrong.json());
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{:?}", wrong.json());
+    assert_eq!(wrong.problem(), "code-wrong");
 
     // The same proof still works on retry with the right TOTP code.
     let added = rig

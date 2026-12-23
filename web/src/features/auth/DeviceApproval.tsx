@@ -4,7 +4,7 @@ import { createNewDeviceApi } from '@/api/devices';
 import { api, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import { type MessageId, useT } from '@/i18n';
-import { describeError } from '@/lib/errors';
+import { type Described, describeError } from '@/lib/errors';
 import { thisDevice } from '@/lib/device';
 import { TextInput } from '@/features/account/controls';
 import { AuthPage } from '@/ui/AuthPage';
@@ -124,15 +124,15 @@ export function DeviceApprovalView({
 }) {
   const t = useT();
   let failure: MessageId | undefined;
+  let values: Described['values'];
   if (ended?.status === 'denied') failure = 'deviceApproval.denied';
   else if (ended?.status === 'expired') failure = 'deviceApproval.expired';
   else if (ended?.status === 'cancelled') failure = 'deviceApproval.cancelled';
   else if (ended?.status === 'failed') {
-    failure =
-      ended.error instanceof ApprovalRefused
-        ? refusedMessage(ended.error)
-        : describeError(ended.error).id;
-    if (failure === 'error.generic') failure = 'deviceApproval.failed';
+    const described: Described =
+      ended.error instanceof ApprovalRefused ? { id: refusedMessage(ended.error) } : describeError(ended.error);
+    failure = described.id === 'error.generic' ? 'deviceApproval.failed' : described.id;
+    values = described.values;
   }
   return (
     <AuthPage>
@@ -143,7 +143,7 @@ export function DeviceApprovalView({
       {ended ? (
         <>
           <Notice tone={ended.status === 'cancelled' ? 'info' : 'error'} live>
-            <p>{t(failure ?? 'deviceApproval.failed')}</p>
+            <p>{t(failure ?? 'deviceApproval.failed', values)}</p>
           </Notice>
           <Button variant="primary" size="large" block onPress={onRetry}>
             {t('deviceApproval.retry')}

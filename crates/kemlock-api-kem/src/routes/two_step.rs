@@ -1067,7 +1067,8 @@ where
     let steps = two_step_of(&api, &runtime);
     let checked = steps
         .email_check(authed.actor.user, &request.address, &request.code)
-        .await?;
+        .await
+        .map_err(Problem::from_code_check)?;
     if let Err(refused) = require_proof_to_add(
         &api,
         &authed,
@@ -1280,9 +1281,9 @@ fn doc_email_begin() {}
     request_body = EmailConfirmRequest,
     responses(
         (status = 204, description = "The method is on. The request carries a fresh `proof`: the master password while no second step is on, else a mailed code, a current code of the authenticator app, or the recovery code"),
-        (status = 400, description = "No proof came, or the proof is wrong or has run out; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey)", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "`code-wrong`: wrong address or code. Or no proof came, or the proof is wrong or has run out; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey)", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "The email method is on already", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 401, description = "Wrong address or code", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 401, description = "No session", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]

@@ -114,6 +114,12 @@ describe('SettingsView', () => {
     expect(screen.getByLabelText('SMTP security')).toBeDisabled();
   });
 
+  it('words the web vault switch', () => {
+    view({ settings: [setting({ key: 'allow_web_vault', group: 'security', kind: 'bool', value: 'true' })] });
+    expect(screen.getByText('Allow the web vault')).toBeInTheDocument();
+    expect(screen.queryByText('allow_web_vault')).toBeNull();
+  });
+
   it('words the setting for changes from outside Kemlock apps', () => {
     const chained = setting({
       key: 'space_chain_external_changes',

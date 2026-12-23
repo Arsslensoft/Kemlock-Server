@@ -7,8 +7,17 @@ import { SecondStep } from './SecondStep';
 function show(methods: string[], source: 'password' | 'sso' = 'password') {
   const onCode = vi.fn();
   const onSecurityKey = vi.fn();
-  renderWithIntl(<SecondStep methods={methods} source={source} onCode={onCode} onSecurityKey={onSecurityKey} />);
-  return { onCode, onSecurityKey };
+  const onSendMail = vi.fn(async () => undefined);
+  renderWithIntl(
+    <SecondStep
+      methods={methods}
+      source={source}
+      onCode={onCode}
+      onSendMail={onSendMail}
+      onSecurityKey={onSecurityKey}
+    />,
+  );
+  return { onCode, onSecurityKey, onSendMail };
 }
 
 describe('SecondStep', () => {
@@ -31,8 +40,29 @@ describe('SecondStep', () => {
     expect(screen.getByRole('button', { name: 'Use your security key' })).toBeInTheDocument();
   });
 
-  it('falls back to the code box for a method this page cannot do', () => {
-    show(['email']);
+  it('mails a code at once when mail is the only way, and makes another wait', async () => {
+    const { onSendMail, onCode } = show(['email']);
+    expect(screen.queryByLabelText('Code from your authenticator app')).toBeNull();
+    expect(onSendMail).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('button', { name: /Send another code in/ })).toBeDisabled();
+    const user = userEvent.setup({ delay: null });
+    await user.type(screen.getByLabelText('Code from the mail'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Open the vault' }));
+    expect(onCode).toHaveBeenCalledWith('123456', 'email');
+  });
+
+  it('offers every method that is on, and mails nothing until asked', async () => {
+    const { onSendMail } = show(['totp', 'email', 'webauthn']);
     expect(screen.getByLabelText('Code from your authenticator app')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Use your security key' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Use your recovery code' })).toBeInTheDocument();
+    expect(onSendMail).not.toHaveBeenCalled();
+    await userEvent.setup({ delay: null }).click(screen.getByRole('button', { name: 'Mail me a code' }));
+    expect(onSendMail).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for the recovery code when the server can answer no method', () => {
+    show([]);
+    expect(screen.getByLabelText('Recovery code')).toBeInTheDocument();
   });
 });

@@ -109,7 +109,7 @@ async fn setup_code_to_first_admin_to_synced_item() {
         .await;
     // (An unlucky 1 in a million: the right code is 000000.)
     assert!(
-        wrong.status == StatusCode::UNAUTHORIZED || totp_now(&app, &secret) == "000000",
+        wrong.status == StatusCode::BAD_REQUEST || totp_now(&app, &secret) == "000000",
         "{:?}",
         wrong.status
     );

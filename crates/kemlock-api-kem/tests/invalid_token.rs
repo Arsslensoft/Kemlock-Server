@@ -302,7 +302,7 @@ async fn wrong_proof_on_authenticated_route_never_sets_invalid_token() {
         .await;
     assert_eq!(
         wrong_totp.status,
-        StatusCode::UNAUTHORIZED,
+        StatusCode::BAD_REQUEST,
         "{:?}",
         wrong_totp.json()
     );

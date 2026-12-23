@@ -14,7 +14,7 @@ import { afterSignIn } from './afterSignIn';
 import { describeSignInError, describeSsoError } from './describeSignIn';
 import { enrolNewAccountKeys } from './enrolKeys';
 import { SecondStep } from './SecondStep';
-import { type SsoDeps, type SsoOutcome, completeSso, secondSsoKeyStep, secondSsoStep } from './ssoFlow';
+import { type SsoDeps, type SsoOutcome, completeSso, secondSsoKeyStep, secondSsoStep, sendSsoMailedCode } from './ssoFlow';
 import { unlockWithTrustedDevice } from './trustedDevice';
 
 const route = getRouteApi('/sign-in/sso');
@@ -125,7 +125,8 @@ export default function SsoReturn() {
           source="sso"
           pending={pending}
           error={error}
-          onCode={(value) => void runStep(secondSsoStep(deps(), email, value))}
+          onCode={(value, kind) => void runStep(secondSsoStep(deps(), email, value, kind))}
+          onSendMail={() => sendSsoMailedCode(deps())}
           onSecurityKey={() => void runStep(secondSsoKeyStep(deps(), email))}
         />
       ) : null}

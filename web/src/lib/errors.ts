@@ -11,6 +11,14 @@ export class CredentialsError extends Error {
   }
 }
 
+/** A mailed, recovery or set-up code the server did not take. */
+export class WrongCodeError extends Error {
+  constructor() {
+    super('the code is wrong or has expired');
+    this.name = 'WrongCodeError';
+  }
+}
+
 /** Prelogin reported `secretKeyVersion >= 1` (2SKD), and no `KL1-...` Secret Key was given yet. */
 export class SecretKeyRequiredError extends Error {
   constructor() {
@@ -65,6 +73,7 @@ export function describeError(error: unknown): Described {
   if (error instanceof SpaceWritesHeldError) return { id: 'error.spaceWritesHeld' };
   if (error instanceof NotStored) return { id: 'manifest.restore.notStored' };
   if (error instanceof CredentialsError) return { id: 'error.credentials' };
+  if (error instanceof WrongCodeError) return { id: 'error.codeWrong' };
   if (error instanceof SecretKeyRequiredError) return { id: 'password.secretKeyRequired' };
   if (error instanceof SecretKeyInvalidError) {
     return { id: error.reason === 'checksum' ? 'password.secretKeyChecksum' : 'password.secretKeyFormat' };
@@ -74,6 +83,9 @@ export function describeError(error: unknown): Described {
   if (error instanceof CryptoError && error.code === 'locked') return { id: 'error.needsFullUnlock' };
   if (error instanceof ApiError) {
     switch (error.slug) {
+      // A code typed while setting up a second step (crates/kemlock-api-kem/src/problem.rs).
+      case 'code-wrong':
+        return { id: 'error.codeWrong' };
       case 'setup-code-wrong':
         return { id: 'error.setupCodeWrong' };
       case 'setup-complete':
