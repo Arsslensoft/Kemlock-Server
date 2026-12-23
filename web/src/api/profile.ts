@@ -16,6 +16,8 @@ export interface ProfileDto {
   sso: boolean;
   /** The account has a master password. One that signs in through SSO only may not. */
   hasPassword: boolean;
+  /** It has none and may be given its first one here (an account taken over from another server). */
+  canSetFirstPassword?: boolean;
   /** An address change waits for its link to be opened. */
   pendingEmail: string | null;
   /** A second step is on: changing the password or the address asks a fresh proof of it. */

@@ -241,6 +241,20 @@ describe('Security loading and profile guards', () => {
     expect(screen.queryByText(/Enter your master password/)).not.toBeInTheDocument();
   });
 
+  it('offers a first master password only where the server says the account may have one', async () => {
+    mocks.passkeysList.mockResolvedValue([{ id: 'p1', name: 'Laptop', createdAt: '2026-12-01T10:00:00Z' }]);
+    mocks.profileGet.mockResolvedValue(PASSWORDLESS_PROFILE);
+    const page = openSecurity();
+    await waitFor(() => expect(screen.getByText(/updated@example\.org/)).toBeInTheDocument());
+    await waitFor(() => expect(mocks.useRotateKeys).toHaveBeenLastCalledWith('updated@example.org', false, false));
+    expect(screen.queryByRole('heading', { name: 'Master password' })).not.toBeInTheDocument();
+    page.unmount();
+
+    mocks.profileGet.mockResolvedValue({ ...PASSWORDLESS_PROFILE, canSetFirstPassword: true });
+    openSecurity();
+    expect(await screen.findByRole('heading', { name: 'Master password' })).toBeInTheDocument();
+  });
+
   it('shows the load error state and retries when the profile query fails', async () => {
     mocks.profileGet.mockRejectedValueOnce(new Error('profile unavailable'));
     mocks.profileGet.mockResolvedValueOnce(PASSWORDLESS_PROFILE);

@@ -113,8 +113,11 @@ export default function Security() {
   // A browser with no WebAuthn is never told the security keys: it can use none anyway.
   const keysUnknown =
     hasPassword === false && secondSteps.props.securityKeys === undefined && secondSteps.props.securityKeysAvailable !== false;
-  // Offered once the keys are known, so the card can say whether there is one to prove with.
-  const firstPassword = useFirstPassword(stepsKnown && !keysUnknown ? passwordless : undefined, usesSecretKey);
+  // Only where the server says so, and once the keys are known, so the card can say whether there is one to prove with.
+  const firstPassword = useFirstPassword(
+    profile.data?.canSetFirstPassword === true && stepsKnown && !keysUnknown ? passwordless : undefined,
+    usesSecretKey,
+  );
   const signedWrites = useSignedWrites(accountEmail, hasSecondStep, usesSecretKey, passwordless);
   const navigate = useNavigate();
   const deleteAccount = useDeleteAccount(

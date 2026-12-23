@@ -135,6 +135,9 @@ pub(crate) struct ProfileDto {
     sso: bool,
     /// The account has a master password to change.
     has_password: bool,
+    /// The account has none and may be given its first: this server took it over from another one
+    /// (`POST /account/password/first/start`).
+    can_set_first_password: bool,
     /// The address a link was mailed to, while it can still be opened.
     pending_email: Option<String>,
     /// The account has a second step on: changing the master password or the address asks a fresh
@@ -154,13 +157,14 @@ pub(crate) struct ProfileDto {
 }
 
 impl ProfileDto {
-    fn of(view: &ProfileView, two_step: bool, mail: bool) -> Self {
+    fn of(view: &ProfileView, first_password: bool, two_step: bool, mail: bool) -> Self {
         Self {
             user_id: view.user.0,
             email: view.email.as_str().to_owned(),
             name: view.name.clone(),
             sso: view.sso,
             has_password: view.has_password,
+            can_set_first_password: first_password,
             pending_email: view.pending_email.as_ref().map(|e| e.as_str().to_owned()),
             two_step,
             mail,
@@ -528,6 +532,7 @@ async fn handle_show<S, P, K, R>(
     State(api): State<Api<S, P, K>>,
     Extension(repos): Extension<Arc<Repos<R>>>,
     authed: Authed,
+    adoption: MaybeView,
 ) -> Result<Json<ProfileDto>, Problem>
 where
     S: Store + KeyCopyRepo,
@@ -538,8 +543,10 @@ where
     guard(&api.limits.proof, &ip_key(authed.ip), api.now())?;
     let view = profile(&api, &repos).show(authed.actor.user).await?;
     let two_step = second_step_on(&api, authed.actor.user).await?;
+    let first_password = !view.has_password && adopted(&adoption, authed.actor.user).await?;
     Ok(Json(ProfileDto::of(
         &view,
+        first_password,
         two_step,
         api.hub.notices().mails(),
     )))
@@ -549,6 +556,7 @@ async fn handle_rename<S, P, K, R>(
     State(api): State<Api<S, P, K>>,
     Extension(repos): Extension<Arc<Repos<R>>>,
     authed: Authed,
+    adoption: MaybeView,
     body: Body,
 ) -> Result<Json<ProfileDto>, Problem>
 where
@@ -593,8 +601,10 @@ where
         None => prof.show(authed.actor.user).await?,
     };
     let two_step = second_step_on(&api, authed.actor.user).await?;
+    let first_password = !view.has_password && adopted(&adoption, authed.actor.user).await?;
     Ok(Json(ProfileDto::of(
         &view,
+        first_password,
         two_step,
         api.hub.notices().mails(),
     )))
@@ -629,14 +639,18 @@ where
     }))
 }
 
+/// Whether this server became the home of the account, taking it over from another one.
+async fn adopted(view: &MaybeView, user: UserId) -> Result<bool, Problem> {
+    match &view.0 {
+        Some(view) => Ok(view.became_home(user).await.map_err(AppError::from)?),
+        None => Ok(false),
+    }
+}
+
 /// Refuses unless this server became the home of the account: the one case where an account with
 /// a root key and no password record may be given a password.
 async fn require_adopted(view: &MaybeView, user: UserId) -> Result<(), Problem> {
-    let adopted = match &view.0 {
-        Some(view) => view.became_home(user).await.map_err(AppError::from)?,
-        None => false,
-    };
-    if adopted {
+    if adopted(view, user).await? {
         Ok(())
     } else {
         Err(ProfileError::NoPassword.into())

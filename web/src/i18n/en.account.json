@@ -373,7 +373,7 @@
   "security.signed.turnOn.undo.key": "Turning it off again takes your passkey or security key.",
   "security.signed.turnOn.undo.sso": "Turning it off again takes a fresh sign-in with single sign-on, made in the 10 minutes before.",
   "security.firstPassword.title": "Master password",
-  "security.firstPassword.hint": "This account has no master password. If this server took it over from another one, your old password didn't come with it: set one here.",
+  "security.firstPassword.hint": "This account came from another server, and your master password didn't come with it: set one here.",
   "security.firstPassword.open": "Set a master password",
   "security.firstPassword.confirm": "Set the password",
   "security.firstPassword.needKey": "Add a passkey or security key first: a session alone can't add a password.",

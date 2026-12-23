@@ -1364,6 +1364,8 @@ async fn only_an_account_taken_over_without_a_password_takes_a_first_one() {
         let start = json!({"request": b64(&request)});
 
         // With a password, nobody takes a first one.
+        let shown = sam.call("GET", "/kem/v1/account/profile", None).await;
+        assert_eq!(shown.json()["canSetFirstPassword"], false);
         let with = sam
             .call(
                 "POST",
@@ -1382,6 +1384,9 @@ async fn only_an_account_taken_over_without_a_password_takes_a_first_one() {
         UserRepo::update(&rig.app.store, &account)
             .await
             .expect("the password is gone");
+        // The profile says which accounts may, so the others aren't offered it.
+        let shown = sam.call("GET", "/kem/v1/account/profile", None).await;
+        assert_eq!(shown.json()["canSetFirstPassword"], adopted);
         let without = sam
             .call("POST", "/kem/v1/account/password/first/start", Some(start))
             .await;
