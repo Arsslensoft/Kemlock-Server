@@ -77,6 +77,22 @@ export function restoresOf(deps: ChainDeps): RestoreStore {
   return fallback.restores;
 }
 
+/**
+ * Changes what is kept of restores, on what is kept now: a check that was under way while the
+ * person accepted a restore must not write over that.
+ */
+async function updateMemory(
+  deps: ChainDeps,
+  me: string,
+  spaceId: string,
+  change: (latest: RestoreMemory) => RestoreMemory,
+): Promise<RestoreMemory> {
+  const store = restoresOf(deps);
+  const next = change(await store.load(me, spaceId));
+  await store.save(me, spaceId, next);
+  return next;
+}
+
 /** Whether the chain `view` is of holds the record a restore gave up. */
 function holdsRecord(restore: ChainRestore, links: readonly string[]): boolean {
   return links[restore.seq] === restore.link;
@@ -95,22 +111,24 @@ async function holdReturned(
 ): Promise<string[]> {
   const inSpace = new Set(view.members.filter((m) => m.status !== 'removed').map((m) => m.id));
   const returned = new Set<string>();
-  let changed = false;
-  const restores = memory.restores.map((restore) => {
-    if (restore.lifted) return restore;
-    const cleared = new Set(restore.cleared ?? []);
+  const gone = new Set<string>();
+  for (const restore of memory.restores) {
+    if (restore.lifted) continue;
     for (const id of restore.returned ?? []) {
-      if (cleared.has(id)) continue;
-      if (inSpace.has(id)) {
-        if (id !== me) returned.add(id);
-        continue;
-      }
-      cleared.add(id);
-      changed = true;
+      if (restore.cleared?.includes(id)) continue;
+      if (!inSpace.has(id)) gone.add(id);
+      else if (id !== me) returned.add(id);
     }
-    return cleared.size === 0 ? restore : { ...restore, cleared: [...cleared] };
-  });
-  if (changed) await restoresOf(deps).save(me, spaceId, { ...memory, restores });
+  }
+  if (gone.size > 0) {
+    await updateMemory(deps, me, spaceId, (latest) => ({
+      ...latest,
+      restores: latest.restores.map((restore) => {
+        const out = (restore.returned ?? []).filter((id) => gone.has(id));
+        return out.length === 0 ? restore : { ...restore, cleared: [...new Set([...(restore.cleared ?? []), ...out])] };
+      }),
+    }));
+  }
   holdSpaceWrites(spaceId, returned.size > 0);
   return [...returned];
 }
@@ -320,11 +338,10 @@ export async function checkSpaceChain(
     }
     let kept = memory;
     if (memory.restores.some((r) => !r.lifted && holdsRecord(r, verdict.links))) {
-      kept = {
-        ...memory,
-        restores: memory.restores.map((r) => (holdsRecord(r, verdict.links) ? { ...r, lifted: true } : r)),
-      };
-      await restoresOf(deps).save(me, spaceId, kept);
+      kept = await updateMemory(deps, me, spaceId, (latest) => ({
+        ...latest,
+        restores: latest.restores.map((r) => (holdsRecord(r, verdict.links) ? { ...r, lifted: true } : r)),
+      }));
     }
     // The anchor is kept once first contact is done, and moves forward with every chain verified.
     const trusted = verdict.chained && verdict.trusted && !kept.uncompared;
@@ -333,8 +350,8 @@ export async function checkSpaceChain(
       await store.save(me, spaceId, next, verdict.divergence !== undefined);
       const roster = rosterFor(verdict, kept.roster);
       if (roster && roster.head.link !== kept.roster?.head.link) {
-        kept = { ...kept, roster };
-        await restoresOf(deps).save(me, spaceId, kept);
+        // Not over a restore accepted while this check ran: its roster is the one it kept.
+        kept = await updateMemory(deps, me, spaceId, (latest) => (latest.uncompared ? latest : { ...latest, roster }));
       }
     }
     return await settle(deps, me, spaceId, verdict, kept);
@@ -366,10 +383,10 @@ export async function acceptFirstContact(
   if (!view?.chained) return { kind: 'unverified', reason: 'unreachable', seq: null };
   const anchor = anchorOf(view);
   if (anchor) await anchorStoreOf(deps).save(me, spaceId, anchor);
-  const memory = await restoresOf(deps).load(me, spaceId);
-  const roster = rosterFor(view, memory.roster);
-  const compared: RestoreMemory = { restores: memory.restores, ...(roster ? { roster } : {}) };
-  await restoresOf(deps).save(me, spaceId, compared);
+  const compared = await updateMemory(deps, me, spaceId, (latest) => {
+    const roster = rosterFor(view, latest.roster);
+    return { restores: latest.restores, ...(roster ? { roster } : {}) };
+  });
   return settle(deps, me, spaceId, view, compared);
 }
 
