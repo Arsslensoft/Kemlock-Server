@@ -112,8 +112,9 @@ export function ManifestNoticeView({
   );
 }
 
-const KEPT: Record<'differs' | 'refused' | 'waiting' | 'toDelete', MessageId> = {
+const KEPT: Record<'differs' | 'gone' | 'refused' | 'waiting' | 'toDelete', MessageId> = {
   differs: 'manifest.restore.differs',
+  gone: 'manifest.restore.gone',
   refused: 'manifest.restore.refused',
   waiting: 'manifest.restore.waiting',
   toDelete: 'manifest.restore.toDelete',
@@ -157,6 +158,22 @@ export function OfferedNoticeView({
   );
 }
 
+/** What was put by and no key in use opens any more: said, not left in silence. */
+export function AsideNoticeView({ count, busy = false, onDiscard }: { count: number; busy?: boolean; onDiscard(): void }) {
+  const t = useT();
+  if (count === 0) return null;
+  return (
+    <Notice tone="warn" live>
+      <p>{t('manifest.restore.aside')}</p>
+      <div className="actions">
+        <Button size="small" isDisabled={busy} onPress={onDiscard}>
+          {t('manifest.restore.discard')}
+        </Button>
+      </div>
+    </Notice>
+  );
+}
+
 /** What a restore has still to send, by name, with what can be done about it. */
 export function KeptNoticeView({
   items,
@@ -186,7 +203,7 @@ export function KeptNoticeView({
   const t = useT();
   if (items.length === 0) return null;
   const state = (item: Unsent) =>
-    item.differs ? 'differs' : item.refused ? 'refused' : item.deleted ? 'toDelete' : 'waiting';
+    item.gone ? 'gone' : item.differs ? 'differs' : item.refused ? 'refused' : item.deleted ? 'toDelete' : 'waiting';
   const name = (item: Unsent) =>
     itemName({ ...item, format: 'kem1', keyVersion: 1, opened: true, sizes: { ciphertext: 0, itemKey: 0 } });
   const asked = items.filter((item) => item.ask && item.deleted);
@@ -332,6 +349,7 @@ export function ManifestNotice() {
         onSend={() => kept.send.mutate(undefined, { onSuccess: (result) => setDeletedAgain(result.deletedAgain) })}
         onDiscard={() => kept.drop.mutate()}
       />
+      <AsideNoticeView count={kept.aside} busy={kept.dropAside.isPending} onDiscard={() => kept.dropAside.mutate()} />
       <KeptNoticeView
         items={kept.items}
         busy={accept.isPending || kept.retry.isPending || kept.copy.isPending || kept.remove.isPending}

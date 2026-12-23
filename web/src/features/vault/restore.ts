@@ -387,6 +387,12 @@ export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Un
         if (!isHiddenKind(entry.kind) && !same(served.data, entry.data)) left.push({ ...entry, differs: true });
         continue;
       }
+      // Deleted on the server since: the same id would be refused now, and would bring the item back
+      // once the tombstone is purged. The person says, and may keep it as a copy.
+      if (!served && (entry.gone || store.deletedServed.has(keyOf(entry)))) {
+        if (!isHiddenKind(entry.kind)) left.push({ ...entry, differs: true, gone: true });
+        continue;
+      }
       // Put by longer ago than a tombstone lasts, it may have been deleted since with nothing left
       // to say so: never sent unasked.
       const old = entry.putAt !== undefined && Date.now() - entry.putAt > DELETED_RETENTION_MS;
@@ -536,20 +542,29 @@ export const dropOld = (env: Kept): Promise<void> => refuse(env, false);
 export async function saveAsCopies(env: RestoreEnv): Promise<void> {
   const state = await env.outbox.load(env.account);
   if (!state) return;
+  // One the server refuses holds up no other; the first such refusal is thrown at the end.
+  const failures: unknown[] = [];
   for (const entry of acceptedOf(state).filter((candidate) => candidate.differs)) {
-    await saveItem(env.deps, env.store, {
-      kind: entry.kind,
-      owner: entry.owner,
-      collectionId: entry.collectionId,
-      // A new id: an entry of the apps carries its own, which is the copy's.
-      fields: { ...entry.data, id: undefined },
-      entry: typeof entry.data['id'] === 'string',
-    });
+    try {
+      await saveItem(env.deps, env.store, {
+        kind: entry.kind,
+        owner: entry.owner,
+        collectionId: entry.collectionId,
+        // A new id: an entry of the apps carries its own, which is the copy's.
+        fields: { ...entry.data, id: undefined },
+        entry: typeof entry.data['id'] === 'string',
+      });
+    } catch (error) {
+      if (refusedBy(error) === 'stop') throw error;
+      failures.push(error);
+      continue;
+    }
     const copied = signatureOf(entry);
     await env.outbox.update(env.account, (latest) =>
       pruned({ ...latest, items: latest.items.filter((other) => signatureOf(other) !== copied) }),
     );
   }
+  if (failures.length > 0) throw failures[0];
 }
 
 /** The person gives up what was offered; nothing else that is put by goes. */

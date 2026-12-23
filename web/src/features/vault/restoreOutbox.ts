@@ -19,6 +19,8 @@ export interface Unsent {
   deleted?: boolean;
   /** The server has something else at this revision or a higher one. */
   differs?: boolean;
+  /** Deleted on the server since: never sent as it is. */
+  gone?: boolean;
   /** The server turned it down. */
   refused?: boolean;
   /** When this copy was first put by. */
@@ -49,6 +51,10 @@ export interface OutboxStore {
    * when it can't be sealed, and nothing may be let go of.
    */
   update(account: string, change: (state: RestoreState) => RestoreState): Promise<boolean>;
+  /** How many sealed sets of items here open under no key in use, so can't be offered. */
+  aside(account: string): Promise<number>;
+  /** The person says to delete those. */
+  dropAside(account: string): Promise<void>;
 }
 
 const DATABASE = 'kemlock-restore';
@@ -91,6 +97,8 @@ async function withStore<T>(
 export function createOutboxStore(factory: IDBFactory | undefined, seal: LocalSeal): OutboxStore {
   /** By account, the sealed text storage didn't take (null: a removal it didn't take). */
   const pageOnly = new Map<string, string | null>();
+  /** Accounts whose page copy was made without reading storage: the two are joined once it reads. */
+  const blind = new Set<string>();
   let tail: Promise<unknown> = Promise.resolve();
 
   /** One at a time, in this tab and across tabs. */
@@ -103,56 +111,126 @@ export function createOutboxStore(factory: IDBFactory | undefined, seal: LocalSe
     return next;
   }
 
+  async function stored(key: string): Promise<string | null> {
+    if (!factory) return null;
+    const raw: unknown = await withStore(factory, 'readonly', (s) => s.get(key));
+    return typeof raw === 'string' ? raw : null;
+  }
+
   async function sealedOf(account: string): Promise<string | null> {
     const mine = pageOnly.get(account);
-    if (mine !== undefined) return mine;
-    if (!factory) return null;
-    const raw: unknown = await withStore(factory, 'readonly', (s) => s.get(account));
-    return typeof raw === 'string' ? raw : null;
+    return mine !== undefined ? mine : stored(account);
   }
 
   const parse = async (account: string, sealed: string): Promise<RestoreState> =>
     JSON.parse(await seal.openLocal(labelOf(account), sealed)) as RestoreState;
 
+  /** The sealed values set aside because no key in use opened them. */
+  async function setAsideOf(account: string): Promise<string[]> {
+    const raw = await stored(asideKey(account));
+    if (raw === null) return [];
+    try {
+      const list: unknown = JSON.parse(raw);
+      if (Array.isArray(list)) return list as string[];
+    } catch {
+      // One value, not a list of them.
+    }
+    return [raw];
+  }
+
+  async function setAside(account: string, sealed: string, error: unknown): Promise<void> {
+    // Locked: this throws too, and nothing is touched.
+    await seal.sealLocal(labelOf(account), '{}');
+    if (!factory) throw error;
+    const kept = await setAsideOf(account);
+    if (kept.includes(sealed)) return;
+    await withStore(factory, 'readwrite', (s) => s.put(JSON.stringify([...kept, sealed]), asideKey(account)));
+  }
+
+  /** `over` and what only `under` holds. */
+  function joined(under: RestoreState, over: RestoreState): RestoreState {
+    const have = new Set(over.items.map((entry) => JSON.stringify(entry)));
+    return {
+      items: [...over.items, ...under.items.filter((entry) => !have.has(JSON.stringify(entry)))],
+      accepted: { ...under.accepted, ...over.accepted },
+    };
+  }
+
+  /** True when what is here now opens under no key in use; throws when locked. */
+  async function shut(account: string, sealed: string | null): Promise<boolean> {
+    if (sealed === null) return false;
+    try {
+      await parse(account, sealed);
+      return false;
+    } catch {
+      await seal.sealLocal(labelOf(account), '{}');
+      return true;
+    }
+  }
+
   return {
     async load(account) {
       // Storage that can't be read holds nothing this page can send.
       const sealed = await sealedOf(account).catch(() => null);
-      return sealed === null ? null : parse(account, sealed);
+      const state = sealed === null ? null : await parse(account, sealed);
+      if (!blind.has(account)) return state;
+      const under = await stored(account).catch(() => null);
+      return under === null ? state : joined(await parse(account, under), state ?? nothing());
     },
     update(account, change) {
       return alone(account, async () => {
         let durable = factory !== undefined;
-        const sealed = await sealedOf(account).catch(() => {
-          durable = false;
-          return null;
-        });
+        const mine = pageOnly.get(account);
+        let under: string | null = null;
+        // What can't be read is not written over: this page holds its own until it can.
+        let unread = false;
+        if (mine === undefined || blind.has(account)) {
+          under = await stored(account).catch(() => {
+            unread = true;
+            return null;
+          });
+        }
         let state = nothing();
-        if (sealed !== null) {
+        for (const sealed of [under, mine ?? null]) {
+          if (sealed === null) continue;
           try {
-            state = await parse(account, sealed);
+            state = joined(state, await parse(account, sealed));
           } catch (error) {
-            // Locked: this throws too, and nothing is touched. Else no key in use opens it (the
-            // account's keys were replaced elsewhere): set aside, and a new one is begun.
-            await seal.sealLocal(labelOf(account), '{}');
-            if (!factory) throw error;
-            await withStore(factory, 'readwrite', (s) => s.put(sealed, asideKey(account)));
+            // The account's keys were replaced elsewhere: set aside, and a new one is begun.
+            await setAside(account, sealed, error);
           }
         }
         const next = change(state);
         const empty = next.items.length === 0 && Object.keys(next.accepted).length === 0;
         const value = empty ? null : await seal.sealLocal(labelOf(account), JSON.stringify(next));
         try {
-          if (!factory) throw new Error('indexeddb');
+          if (!factory || unread) throw new Error('indexeddb');
           if (value === null) await withStore(factory, 'readwrite', (s) => s.delete(account));
           else await withStore(factory, 'readwrite', (s) => s.put(value, account));
           pageOnly.delete(account);
+          blind.delete(account);
         } catch {
           pageOnly.set(account, value);
-          // Nothing to keep is nothing lost.
-          durable = empty;
+          if (unread) blind.add(account);
+          else blind.delete(account);
+          // Nothing to keep is nothing lost, where it is known what was there.
+          durable = empty && !unread;
         }
         return durable;
+      });
+    },
+    async aside(account) {
+      const kept = await setAsideOf(account);
+      return kept.length + ((await shut(account, await sealedOf(account))) ? 1 : 0);
+    },
+    dropAside(account) {
+      return alone(account, async () => {
+        if (!factory) return;
+        if (await shut(account, await sealedOf(account))) {
+          pageOnly.delete(account);
+          await withStore(factory, 'readwrite', (s) => s.delete(account));
+        }
+        await withStore(factory, 'readwrite', (s) => s.delete(asideKey(account)));
       });
     },
   };
