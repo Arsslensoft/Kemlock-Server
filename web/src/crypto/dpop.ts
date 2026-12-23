@@ -52,11 +52,13 @@ export function createDpop(deps: DpopDeps): Dpop {
   async function loadOrCreate(): Promise<{ pair: CryptoKeyPair; jwk: PublicJwk }> {
     let pair = await store.load();
     if (!pair) {
-      pair = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
+      const made = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
         'sign',
         'verify',
       ]);
-      await store.save(pair);
+      // Another tab may have stored its own meanwhile: tokens must be bound to the key that stays.
+      pair = (await store.add(made)) ? made : await store.load();
+      if (!pair) throw new CryptoError('unavailable');
     }
     const exported = await subtle.exportKey('jwk', pair.publicKey);
     const { kty, crv, x, y } = exported;
