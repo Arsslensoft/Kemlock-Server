@@ -3,14 +3,15 @@ import { expectAccessible, watchForCspProblems } from './helpers';
 import { chooseFromAccountMenu, nextCode, signInAsAdmin } from './signin';
 
 // An invitation from the admin console to an empty vault, with nothing stubbed: the server makes
-// the link, and another browser profile with no session opens it. Sign-ups are closed (the setup
-// journey keeps "by invitation"), so the account exists only because of the link.
+// the link, and it opens in a new tab of the admin's own browser, which has no session there but
+// keeps what another account left. Sign-ups are closed (the setup journey keeps "by invitation"),
+// so the account exists only because of the link.
 //
 // Named so that it runs after the numbered journeys, which make the admin it uses.
 
 const PASSWORD = 'a long pass phrase for the invited one';
 
-test('an invited person makes an account from the link and lands in an empty vault', async ({ page, browser }) => {
+test('an invited person makes an account in a browser another account used', async ({ page, browser }) => {
   test.setTimeout(300_000);
   const email = `invited-${Date.now()}@example.co`;
 
@@ -25,8 +26,16 @@ test('an invited person makes an account from the link and lands in an empty vau
   await check.getByRole('button', { name: 'Confirm' }).click();
   const link = (await page.locator('span.mono', { hasText: '/invite?token=' }).innerText()).trim();
 
-  const context = await browser.newContext();
-  const guest = await context.newPage();
+  // As a browser from before each account had its own device id: the one it kept is the admin's.
+  const shared = await page.evaluate(() => {
+    const own = Object.keys(localStorage).find((key) => key.startsWith('kemlock.deviceId.'));
+    const id = own ? localStorage.getItem(own) : null;
+    if (id) localStorage.setItem('kemlock.deviceId', id);
+    return id;
+  });
+  expect(shared).toBeTruthy();
+
+  const guest = await page.context().newPage();
   const problems = watchForCspProblems(guest);
   await guest.goto(link);
   // The token has left the address.
@@ -44,7 +53,14 @@ test('an invited person makes an account from the link and lands in an empty vau
   await expect(guest).toHaveURL(/\/vault$/);
   await expect(guest.getByText('Nothing here yet')).toBeVisible();
   expect(problems).toEqual([]);
-  await context.close();
+  // The server gave the new account an id of its own and the admin's stays for the admin.
+  const ids = await guest.evaluate(() =>
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith('kemlock.deviceId'))
+      .map((key) => localStorage.getItem(key)),
+  );
+  expect(new Set(ids).size).toBe(2);
+  await guest.close();
 
   // The link works once.
   const again = await browser.newContext();
