@@ -199,5 +199,5 @@ export async function repairImportedItems(deps: VaultDeps, store: VaultStore, ow
   } finally {
     running = false;
   }
-  return changed;
+  return changed && store.epoch === epoch;
 }
