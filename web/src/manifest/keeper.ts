@@ -276,7 +276,10 @@ export function createManifestKeeper(deps: KeeperDeps) {
   const restored = new Set<string>();
   /** With `restored`: what the record held before it was dropped, to carry over. */
   const before = new Map<string, ManifestEntry[]>();
-  /** With `restored`: by owner, what the list to be signed would leave out, and what was agreed to. */
+  /**
+   * By owner, what the list to be signed would leave out of one signed after a restore or over a
+   * former writer's, and what was agreed to.
+   */
   const leftOut = new Map<string, string[]>();
   const agreed = new Map<string, Set<string>>();
   let complete = false;
@@ -593,14 +596,19 @@ export function createManifestKeeper(deps: KeeperDeps) {
           })
         : vouchedEntries(checked);
       const entries = mergeEntries(base, ledger, deleted, skip, now(), over || checked.byFormer);
-      if (over) {
+      if (over || checked.byFormer) {
         const signing = new Set(entries.map((entry) => entry.id));
-        const dropped = new Set(
-          [
-            ...[...ledger].filter(([, item]) => !item.deleted).map(([id]) => id),
-            ...carried.filter((entry) => !entry.deleted).map((entry) => entry.id),
-          ].filter((id) => !signing.has(id)),
-        );
+        // What a list names is never left out of the next one in silence: here, one a former
+        // writer signed, or what there was before a restore.
+        const named = over
+          ? [
+              ...[...ledger].filter(([, item]) => !item.deleted).map(([id]) => id),
+              ...carried.filter((entry) => !entry.deleted).map((entry) => entry.id),
+            ]
+          : (accepted?.entries ?? [])
+              .filter((entry) => !entry.deleted && ledger.get(entry.id)?.deleted !== true)
+              .map((entry) => entry.id);
+        const dropped = new Set(named.filter((id) => !signing.has(id)));
         if ([...dropped].some((id) => !agreed.get(checked.key)?.has(id))) {
           leftOut.set(owner, [...dropped].sort());
           throw new LeftOut();

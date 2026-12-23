@@ -1596,7 +1596,9 @@ who may write now; everything else is held and named. It is never a reason to li
 and a key replacement carries the same items and names the rest: nothing is sent until the person
 says to hold them, after which nobody can read them again. When the web vault signs over such a list,
 it carries an entry of it only if the last list a current writer signed, and this browser accepted,
-has the very same one; it would have listed that entry anyway. A removed member's signature counts for
+has the very same one; it would have listed that entry anyway. A live item the former-signed list
+names that the next list would not is never left out in silence: the person is shown which, and
+nothing is signed until they say so. A removed member's signature counts for
 nothing else, so a server working with them can't have what they write after the removal taken in.
 In a space with no chain nothing says what was replaced, so only a client that holds no manifest
 takes a former member's, and only as former-signed.

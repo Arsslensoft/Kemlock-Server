@@ -404,6 +404,23 @@ describe('a space’s manifest', () => {
     expect((await run.keeper.acceptedManifest(SPACE))?.entries).toEqual([await listed(A, 1)]);
   });
 
+  it('never leaves out in silence what a former writer’s list names', async () => {
+    const run = setup({ spaceSigner: async (_space, _signer, options) => (options?.former ? utf8(MEMBER) : null) });
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 1)] }, MEMBER));
+    // A was last written by the former writer, and nothing here accepted it before.
+    const theirs = item(A, 1, undefined, SPACE);
+    run.keeper.served(theirs, false, 'former');
+    run.keeper.rejected(theirs, 'former');
+    run.keeper.markComplete();
+    await run.keeper.wrote([item(B, 1, 'mine', SPACE)]);
+    await run.keeper.flush();
+    expect(run.api.put).not.toHaveBeenCalled();
+    expect(run.keeper.getWarning().leftOut).toEqual([{ owner: SPACE, ids: [A] }]);
+
+    await run.keeper.agreeLeftOut(SPACE);
+    expect(putBody(run.api).manifest?.entries).toEqual([await listed(B, 1, 'mine')]);
+  });
+
   it('refuses a former writer’s list, holding none, when items were served under keys made since', async () => {
     const spaceSigner = Object.assign(
       async (_space: string, _signer: string, options?: { former?: boolean }) => (options?.former ? utf8(MEMBER) : null),
