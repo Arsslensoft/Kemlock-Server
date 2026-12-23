@@ -272,7 +272,9 @@ async fn run_restore(config: &Config, args: RestoreArgs) -> Result<(), (u8, Stri
                      before that upgrade; writes since are lost. Stop the server and add --yes"
                 )));
             }
-            let replaced = restore_pre_migration(config, &version).map_err(|e| (1, e))?;
+            let replaced = restore_pre_migration(config, &version)
+                .await
+                .map_err(|e| (1, e))?;
             println!(
                 "the copy from before the upgrade to {version} is the database again; the one it \
                  replaced is at {}",

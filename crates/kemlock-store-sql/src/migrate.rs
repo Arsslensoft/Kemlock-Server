@@ -4,7 +4,7 @@ use crate::convert::{unix_millis, utc};
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::lease;
 use crate::migration::{Migrator, job_leases_table};
-use crate::tables::server_meta;
+use crate::tables::{job_leases, server_meta};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{Hlc, ServerId};
 use sea_orm::ActiveValue::Set;
@@ -50,10 +50,14 @@ pub(crate) async fn run(db: &DatabaseConnection) -> Result<(), StoreError> {
         tokio::time::sleep(LOCK_POLL).await;
     }
 
-    let migrated = match pre_migration_copy(db).await {
+    let mut migrated = match pre_migration_copy(db).await {
         Ok(()) => Migrator::up(db, None).await.store(),
         Err(e) => Err(e),
     };
+    if migrated.is_ok() {
+        // The upgrade is over: the next one makes its own copy.
+        migrated = clear_copy_mark(db).await;
+    }
     if migrated.is_ok() {
         prune_after_migration(db).await;
     }
@@ -262,13 +266,84 @@ async fn prune_after_migration(db: &DatabaseConnection) {
     }
 }
 
+/// The `job_leases` row that says the copy for an upgrade is complete: its `holder` is the version
+/// upgraded to. It is there from the copy until the migrations have run. `job_leases` is made
+/// before any migration and is in no backup, so a restored database never claims a copy.
+const COPY_MARK: &str = "pre-migration-copy";
+
+async fn copy_mark(db: &DatabaseConnection) -> Result<Option<String>, StoreError> {
+    Ok(job_leases::Entity::find_by_id(COPY_MARK.to_owned())
+        .one(db)
+        .await
+        .store()?
+        .map(|row| row.holder))
+}
+
+async fn set_copy_mark(db: &DatabaseConnection, version: &str) -> Result<(), StoreError> {
+    clear_copy_mark(db).await?;
+    job_leases::Entity::insert(job_leases::ActiveModel {
+        name: Set(COPY_MARK.to_owned()),
+        holder: Set(version.to_owned()),
+        expires_at: Set(utc(OffsetDateTime::now_utc())),
+    })
+    .exec(db)
+    .await
+    .store()?;
+    Ok(())
+}
+
+async fn clear_copy_mark(db: &DatabaseConnection) -> Result<(), StoreError> {
+    job_leases::Entity::delete_many()
+        .filter(job_leases::Column::Name.eq(COPY_MARK))
+        .exec(db)
+        .await
+        .store()?;
+    Ok(())
+}
+
+/// Refuses the database at `url` when SQLite finds it damaged or it is no database. Nothing is
+/// changed.
+pub async fn check_database(url: &str) -> Result<(), StoreError> {
+    let db = crate::connect::raw(url).await?;
+    let checked = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "PRAGMA quick_check(1)",
+        ))
+        .await
+        .store()
+        .and_then(|row| match row {
+            Some(row) => row.try_get_by_index::<String>(0).store(),
+            None => Ok(String::new()),
+        });
+    // An empty file is a sound database to SQLite, so it must also be this server's.
+    let ours = SchemaManager::new(&db).has_table("server_meta").await.store();
+    if let Err(e) = db.close().await {
+        tracing::warn!(error = %e, "couldn't close the checked database");
+    }
+    let answer = checked?;
+    if answer != "ok" {
+        return Err(StoreError::Backend(format!(
+            "the database is damaged: {answer}"
+        )));
+    }
+    if !ours? {
+        return Err(StoreError::Backend(
+            "it is no database of this server".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// On SQLite, before pending migrations change an existing database, copies it to
 /// `pre-<version>.sqlite3` (design, "Upgrades"). The copy is `VACUUM INTO`: one consistent
-/// snapshot taken in a read transaction, which writers (in WAL mode) do not wait for. A new
-/// database, an in-memory one, and a database with nothing pending are left alone, and an earlier
-/// copy of the same version is kept: it is from before the first migration of that upgrade.
-/// PostgreSQL and MySQL have no file to copy; the server writes a backup archive first when
-/// backups are set up.
+/// snapshot taken in a read transaction, which writers (in WAL mode) do not wait for. It is
+/// written beside its place and renamed into it, so a copy that a crash or a full disk cut short
+/// is never taken for one. A new database, an in-memory one, and a database with nothing pending
+/// are left alone. The copy an unfinished upgrade to this version made is kept: it is from before
+/// the first migration of that upgrade. Any other file of that name (an upgrade that finished,
+/// was rolled back and is run again) is renamed, not trusted. PostgreSQL and MySQL have no file
+/// to copy; the server writes a backup archive first when backups are set up.
 async fn pre_migration_copy(db: &DatabaseConnection) -> Result<(), StoreError> {
     if db.get_database_backend() != DbBackend::Sqlite {
         return Ok(());
@@ -293,25 +368,76 @@ async fn pre_migration_copy(db: &DatabaseConnection) -> Result<(), StoreError> {
     if file.is_empty() {
         return Ok(());
     }
+    let version = env!("CARGO_PKG_VERSION");
     let target = pre_migration_path(Path::new(&file));
-    if target.exists() {
+    if target.exists() && copy_mark(db).await?.as_deref() == Some(version) {
         tracing::info!(copy = %target.display(), "keeping the earlier pre-migration copy");
         return Ok(());
     }
-    if let Some(folder) = target.parent() {
-        std::fs::create_dir_all(folder)
-            .map_err(|e| StoreError::Backend(format!("can't make {}: {e}", folder.display())))?;
-    }
-    let literal = target.to_string_lossy().replace('\'', "''");
+    let folder = target.parent().unwrap_or_else(|| Path::new("."));
+    let failed = |what: &str, e: std::io::Error| {
+        StoreError::Backend(format!(
+            "the copy before the upgrade: can't {what} in {}: {e}",
+            folder.display()
+        ))
+    };
+    std::fs::create_dir_all(folder).map_err(|e| failed("make the folder", e))?;
+    remove_partial_copies(folder);
+    let partial = folder.join(format!("pre-{version}.sqlite3.partial"));
+    let literal = partial.to_string_lossy().replace('\'', "''");
     db.execute_unprepared(&format!("VACUUM INTO '{literal}'"))
         .await
         .store()?;
     // A copy of the whole database: private like the database itself.
-    if let Err(e) = crate::connect::restrict_to_owner(&target) {
-        tracing::warn!(copy = %target.display(), error = %e, "couldn't make the copy readable by its owner only");
+    if let Err(e) = crate::connect::restrict_to_owner(&partial) {
+        tracing::warn!(copy = %partial.display(), error = %e, "couldn't make the copy readable by its owner only");
     }
+    std::fs::File::options()
+        .write(true)
+        .open(&partial)
+        .and_then(|copy| copy.sync_all())
+        .map_err(|e| failed("write the copy", e))?;
+    if target.exists() {
+        let aside = free_name(folder, version);
+        std::fs::rename(&target, &aside).map_err(|e| failed("rename the older copy", e))?;
+        tracing::warn!(copy = %aside.display(), "an older copy under this version's name was renamed");
+    }
+    std::fs::rename(&partial, &target).map_err(|e| failed("name the copy", e))?;
+    #[cfg(unix)]
+    std::fs::File::open(folder)
+        .and_then(|folder| folder.sync_all())
+        .map_err(|e| failed("write the folder", e))?;
+    set_copy_mark(db, version).await?;
     tracing::info!(copy = %target.display(), pending = pending.len(), "copied the database before migrating");
     Ok(())
+}
+
+/// Removes copies that were never finished (each is as large as the database).
+fn remove_partial_copies(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("pre-")
+            && name.ends_with(".sqlite3.partial")
+            && let Err(e) = std::fs::remove_file(entry.path())
+        {
+            tracing::warn!(copy = %entry.path().display(), error = %e, "couldn't remove an unfinished database copy");
+        }
+    }
+}
+
+/// A name of this version's copies that no file has: `pre-<version>-<time>.sqlite3`.
+fn free_name(folder: &Path, version: &str) -> std::path::PathBuf {
+    let mut time = OffsetDateTime::now_utc().unix_timestamp();
+    loop {
+        let path = folder.join(format!("pre-{version}-{time}.sqlite3"));
+        if !path.exists() {
+            return path;
+        }
+        time += 1;
+    }
 }
 
 #[cfg(test)]
@@ -325,6 +451,58 @@ mod tests {
             .join("backups")
             .join(format!("pre-{}.sqlite3", env!("CARGO_PKG_VERSION")));
         assert_eq!(path, expected);
+    }
+
+    /// A file database that says one migration is still to run.
+    async fn one_behind(path: &Path) -> DatabaseConnection {
+        let url = format!(
+            "sqlite://{}?mode=rwc",
+            path.to_string_lossy().replace('\\', "/")
+        );
+        let db = crate::connect::raw(&url).await.expect("opens");
+        run(&db).await.expect("migrates");
+        // The last migration's record goes; `get_pending` sees it as still to run.
+        db.execute_unprepared(
+            "DELETE FROM seaql_migrations WHERE version = \
+             (SELECT MAX(version) FROM seaql_migrations)",
+        )
+        .await
+        .expect("forgets it");
+        db
+    }
+
+    #[tokio::test]
+    async fn a_copy_is_kept_only_while_its_own_upgrade_is_unfinished() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let database = folder.path().join("db.sqlite3");
+        let db = one_behind(&database).await;
+        let copy = pre_migration_path(&database);
+        std::fs::create_dir_all(copy.parent().expect("a folder")).expect("made");
+        // What a crash in the middle of a copy left.
+        std::fs::write(&copy, b"half a copy").expect("written");
+
+        pre_migration_copy(&db).await.expect("copies");
+        let made = std::fs::read(&copy).expect("the copy");
+        assert!(made.starts_with(b"SQLite format 3"));
+        assert_eq!(
+            copy_mark(&db).await.expect("read").as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+        // The upgrade failed and is tried again: the copy from before it stays as it is.
+        db.execute_unprepared("CREATE TABLE half_done (id INTEGER)")
+            .await
+            .expect("half a migration");
+        pre_migration_copy(&db).await.expect("keeps");
+        assert_eq!(std::fs::read(&copy).expect("the copy"), made);
+        // It finished, was rolled back, and runs again: a new copy, and the old one stays too.
+        clear_copy_mark(&db).await.expect("finished");
+        pre_migration_copy(&db).await.expect("copies again");
+        assert_ne!(std::fs::read(&copy).expect("the copy"), made);
+        let copies = std::fs::read_dir(copy.parent().expect("a folder"))
+            .expect("the folder")
+            .count();
+        // The half copy, the one from before the first run, and the new one.
+        assert_eq!(copies, 3);
     }
 
     fn touch_old(path: &Path, days: u64) {

@@ -715,9 +715,10 @@ pub fn drill_json(at: OffsetDateTime, outcome: &Result<DrillReport, String>) -> 
 /// Puts the copy the server made before the upgrade to `version` back as the SQLite database
 /// (`kemlock-cli restore --pre-migration <version>`). Stop the server first. The database it
 /// replaces, with its `-wal` and `-shm` files, is moved to `backups/replaced-<time>.sqlite3`, so
-/// nothing is lost but the writes made since the upgrade are not in the copy. Returns the path of
-/// the replaced database.
-pub fn restore_pre_migration(config: &Config, version: &str) -> Result<PathBuf, String> {
+/// nothing is lost but the writes made since the upgrade are not in the copy. A copy SQLite finds
+/// damaged is refused and nothing moves. The database put back is marked as restored, so devices
+/// read everything again. Returns the path of the replaced database.
+pub async fn restore_pre_migration(config: &Config, version: &str) -> Result<PathBuf, String> {
     if version.is_empty()
         || !version
             .chars()
@@ -761,6 +762,33 @@ pub fn restore_pre_migration(config: &Config, version: &str) -> Result<PathBuf, 
         ));
     }
 
+    let url_of = |path: &Path| {
+        format!(
+            "sqlite://{}?mode=rw",
+            path.to_string_lossy().replace('\\', "/")
+        )
+    };
+    kemlock_store_sql::check_database(&url_of(&copy))
+        .await
+        .map_err(|e| {
+            format!(
+                "{} can't be used, nothing was changed: {e}",
+                copy.display()
+            )
+        })?;
+
+    // The whole copy is written beside the database first: nothing moves if that fails.
+    let partial = with_suffix(&database, ".partial");
+    let put_back = |e: std::io::Error| format!("can't put {} back: {e}", copy.display());
+    std::fs::copy(&copy, &partial)
+        .and_then(|_| {
+            std::fs::File::options()
+                .write(true)
+                .open(&partial)?
+                .sync_all()
+        })
+        .map_err(put_back)?;
+
     let replaced = folder.join(format!(
         "replaced-{}.sqlite3",
         OffsetDateTime::now_utc().unix_timestamp()
@@ -772,8 +800,15 @@ pub fn restore_pre_migration(config: &Config, version: &str) -> Result<PathBuf, 
                 .map_err(|e| format!("can't move {} aside: {e}", from.display()))?;
         }
     }
-    std::fs::copy(&copy, &database)
-        .map_err(|e| format!("can't put {} back: {e}", copy.display()))?;
+    std::fs::rename(&partial, &database).map_err(put_back)?;
+    kemlock_store_sql::mark_restored_at(&url_of(&database))
+        .await
+        .map_err(|e| {
+            format!(
+                "the copy is back, but it couldn't be marked as restored, so devices may keep \
+                 what was taken back until their next full sync: {e}"
+            )
+        })?;
     Ok(replaced)
 }
 
@@ -866,52 +901,79 @@ mod tests {
         assert_eq!(data_name("attachments/ab/c"), None);
     }
 
-    #[test]
-    fn the_copy_before_an_upgrade_goes_back_and_the_database_it_replaces_is_kept() {
+    /// A database of its own at `path`, closed again, and the server id it was made with.
+    async fn database_at(path: &Path) -> kemlock_domain::ServerId {
+        use kemlock_app::ports::ServerInfo;
+        let url = format!(
+            "sqlite://{}?mode=rwc",
+            path.to_string_lossy().replace('\\', "/")
+        );
+        let store = SqlStore::connect(&url).await.expect("a database");
+        let id = store.server_id();
+        store.close().await.expect("closes");
+        id
+    }
+
+    #[tokio::test]
+    async fn the_copy_before_an_upgrade_goes_back_and_the_database_it_replaces_is_kept() {
         let dir = tempfile::tempdir().expect("a temp dir");
         let config = config_in(dir.path());
         let database = dir.path().join("db.sqlite3");
-        std::fs::write(&database, b"after the upgrade").expect("db");
-        std::fs::write(with_suffix(&database, "-wal"), b"wal").expect("wal");
+        let after = database_at(&database).await;
+        std::fs::create_dir_all(dir.path().join("backups")).expect("folder");
+        let before = database_at(&dir.path().join("backups").join("pre-0.1.0.sqlite3")).await;
+
+        let replaced = restore_pre_migration(&config, "0.1.0")
+            .await
+            .expect("restored");
+
+        assert_eq!(database_at(&database).await, before);
+        assert_eq!(database_at(&replaced).await, after);
+    }
+
+    #[tokio::test]
+    async fn a_damaged_copy_is_refused_and_nothing_moves() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let config = config_in(dir.path());
+        let database = dir.path().join("db.sqlite3");
+        std::fs::write(&database, b"the database in use").expect("db");
         std::fs::create_dir_all(dir.path().join("backups")).expect("folder");
         std::fs::write(
             dir.path().join("backups").join("pre-0.1.0.sqlite3"),
-            b"before the upgrade",
+            b"SQLite format 3 and then nothing",
         )
         .expect("copy");
 
-        let replaced = restore_pre_migration(&config, "0.1.0").expect("restored");
+        let error = restore_pre_migration(&config, "0.1.0")
+            .await
+            .expect_err("damaged");
 
-        assert_eq!(std::fs::read(&database).expect("db"), b"before the upgrade");
-        assert!(!with_suffix(&database, "-wal").exists());
-        assert_eq!(
-            std::fs::read(&replaced).expect("kept"),
-            b"after the upgrade"
-        );
-        assert_eq!(
-            std::fs::read(with_suffix(&replaced, "-wal")).expect("kept"),
-            b"wal"
-        );
+        assert!(error.contains("nothing was changed"), "{error}");
+        assert_eq!(std::fs::read(&database).expect("db"), b"the database in use");
     }
 
-    #[test]
-    fn a_missing_copy_says_which_versions_have_one() {
+    #[tokio::test]
+    async fn a_missing_copy_says_which_versions_have_one() {
         let dir = tempfile::tempdir().expect("a temp dir");
         let config = config_in(dir.path());
         std::fs::create_dir_all(dir.path().join("backups")).expect("folder");
         std::fs::write(dir.path().join("backups").join("pre-0.0.9.sqlite3"), b"x").expect("copy");
 
-        let error = restore_pre_migration(&config, "0.1.0").expect_err("no such copy");
+        let error = restore_pre_migration(&config, "0.1.0")
+            .await
+            .expect_err("no such copy");
         assert!(error.contains("0.0.9"), "{error}");
-        assert!(restore_pre_migration(&config, "../../etc").is_err());
-        assert!(restore_pre_migration(&config, "").is_err());
+        assert!(restore_pre_migration(&config, "../../etc").await.is_err());
+        assert!(restore_pre_migration(&config, "").await.is_err());
     }
 
-    #[test]
-    fn only_a_sqlite_database_has_a_copy_to_put_back() {
+    #[tokio::test]
+    async fn only_a_sqlite_database_has_a_copy_to_put_back() {
         let mut config = config_in(Path::new("data"));
         config.database_url = "postgres://u:p@db/kemlock".to_owned();
-        let error = restore_pre_migration(&config, "0.1.0").expect_err("not SQLite");
+        let error = restore_pre_migration(&config, "0.1.0")
+            .await
+            .expect_err("not SQLite");
         assert!(error.contains("PostgreSQL"), "{error}");
     }
 

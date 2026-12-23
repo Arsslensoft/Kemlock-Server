@@ -9,7 +9,7 @@
 
 use crate::error::{StoreResult, map_db};
 use crate::store::SqlStore;
-use crate::tables::{server_meta, settings};
+use crate::tables::{job_leases, server_meta, settings};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::ServerId;
 use sea_orm::ActiveValue::Set;
@@ -77,10 +77,14 @@ impl SqlStore {
 }
 
 /// [`SqlStore::mark_restored`] on the database at `url` as it is, without migrating it: for a copy
-/// put back for an older release.
+/// put back for an older release. The server must be stopped: the leases the copy holds (the
+/// migration lock it was taken under) are dropped.
 pub async fn mark_restored_at(url: &str) -> Result<(), StoreError> {
     let db = crate::connect::raw(url).await?;
-    let marked = mark(&db).await;
+    let marked = match job_leases::Entity::delete_many().exec(&db).await {
+        Ok(_) => mark(&db).await,
+        Err(e) => Err(map_db(e)),
+    };
     if let Err(e) = db.close().await {
         tracing::warn!(error = %e, "couldn't close the database");
     }
