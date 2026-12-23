@@ -6,7 +6,7 @@ import { describeError } from '@/lib/errors';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
-import { useCanWrite, useUnlisted, useUnsignedDeletions } from './hooks';
+import { useCanWrite, useOldCopies, useUnlisted, useUnsignedDeletions } from './hooks';
 import type { UnsignedDeletion } from './repair';
 import { type VaultItem, itemName } from './vault';
 
@@ -20,7 +20,10 @@ export function DeletionsNoticeView({
   error,
   onKeep,
   onDelete,
+  oldCopies = false,
 }: {
+  /** These are older copies of deleted items, not deletions without a signature. */
+  oldCopies?: boolean;
   deletions: UnsignedDeletion[];
   busy?: boolean;
   error?: string | undefined;
@@ -31,8 +34,8 @@ export function DeletionsNoticeView({
   if (deletions.length === 0) return null;
   return (
     <Notice tone="warn">
-      <p>{t('repair.deleted.notice', { count: deletions.length })}</p>
-      <p className="hint">{t('repair.deleted.hint')}</p>
+      <p>{t(oldCopies ? 'repair.old.notice' : 'repair.deleted.notice', { count: deletions.length })}</p>
+      <p className="hint">{t(oldCopies ? 'repair.old.hint' : 'repair.deleted.hint')}</p>
       <ul>
         {deletions.slice(0, SHOWN).map((deletion) => (
           <li key={deletion.dto.id}>
@@ -54,8 +57,21 @@ export function DeletionsNoticeView({
 }
 
 function Deletions() {
+  return (
+    <>
+      <Settle oldCopies={false} {...useUnsignedDeletions()} />
+      <Settle oldCopies {...useOldCopies()} />
+    </>
+  );
+}
+
+function Settle({
+  oldCopies,
+  items,
+  keep,
+  remove,
+}: { oldCopies: boolean } & ReturnType<typeof useUnsignedDeletions>) {
   const t = useT();
-  const { items, keep, remove } = useUnsignedDeletions();
   const canWrite = useCanWrite();
   const offered = items.filter((deletion) =>
     deletion.item
@@ -66,6 +82,7 @@ function Deletions() {
   const described = failure ? describeError(failure) : undefined;
   return (
     <DeletionsNoticeView
+      oldCopies={oldCopies}
       deletions={offered}
       busy={keep.isPending || remove.isPending}
       error={described ? t(described.id, described.values) : undefined}

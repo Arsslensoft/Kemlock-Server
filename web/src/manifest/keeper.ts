@@ -218,6 +218,8 @@ interface Checked {
   problem: ManifestProblem | undefined;
   record: ManifestRecord | undefined;
   key: string;
+  /** What this browser saw deleted, a restore forgetting the record included. */
+  deleted: DeletedRecord;
   /** Whether `accepted` was signed by a former writer, and the last list before it that wasn't. */
   byFormer: boolean;
   trusted: string | undefined;
@@ -404,6 +406,16 @@ export function createManifestKeeper(deps: KeeperDeps) {
     return { manifest, bytes, byFormer: true };
   }
 
+  /** Where the deletions of `key` wait while a restore has its record forgotten. */
+  const carriedKey = (key: string) => `${key}|deleted`;
+
+  /** What two records saw deleted, each id at its higher revision. */
+  function bothDeleted(a: DeletedRecord = {}, b: DeletedRecord = {}): DeletedRecord {
+    const out: DeletedRecord = { ...a };
+    for (const [id, seen] of Object.entries(b)) if (!out[id] || out[id].revision <= seen.revision) out[id] = seen;
+    return out;
+  }
+
   async function check(owner: string, account: string): Promise<Checked> {
     const key = `${account}|${owner}`;
     const record = await deps.records.get(key);
@@ -417,6 +429,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
       problem: undefined,
       record,
       key,
+      deleted: bothDeleted((await deps.records.get(carriedKey(key)).catch(() => undefined))?.deleted, record?.deleted),
       byFormer: record?.byFormer === true,
       trusted: record?.trusted,
       refusedEntries: [],
@@ -485,7 +498,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
     if (!checked.fresh || !checked.acceptedBytes || !checked.accepted) return;
     await deps.records.put(
       checked.key,
-      recordOf(checked, checked.acceptedBytes, checked.accepted.counter, checked.record?.deleted ?? {}),
+      recordOf(checked, checked.acceptedBytes, checked.accepted.counter, checked.deleted),
     );
   }
 
@@ -500,7 +513,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
     // Without the list of spaces, a space with no manifest may be one the account has just left.
     if (!knownMember && checked.problem === 'dropped') checked.problem = undefined;
     const ledger = ledgers.get(owner) ?? new Map<string, Served>();
-    const deletedBefore: DeletedRecord = checked.record?.deleted ?? {};
+    const deletedBefore = checked.deleted;
     const findings = checked.accepted ? compareLedger(checked.accepted, deletedBefore, ledger, now()) : [];
     if (checked.accepted && checked.acceptedBytes) {
       const deleted = recordDeleted(deletedBefore, checked.accepted, ledger, now(), heldOf(owner));
@@ -580,7 +593,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
       }
       // What the check flags, and what this device saw deleted, is not signed in: a write of the
       // person's own must not make a rollback, a hidden item or a resurrection permanent.
-      const deleted = recordDeleted(checked.record?.deleted ?? {}, accepted, ledger, now(), heldOf(owner));
+      const deleted = recordDeleted(checked.deleted, accepted, ledger, now(), heldOf(owner));
       const skip = new Set<string>(
         (accepted ? compareLedger(accepted, deleted, ledger, now()) : []).map((finding) => finding.id),
       );
@@ -884,7 +897,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
       const account = deps.accountId();
       if (!account) return { problem: 'invalid', manifest: null, byFormer: false, vouched: [], deleted: {} };
       const checked = await check(owner, account);
-      const deleted = checked.record?.deleted ?? {};
+      const deleted = checked.deleted;
       if (checked.problem) {
         return { problem: checked.problem, manifest: null, byFormer: false, vouched: [], deleted };
       }
@@ -911,7 +924,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
       const checked = await check(owner, account);
       if (checked.problem) return null;
       const listed = new Map(vouchedEntries(checked).map((entry) => [entry.id, entry]));
-      const deleted = checked.record?.deleted ?? {};
+      const deleted = checked.deleted;
       return new Set(
         items
           .filter(({ id, revision }) => {
@@ -1007,6 +1020,17 @@ export function createManifestKeeper(deps: KeeperDeps) {
       return ledgerTail.then(() => flush());
     },
 
+    /** The deletions this browser remembers of `owner` (compare.ts `recordDeleted`). */
+    async deletionsSeen(owner: string): Promise<DeletedRecord> {
+      const account = deps.accountId();
+      if (!account) return {};
+      const key = `${account}|${owner}`;
+      const [record, carried] = await Promise.all(
+        [key, carriedKey(key)].map((at) => deps.records.get(at).catch(() => undefined)),
+      );
+      return bothDeleted(carried?.deleted, record?.deleted);
+    },
+
     /**
      * The person said the server was restored from a backup: what it serves for `owner` is the new
      * base, whatever this browser saw before (docs/crypto.md, "Sync cursor"). Returns the ids it saw
@@ -1023,7 +1047,17 @@ export function createManifestKeeper(deps: KeeperDeps) {
         const held = recordedManifest(record);
         if (held) before.set(key, held.entries);
         const live = new Set(held?.entries.filter((entry) => !entry.deleted).map((entry) => entry.id));
-        for (const [id, seen] of Object.entries(record?.deleted ?? {})) if (!live.has(id)) gone[id] = seen.revision;
+        const carried = await deps.records.get(carriedKey(key)).catch(() => undefined);
+        // A deletion the server still keeps a tombstone of is made again. An older one may have
+        // been undone on purpose since: it is kept, and a copy of it is held for the person.
+        const old: DeletedRecord = {};
+        for (const [id, seen] of Object.entries(bothDeleted(carried?.deleted, record?.deleted))) {
+          if (tombstoneExpired(seen, now())) old[id] = seen;
+          else if (!live.has(id)) gone[id] = seen.revision;
+        }
+        if (Object.keys(old).length > 0) {
+          await deps.records.put(carriedKey(key), { manifest: '', counter: 0, deleted: old });
+        }
         await deps.records.remove(key);
         restored.add(key);
         agreed.delete(key);

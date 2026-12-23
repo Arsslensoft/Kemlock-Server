@@ -731,6 +731,17 @@ describe('signing the next manifest after this browser writes', () => {
     expect(await run.keeper.acceptServed(OWN)).toEqual({});
   });
 
+  it('keeps a deletion the server has forgotten through a restore, and makes a younger one again', async () => {
+    const run = setup();
+    run.stored.set(OWN, served({ owner: OWN, counter: 3, entries: [] }));
+    await run.sync([tombstone(A, 4)]);
+    run.advance(181 * 24 * 3600 * 1000);
+    await run.sync([tombstone(B, 2)]);
+    await run.keeper.verify(true);
+    expect(await run.keeper.acceptServed(OWN)).toEqual({ [B]: 2 });
+    expect((await run.keeper.deletionsSeen(OWN))[A]?.revision).toBe(4);
+  });
+
   it('asks before a list signed over an unreadable one leaves anything out, and carries what matches', async () => {
     const run = setup();
     const entries = [await listed(A, 1), await listed(B, 2)];

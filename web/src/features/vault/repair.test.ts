@@ -7,7 +7,15 @@ import type { ItemDto } from '@/api/types';
 import { createWriteChecker } from '@/manifest/writes';
 import { decodeB64, encodeB64, utf8 } from '@/lib/b64url';
 import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
-import { confirmDeletion, findDeletions, findUnlisted, keepDeleted, keepUnlisted } from './repair';
+import {
+  confirmDeletion,
+  findDeletions,
+  findOldCopies,
+  findUnlisted,
+  keepDeleted,
+  keepOldCopy,
+  keepUnlisted,
+} from './repair';
 import { type VaultDeps, VaultStore, syncVault } from './vault';
 
 const ACCOUNT = '99999999-9999-4999-8999-999999999999';
@@ -113,6 +121,41 @@ describe('items no signed list names', () => {
     ).toBe(JSON.stringify({ id: A, name: A }));
     expect(store.items.get(A)?.revision).toBe(4);
     expect(store.held.size).toBe(0);
+  });
+});
+
+describe('an older copy of an item deleted for good', () => {
+  const NOW = new Date('2027-08-01T00:00:00Z');
+  const seenAt = NOW.getTime() - 200 * 24 * 3600 * 1000;
+
+  async function served(id: string, updatedAt: number): Promise<ItemDto> {
+    const item = await sealed(id, 2);
+    const s = await crypto.sealItem({ id, owner: OWN, kind: 'login', revision: 2, json: JSON.stringify({ id, updatedAt }) });
+    return signedItem(crypto, { ...item, ciphertext: encodeB64(s.ciphertext), itemKey: encodeB64(s.itemKey) });
+  }
+
+  async function run(updatedAt: number) {
+    const all = setup([await served(A, updatedAt)]);
+    all.deps.deletionsSeen = async () => ({ [A]: { revision: 3, seenAt } });
+    all.deps.now = () => NOW;
+    await syncVault(all.deps, all.store);
+    return all;
+  }
+
+  it('is held until the person decides, and one written since is taken', async () => {
+    expect((await run(seenAt + 24 * 3600 * 1000)).store.items.has(A)).toBe(true);
+    const old = await run(seenAt - 1000);
+    expect(old.store.items.has(A)).toBe(false);
+    expect(await findOldCopies(old.deps, old.store)).toMatchObject([{ dto: { id: A }, item: { id: A } }]);
+  });
+
+  it('is written again as of now when it is kept, so that others take it', async () => {
+    const { store, deps, batches } = await run(seenAt - 1000);
+    const [copy] = await findOldCopies(deps, store);
+    await keepOldCopy(deps, store, copy!);
+    expect(batches[0]).toMatchObject([{ id: A, revision: 3, deleted: false, writer: ACCOUNT }]);
+    expect(store.items.get(A)?.data?.['updatedAt']).toBe(NOW.getTime());
+    expect(await findOldCopies(deps, store)).toEqual([]);
   });
 });
 

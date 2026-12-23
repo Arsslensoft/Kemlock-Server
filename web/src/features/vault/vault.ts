@@ -9,6 +9,7 @@ import { isApiError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import type { CryptoPort, SealedItem } from '@/crypto-port';
 import type { FloorEntry, SignedFloor } from '@/spaces/anchors';
+import { DELETED_RETENTION_MS, type DeletedRecord, tombstoneExpired } from '@/manifest/compare';
 import { type Manifest, TOMBSTONE_HASH, ciphertextHash } from '@/manifest/format';
 import type { WriteChecker, WriteVerdict } from '@/manifest/writes';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
@@ -93,6 +94,8 @@ export interface HeldRevision {
   dto: ItemDto;
   /** `older`: signed, and behind what this browser accepted before. */
   verdict: Exclude<WriteVerdict, 'signed' | 'invalid'> | 'older';
+  /** An older copy of an item deleted for good, held until the person keeps or deletes it. */
+  oldCopy?: boolean;
 }
 
 export class VaultStore {
@@ -210,6 +213,11 @@ export interface VaultDeps {
    * came and fails), or `unsigned` and `unknown` for an item of an owner whose writes are signed.
    */
   rejected?: (dto: ItemDto, verdict: Exclude<WriteVerdict, 'signed'> | 'older') => void;
+  /**
+   * The deletions this browser remembers of an owner, the ones the server no longer keeps a
+   * tombstone of included (src/manifest). Without it a copy of one is taken as any item.
+   */
+  deletionsSeen?: (owner: string) => Promise<DeletedRecord>;
   /** Told of a revision that was taken in: what was said of an earlier one no longer holds. */
   taken?: (dto: ItemDto) => void;
   /**
@@ -508,6 +516,7 @@ async function hold(
   floor: Map<string, FloorEntry>,
   dto: ItemDto,
   verdict: HeldRevision['verdict'],
+  oldCopy = false,
 ): Promise<void> {
   const epoch = store.epoch;
   deps.served?.(dto, false, verdict);
@@ -521,7 +530,43 @@ async function hold(
   }
   deps.rejected?.(dto, verdict);
   const current = store.items.get(dto.id);
-  if (!current || dto.revision > current.revision) store.held.set(dto.id, { dto, verdict });
+  if (!current || dto.revision > current.revision) {
+    store.held.set(dto.id, { dto, verdict, ...(oldCopy ? { oldCopy } : {}) });
+  }
+}
+
+/** How far after a deletion was seen something must be written to count as written since. */
+const CLOCK_SLACK_MS = 5 * 60_000;
+
+const timeOf = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+
+/** What `deps.deletionsSeen` answered, asked once a sync. */
+const deletions = new WeakMap<VaultStore, Map<string, Promise<DeletedRecord>>>();
+
+/**
+ * Whether `item` may be an old copy of one deleted for good. The server keeps a tombstone 180 days,
+ * so after that a copy at or below a deletion this browser saw may be the item made again, or the
+ * deleted one served once more: only what is in it, written since, says which, whatever lists it
+ * and whoever signed it (docs/crypto.md, "Deleted items"). Younger deletions are the signed floor's
+ * and the manifest's to judge.
+ */
+async function oldCopyOfDeleted(deps: VaultDeps, store: VaultStore, dto: ItemDto, item: VaultItem): Promise<boolean> {
+  if (!deps.deletionsSeen) return false;
+  const now = (deps.now?.() ?? new Date()).getTime();
+  const written = Math.max(timeOf(item.data?.['updatedAt']), timeOf(item.data?.['addedAt']));
+  // Written since any deletion old enough to matter: nothing to look up.
+  if (written > now - DELETED_RETENTION_MS + CLOCK_SLACK_MS) return false;
+  let owners = deletions.get(store);
+  if (!owners) deletions.set(store, (owners = new Map()));
+  let asked = owners.get(dto.owner);
+  if (!asked) owners.set(dto.owner, (asked = deps.deletionsSeen(dto.owner).catch(() => ({}))));
+  const seen = (await asked)[dto.id];
+  return (
+    seen !== undefined &&
+    dto.revision <= seen.revision &&
+    tombstoneExpired(seen, now) &&
+    written <= seen.seenAt + CLOCK_SLACK_MS
+  );
 }
 
 /**
@@ -666,6 +711,19 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
     deps.reloadSpaceKeys,
   );
   if (stale()) return;
+  // What is already held at this revision was judged, or written, here.
+  if (item && current?.revision !== dto.revision) {
+    const old = await oldCopyOfDeleted(deps, store, dto, item);
+    if (stale()) return;
+    if (old) {
+      // The floor must not come to say that this copy was accepted.
+      if (before) floor.set(dto.id, before);
+      else floor.delete(dto.id);
+      store.dirtyFloors.add(dto.owner);
+      await hold(deps, store, floor, dto, 'older', true);
+      return;
+    }
+  }
   const space = spaceOf(dto.owner);
   if (item && space !== null && item.opened && deps.isUnsignedKey?.(space, dto.collectionId ?? undefined)) {
     item.unsignedKey = true;
@@ -756,6 +814,7 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
   deps.writes?.beginSync();
   deps.spaceKeysSync?.();
   manifests.delete(store);
+  deletions.delete(store);
   signedOnlyOwners.delete(store);
   /** The ids this sync served: what was held of others is judged again at the end. */
   const judged = new Set<string>();

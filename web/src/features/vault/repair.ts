@@ -8,7 +8,16 @@
 import type { ItemDto } from '@/api/types';
 import { inBatches, writeBytes } from '@/import/batches';
 import { encodeB64 } from '@/lib/b64url';
-import { type VaultDeps, type VaultItem, type VaultStore, openDto, sealFor, spaceOf, tombstone } from './vault';
+import {
+  type VaultDeps,
+  type VaultItem,
+  type VaultStore,
+  forgetFloor,
+  openDto,
+  sealFor,
+  spaceOf,
+  tombstone,
+} from './vault';
 
 /** Which of these unsigned revisions may be offered; null while the owner's signed list is refused. */
 export type Repairable = (
@@ -184,4 +193,28 @@ export async function confirmDeletion(
   if (store.epoch !== epoch) return;
   store.items.delete(dto.id);
   store.held.delete(dto.id);
+}
+
+/** The older copies of items deleted for good that are held aside (vault.ts), to settle. */
+export async function findOldCopies(
+  deps: Pick<VaultDeps, 'crypto' | 'ensureSpaceKeys'>,
+  store: VaultStore,
+): Promise<UnsignedDeletion[]> {
+  const epoch = store.epoch;
+  const out: UnsignedDeletion[] = [];
+  for (const { dto, oldCopy } of [...store.held.values()]) {
+    if (!oldCopy) continue;
+    const item = await openDto(deps.crypto, dto, deps.ensureSpaceKeys).catch(() => null);
+    out.push({ dto, item: item?.data ? item : null });
+  }
+  return store.epoch === epoch ? out : [];
+}
+
+/** Keeps an older copy: written again now, so that every device takes it for the write it is. */
+export async function keepOldCopy(deps: VaultDeps, store: VaultStore, { item }: UnsignedDeletion): Promise<void> {
+  if (!item) return;
+  const updatedAt = (deps.now?.() ?? new Date()).getTime();
+  await keepUnlisted(deps, store, [{ ...item, data: { ...item.data, updatedAt } }]);
+  // The deletion the floor remembers is above this revision, and no longer what stands.
+  await forgetFloor(deps, store, item.owner, item.id);
 }

@@ -30,9 +30,11 @@ import { type MoveTarget, moveItem } from './move';
 import {
   type UnsignedDeletion,
   confirmDeletion,
+  findOldCopies,
   findDeletions,
   findUnlisted,
   keepDeleted,
+  keepOldCopy,
   keepUnlisted,
 } from './repair';
 import { type RestoreEnv, type RestoreResult, discardKept, restore, saveAsCopies, sendKept } from './restore';
@@ -95,6 +97,7 @@ export const deps: VaultDeps = {
   served: (dto, opened, verdict) => manifestKeeper.served(dto, opened, verdict),
   rejected: (dto, verdict) => manifestKeeper.rejected(dto, verdict),
   taken: (dto) => manifestKeeper.taken(dto),
+  deletionsSeen: (owner) => manifestKeeper.deletionsSeen(owner),
   signedOnly: (owner) => ownerSigning.required(owner),
 };
 
@@ -505,6 +508,29 @@ export function useUnsignedDeletions() {
     onError: afterFailure,
   });
   return { items, keep, remove };
+}
+
+/** The older copies of deleted items that came back, and the person's say over each. */
+export function useOldCopies() {
+  const vault = useQuery(vaultQuery);
+  const query = useQuery({
+    queryKey: ['vault-old-copies', vault.dataUpdatedAt],
+    queryFn: () => findOldCopies(deps, vaultStore),
+    enabled: vault.data !== undefined,
+    placeholderData: (previous: UnsignedDeletion[] | undefined) => previous,
+    retry: false,
+  });
+  const keep = useMutation({
+    mutationFn: (copy: UnsignedDeletion) => keepOldCopy(deps, vaultStore, copy),
+    onSuccess: publish,
+    onError: afterFailure,
+  });
+  const remove = useMutation({
+    mutationFn: (copy: UnsignedDeletion) => confirmDeletion(deps, vaultStore, copy),
+    onSuccess: publish,
+    onError: afterFailure,
+  });
+  return { items: query.data ?? [], keep, remove };
 }
 
 /** Stable text fields for a form: only strings the form owns. */
