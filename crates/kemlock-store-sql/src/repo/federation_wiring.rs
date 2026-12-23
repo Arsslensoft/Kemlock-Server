@@ -32,7 +32,7 @@ use kemlock_federation::extra::{
 use kemlock_federation::home::Policy;
 use kemlock_federation::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use kemlock_federation::members::{MemberAccount, MemberDevice};
-use kemlock_federation::ports::VaultRepo;
+use kemlock_federation::ports::{ReplicaStore, VaultRepo};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
@@ -53,6 +53,118 @@ fn now_secs() -> i64 {
 
 fn from_secs(secs: i64, what: &str) -> Result<OffsetDateTime, StoreError> {
     OffsetDateTime::from_unix_timestamp(secs).map_err(|_| corrupt(what))
+}
+
+impl SqlStore {
+    /// The server that speaks for the account `user`, when it is a copy kept here: the home of
+    /// its federated personal vault (a promotion moves it, to this server too), and where there is
+    /// none the server the copy came from. `None` for an account that began here.
+    pub(super) async fn copy_home(&self, user: UserId) -> Result<Option<ServerId>, StoreError> {
+        let Some(copy) = replicated_accounts::Entity::find_by_id(user.0)
+            .one(self.writer())
+            .await
+            .store()?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(
+            match VaultRepo::get_vault(self, Owner::User(user)).await? {
+                Some(vault) if vault.policy == Policy::Federated => vault.home,
+                _ => ServerId(copy.home),
+            },
+        ))
+    }
+
+    /// Whether `user` is a copy another server speaks for. A copy this server became the home of
+    /// is one of its own accounts.
+    pub(super) async fn is_foreign_copy(&self, user: UserId) -> Result<bool, StoreError> {
+        let me = ReplicaStore::server_id(self);
+        Ok(self.copy_home(user).await?.is_some_and(|home| home != me))
+    }
+
+    /// Whether this server's admin handed the personal vault of `user`, an account that began
+    /// here, to `home`: the vault's row says `home` is its home and this server was one before.
+    async fn handed_over(&self, user: UserId, home: ServerId) -> Result<bool, StoreError> {
+        let me = ReplicaStore::server_id(self);
+        Ok(home != me
+            && VaultRepo::get_vault(self, Owner::User(user))
+                .await?
+                .is_some_and(|vault| {
+                    vault.policy == Policy::Federated
+                        && vault.home == home
+                        && vault.home_history.iter().any(|(_, was)| *was == me)
+                }))
+    }
+
+    /// Takes what the new home of its vault says of an account that began here. The account stays
+    /// this server's: its role, email and second step are its own, and nothing the home sends can
+    /// sign anyone in here. A password record is kept only while the password it was made for is
+    /// unchanged, and none is added. A device the home no longer lists goes, with its sessions. An
+    /// admin's account only ever loses devices, so that no other server can become an admin here.
+    async fn follow_home(
+        &self,
+        current: User,
+        account: &MemberAccount,
+    ) -> Result<MemberApply, StoreError> {
+        let admin = current.is_admin();
+        let mut changed = false;
+        // What this server changed since the home last saw it stays.
+        if !admin && account.updated_at >= current.updated_at.unix_timestamp() {
+            let mut next = current.clone();
+            next.name.clone_from(&account.name);
+            next.kdf.clone_from(&account.kdf);
+            next.wrapped_root_key.clone_from(&account.wrapped_root_key);
+            next.public_bundle.clone_from(&account.public_bundle);
+            next.bundle_signature.clone_from(&account.bundle_signature);
+            next.sealed_private_keys
+                .clone_from(&account.sealed_private_keys);
+            next.key_version = account.key_version;
+            next.updated_at = from_secs(account.updated_at, "a copied account's update time")?;
+            if next.kdf != current.kdf
+                || next.wrapped_root_key != current.wrapped_root_key
+                || next.key_version != current.key_version
+            {
+                next.opaque_record = None;
+            }
+            if next != current {
+                UserRepo::update(self, &next).await?;
+                changed = true;
+            }
+        }
+        let held = DeviceRepo::list(self, account.id).await?;
+        let wanted: HashSet<DeviceId> = account.devices.iter().map(|d| d.id).collect();
+        for device in &held {
+            if !wanted.contains(&device.id) {
+                DeviceRepo::remove(self, device.id).await?;
+                changed = true;
+            }
+        }
+        for registration in account.devices.iter().filter(|_| !admin) {
+            if DeviceRepo::get(self, registration.id).await?.is_some() {
+                continue;
+            }
+            let created_at = from_secs(registration.created_at, "a copied device's creation time")?;
+            DeviceRepo::upsert(
+                self,
+                &Device {
+                    id: registration.id,
+                    user: account.id,
+                    name: registration.name.clone(),
+                    kind: registration.kind,
+                    dpop_jkt: registration.dpop_jkt.clone(),
+                    created_at,
+                    last_seen_at: created_at,
+                },
+            )
+            .await?;
+            changed = true;
+        }
+        Ok(if changed {
+            MemberApply::Applied
+        } else {
+            MemberApply::Unchanged
+        })
+    }
 }
 
 impl FedAdminRepo for SqlStore {
@@ -227,7 +339,7 @@ impl FedAdminRepo for SqlStore {
                 if UserRepo::by_id(self, user).await?.is_none() {
                     return Ok(false);
                 }
-                Ok(!MemberStore::is_replica_account(self, user).await?)
+                Ok(!self.is_foreign_copy(user).await?)
             }
             Owner::Space(space) => Ok(SpaceRepo::load(self, space).await?.is_some()),
         }
@@ -473,7 +585,7 @@ impl MemberStore for SqlStore {
         let Some(account) = UserRepo::by_id(self, user).await? else {
             return Ok(None);
         };
-        if MemberStore::is_replica_account(self, user).await? {
+        if self.is_foreign_copy(user).await? {
             return Ok(None);
         }
         let devices = DeviceRepo::list(self, user)
@@ -534,8 +646,25 @@ impl MemberStore for SqlStore {
             .await
             .store()?;
         let replicated = copy.is_some();
-        if existing.is_some() && !replicated {
-            // An account of this server: a copy never replaces it.
+        if let Some(current) = &existing
+            && !replicated
+        {
+            // An account that began here: a copy never replaces it. Only the new home of its own
+            // vault, once this server's admin handed it over, is followed.
+            return match vault {
+                Owner::User(owner)
+                    if owner == account.id && self.handed_over(owner, home).await? =>
+                {
+                    self.follow_home(current.clone(), account).await
+                }
+                _ => Ok(MemberApply::Refused),
+            };
+        }
+        if copy
+            .as_ref()
+            .is_some_and(|c| c.home == ReplicaStore::server_id(self).0)
+        {
+            // This server became the account's home: it is the one that speaks for it.
             return Ok(MemberApply::Refused);
         }
         match vault {
@@ -657,12 +786,11 @@ impl MemberStore for SqlStore {
     }
 
     async fn account_standing(&self, user: UserId) -> Result<AccountStanding, StoreError> {
-        let copy = replicated_accounts::Entity::find_by_id(user.0)
-            .one(self.writer())
-            .await
-            .store()?;
-        if let Some(copy) = copy {
-            return Ok(AccountStanding::Copy(ServerId(copy.home)));
+        let me = ReplicaStore::server_id(self);
+        if let Some(home) = self.copy_home(user).await?
+            && home != me
+        {
+            return Ok(AccountStanding::Copy(home));
         }
         Ok(if UserRepo::by_id(self, user).await?.is_some() {
             AccountStanding::Local

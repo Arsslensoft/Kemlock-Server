@@ -88,7 +88,7 @@ impl SqlStore {
         Ok(sizes)
     }
 
-    /// Every account that is not a copy of another server's, and every space, with what the
+    /// Every account that is not a copy another server speaks for, and every space, with what the
     /// console lists of them. A space has no email and its name is ciphertext, so it carries
     /// neither.
     pub(super) async fn insight_local_vaults(&self) -> Result<Vec<VaultInfo>, StoreError> {
@@ -96,6 +96,7 @@ impl SqlStore {
         let copies: HashSet<Uuid> = replicated_accounts::Entity::find()
             .select_only()
             .column(replicated_accounts::Column::UserId)
+            .filter(replicated_accounts::Column::Home.ne(self.origin().0))
             .into_tuple::<Uuid>()
             .all(db)
             .await

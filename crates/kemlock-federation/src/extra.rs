@@ -269,8 +269,9 @@ pub trait MemberStore: Send + Sync {
         ready(Ok(Some(true)))
     }
 
-    /// The public part of an account that lives on this server, with its device registrations.
-    /// `None` when there is no such account or it is a copy from another server.
+    /// The public part of an account this server speaks for, with its device registrations: one
+    /// that lives here, or a copy whose personal vault this server became the home of. `None` when
+    /// there is no such account or another server speaks for it.
     fn member_account(
         &self,
         _user: UserId,
@@ -282,6 +283,10 @@ pub trait MemberStore: Send + Sync {
     /// earlier copy. The home of the account's own personal vault may replace a copy that came
     /// in through a space; the home of a space may not (and creates one only while this server
     /// doesn't federate that personal vault at all).
+    ///
+    /// An account that began here is followed only by the home its own vault was handed to, and
+    /// that home can sign nobody in here: it only takes devices away from an admin's account, adds
+    /// no password record, and changes neither the role nor the email of any.
     fn apply_member_account(
         &self,
         _vault: Owner,
@@ -291,7 +296,8 @@ pub trait MemberStore: Send + Sync {
         ready(Ok(MemberApply::Unchanged))
     }
 
-    /// Whether `user` is a copy from another server.
+    /// Whether `user` came here as a copy from another server, whoever speaks for it now: it
+    /// signs in with its device keys.
     fn is_replica_account(&self, _user: UserId) -> impl Future<Output = R<bool>> + Send {
         ready(Ok(false))
     }

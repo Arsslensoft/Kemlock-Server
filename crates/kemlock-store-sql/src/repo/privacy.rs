@@ -838,11 +838,12 @@ pub(crate) async fn erase_replica_vault(
 ) -> Result<VaultErased, StoreError> {
     let (owner_type, owner_id) = owner_parts(vault);
     let copied = match vault {
+        // A copy this server became the home of is an account of its own.
         Owner::User(user) => replicated_accounts::Entity::find_by_id(user.0)
             .one(txn)
             .await
             .store()?
-            .is_some(),
+            .is_some_and(|copy| copy.home != me.0),
         Owner::Space(_) => false,
     };
     // A personal vault whose account is not a copy is this server's own: its items are the
