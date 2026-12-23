@@ -974,3 +974,22 @@ async fn an_account_copy_stays_with_this_server_once_its_vault_is_homed_here() {
         Ok(AccountStanding::Local)
     );
 }
+
+#[tokio::test]
+async fn a_peers_manifest_is_measured_against_what_is_held_and_who_may_write_it() {
+    let store = memory().await;
+    let account = user(&unique_email("ada"));
+    UserRepo::insert(&store, &account).await.expect("account");
+    let vault = Owner::User(account.id);
+    let item = ItemId::random();
+    put(&store, draft(item, vault, None, 1)).await;
+    put(&store, draft(item, vault, Some(1), 2)).await;
+    let held = store.item_revisions(vault).await.expect("revisions");
+    assert_eq!(held.get(&item), Some(&2));
+    assert_eq!(held.len(), 1);
+    assert_eq!(store.may_sign_manifest(vault, account.id).await, Ok(true));
+    assert_eq!(
+        store.may_sign_manifest(vault, UserId::random()).await,
+        Ok(false)
+    );
+}

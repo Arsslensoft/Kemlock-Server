@@ -6,7 +6,7 @@
 use super::federation::{lock_meta, replace_peer_in, write_vault};
 use super::privacy::erase_replica_vault;
 use super::users::{insert_account, update_in};
-use crate::convert::corrupt;
+use crate::convert::{corrupt, from_i64};
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
 use crate::tables::attachments::{self, READY};
@@ -17,9 +17,9 @@ use crate::tables::federation_wiring::{
     federation_erasures, peer_acknowledgements, peer_blob_cursors, replicated_accounts,
     vault_offers,
 };
-use crate::tables::items::{owner_from, owner_parts};
+use crate::tables::items::{self, owner_from, owner_parts};
 use crate::tables::settings;
-use kemlock_app::manifests::ManifestRepo;
+use kemlock_app::manifests::{ManifestRepo, space_manifest_writer};
 use kemlock_app::ports::{DeviceRepo, Event, StoreError, UserRepo};
 use kemlock_app::spaces::SpaceRepo;
 use kemlock_domain::manifest::SignedManifest;
@@ -42,7 +42,7 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     TransactionTrait,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -599,6 +599,50 @@ impl MemberStore for SqlStore {
 
     async fn keep_manifest(&self, manifest: &SignedManifest) -> Result<bool, StoreError> {
         ManifestRepo::put_manifest(self, manifest).await
+    }
+
+    async fn may_sign_manifest(&self, vault: Owner, user: UserId) -> Result<bool, StoreError> {
+        match vault {
+            Owner::User(owner) => Ok(owner == user && UserRepo::by_id(self, user).await?.is_some()),
+            Owner::Space(space) => {
+                let Some(state) = SpaceRepo::load(self, space).await? else {
+                    return Ok(false);
+                };
+                let by_chain = SpaceRepo::chain_confirmed_members(self, space).await?;
+                Ok(space_manifest_writer(&state, by_chain.as_ref(), user).is_ok())
+            }
+        }
+    }
+
+    async fn item_revisions(&self, vault: Owner) -> Result<HashMap<ItemId, u64>, StoreError> {
+        let (owner_type, owner_id) = owner_parts(vault);
+        let heads: Vec<(Uuid, i64)> = items::Entity::find()
+            .select_only()
+            .column(items::Column::Id)
+            .column(items::Column::Revision)
+            .filter(items::Column::OwnerType.eq(owner_type))
+            .filter(items::Column::OwnerId.eq(owner_id))
+            .into_tuple()
+            .all(self.reader())
+            .await
+            .store()?;
+        let siblings: Vec<(Uuid, i64)> = item_siblings::Entity::find()
+            .select_only()
+            .column(item_siblings::Column::ItemId)
+            .column(item_siblings::Column::Revision)
+            .filter(item_siblings::Column::OwnerType.eq(owner_type))
+            .filter(item_siblings::Column::OwnerId.eq(owner_id))
+            .into_tuple()
+            .all(self.reader())
+            .await
+            .store()?;
+        let mut revisions: HashMap<ItemId, u64> = HashMap::new();
+        for (id, revision) in heads.into_iter().chain(siblings) {
+            let revision = from_i64(revision, "revision")?;
+            let held = revisions.entry(ItemId(id)).or_default();
+            *held = (*held).max(revision);
+        }
+        Ok(revisions)
     }
 
     async fn member_ids(&self, vault: Owner) -> Result<Vec<UserId>, StoreError> {

@@ -170,6 +170,8 @@ struct Extras {
     withheld: HashMap<(ServerId, Owner), Withheld>,
     /// The members `member_ids` answers with, by vault.
     members: HashMap<Owner, Vec<UserId>>,
+    /// The members who may only view: they sign no manifest.
+    view_only: HashSet<(Owner, UserId)>,
     /// The members `writer_ids` adds to them: those who left.
     former_members: HashMap<Owner, Vec<UserId>>,
     /// What `space_has_collection` answers, where a test says: absent means yes.
@@ -354,6 +356,11 @@ impl MemoryStore {
     /// Sets who `member_ids` answers for `vault`: the members this store "knows" of it.
     pub fn set_members(&self, vault: Owner, members: Vec<UserId>) {
         self.extras().members.insert(vault, members);
+    }
+
+    /// Makes `user` a member of `vault` who may only view it.
+    pub fn set_view_only(&self, vault: Owner, user: UserId) {
+        self.extras().view_only.insert((vault, user));
     }
 
     /// Sets what `space_has_collection` answers for `collection` of `vault`.
@@ -1104,6 +1111,22 @@ impl crate::extra::FedAdminRepo for MemoryStore {
     }
 }
 impl crate::extra::MemberStore for MemoryStore {
+    async fn may_sign_manifest(&self, vault: Owner, user: UserId) -> Result<bool, StoreError> {
+        let extras = self.extras();
+        Ok(extras.members.get(&vault).is_some_and(|m| m.contains(&user))
+            && !extras.view_only.contains(&(vault, user)))
+    }
+
+    async fn item_revisions(&self, vault: Owner) -> Result<HashMap<ItemId, u64>, StoreError> {
+        let st = self.lock();
+        let mut revisions = HashMap::new();
+        for head in st.heads.values().filter(|i| i.owner == vault) {
+            let newest = st.versions_of(head.id).iter().map(|v| v.revision.0).max();
+            revisions.insert(head.id, newest.unwrap_or(head.revision.0));
+        }
+        Ok(revisions)
+    }
+
     async fn latest_manifest(
         &self,
         vault: Owner,

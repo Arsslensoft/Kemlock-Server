@@ -14,6 +14,7 @@ use crate::ports::Peer;
 use kemlock_app::ports::StoreError;
 use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::{Attachment, AttachmentId, BlobId, ItemId, Owner, ServerId, UserId};
+use std::collections::HashMap;
 use std::future::{Future, ready};
 
 type R<T> = std::result::Result<T, StoreError>;
@@ -272,6 +273,24 @@ pub trait MemberStore: Send + Sync {
         _vault: Owner,
     ) -> impl Future<Output = R<Option<SignedManifest>>> + Send {
         ready(Ok(None))
+    }
+
+    /// Whether `user` may write the manifest of `vault`, by the test a write of one is put to
+    /// (`kemlock_app::manifests`): for a space, a confirmed member with edit on a collection
+    /// while no key replacement waits.
+    ///
+    /// The default asks for a member only, for a store that keeps no permissions.
+    fn may_sign_manifest(&self, vault: Owner, user: UserId) -> impl Future<Output = R<bool>> + Send {
+        let members = self.member_ids(vault);
+        async move { Ok(members.await?.contains(&user)) }
+    }
+
+    /// The newest revision held here of each item of `vault`, tombstones included. A manifest
+    /// that lists what is not held is not kept.
+    ///
+    /// The default holds none, so no manifest that lists an item is kept.
+    fn item_revisions(&self, _vault: Owner) -> impl Future<Output = R<HashMap<ItemId, u64>>> + Send {
+        ready(Ok(HashMap::new()))
     }
 
     /// The published key bundle of the account `user` held here, which a manifest it signed is
