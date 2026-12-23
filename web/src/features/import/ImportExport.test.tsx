@@ -154,6 +154,19 @@ describe('Export', () => {
     expect(String(csv)).toContain('login,Family Netflix');
   });
 
+  it('says what an export would leave out, and writes it only when asked again', async () => {
+    const items = () => [login('GitHub', 'sam', 'pw', ['github.com']), vaultItem('login', null)];
+    const { save } = setup({ items, refused: () => 2 });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('radio', { name: /CSV, not encrypted/ }));
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    expect(await screen.findByText(/1 item can't be opened in this browser/)).toBeInTheDocument();
+    expect(screen.getByText(/2 items on the server weren't accepted here/)).toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Export without them' }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  });
+
   describe('protecting a CSV against formulas', () => {
     const hostile = () => [login('=cmd|x', '+user', '=pw', ['github.com'], { totp: '+JBSWY3DP' })];
 

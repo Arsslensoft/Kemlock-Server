@@ -12,7 +12,8 @@ import { Notice } from '@/ui/Notice';
 import { PasswordInput } from '@/ui/PasswordInput';
 import '@/styles/tools.css';
 import { deps as vaultDeps, useVault, vaultKey } from '@/features/vault/hooks';
-import { type VaultItem, vaultStore } from '@/features/vault/vault';
+import { isHiddenKind } from '@/features/vault/kinds';
+import { type VaultItem, isTrashed, vaultStore } from '@/features/vault/vault';
 import { type ImportClient, importClient } from '@/import/client';
 import {
   type DetectResult,
@@ -121,8 +122,26 @@ export interface ImportState {
   error?: MessageId | undefined;
 }
 
+/** What an export would leave out, or hold an older version of. */
+export interface LeftOutOfExport {
+  /** Items this browser can't open. */
+  unreadable: number;
+  /** Items the server served, or lists, that this browser did not take in. */
+  refused: number;
+}
+
+export interface ExportOptions {
+  format: ExportFormat;
+  scopeIds: string[];
+  password: string;
+  protectFormulas: boolean;
+  /** The person was told what is left out and asked for the export all the same. */
+  anyway?: boolean;
+}
+
 export interface ExportState {
   busy?: boolean | undefined;
+  leftOut?: LeftOutOfExport | undefined;
   done?: string | undefined;
   error?: MessageId | undefined;
 }
@@ -141,6 +160,7 @@ export function ImportExportView({
   onRead,
   onImport,
   onExport,
+  onExportCancel,
 }: {
   scopes: Scope[];
   state: ImportState;
@@ -148,12 +168,8 @@ export function ImportExportView({
   onFile: (file: File, source: SourceId) => void;
   onRead: (options: { source: SourceId; password: string }) => void;
   onImport: (scopeId: string) => void;
-  onExport: (options: {
-    format: ExportFormat;
-    scopeIds: string[];
-    password: string;
-    protectFormulas: boolean;
-  }) => void;
+  onExport: (options: ExportOptions) => void;
+  onExportCancel: () => void;
 }) {
   const t = useT();
   const [source, setSource] = useState<SourceId>('auto');
@@ -380,6 +396,27 @@ export function ImportExportView({
                 <p>{t(exportState.error)}</p>
               </Notice>
             ) : null}
+            {exportState.leftOut ? (
+              <Notice tone="warn" live>
+                {exportState.leftOut.unreadable > 0 ? (
+                  <p>{t('ie.export.unreadable', { count: exportState.leftOut.unreadable })}</p>
+                ) : null}
+                {exportState.leftOut.refused > 0 ? (
+                  <p>{t('ie.export.refused', { count: exportState.leftOut.refused })}</p>
+                ) : null}
+                <div className="actions">
+                  <Button
+                    isDisabled={!exportReady}
+                    onPress={() =>
+                      onExport({ format, scopeIds: included, password: exportPassword, protectFormulas, anyway: true })
+                    }
+                  >
+                    {t('ie.export.anyway')}
+                  </Button>
+                  <Button onPress={onExportCancel}>{t('ie.export.cancel')}</Button>
+                </div>
+              </Notice>
+            ) : null}
             {exportState.done ? (
               <Notice>
                 <p role="status">{t('ie.exported', { name: exportState.done })}</p>
@@ -407,6 +444,10 @@ export function ImportExportView({
 export interface ImportFlowDeps {
   client: ImportClient;
   items: () => VaultItem[];
+  /** Takes in what the server holds now, before an export. */
+  refresh?: () => Promise<unknown>;
+  /** How many items of `owners` the server served or lists that this browser did not take in. */
+  refused?: (owners: ReadonlySet<string>) => number;
   scopes: Scope[];
   importInto: (conversion: Conversion, owner: string, onProgress: (done: number, total: number) => void) => Promise<number>;
   /** Whether the manifest that lists what was written could not be saved. */
@@ -473,19 +514,24 @@ export function ImportExportScreen({ deps }: { deps: ImportFlowDeps }) {
     }
   }
 
-  async function onExport(options: {
-    format: ExportFormat;
-    scopeIds: string[];
-    password: string;
-    protectFormulas: boolean;
-  }): Promise<void> {
+  async function onExport(options: ExportOptions): Promise<void> {
     setExportState({ busy: true });
     try {
       const owners = new Set(
         deps.scopes.filter((s) => options.scopeIds.includes(s.id) && !s.exportsOff).map((s) => s.owner),
       );
       const now = (deps.now ?? (() => new Date()))();
+      await deps.refresh?.();
       const items = deps.items().filter((item) => owners.has(item.owner));
+      // A backup that is missing something must not look complete.
+      const leftOut: LeftOutOfExport = {
+        unreadable: items.filter((item) => item.data === null).length,
+        refused: deps.refused?.(owners) ?? 0,
+      };
+      if (!options.anyway && leftOut.unreadable + leftOut.refused > 0) {
+        setExportState({ leftOut });
+        return;
+      }
       if (options.format === 'csv') {
         const { csv } = toCsv(items, { protectFormulas: options.protectFormulas });
         const name = exportFilename('kemlock-export', 'csv', now);
@@ -514,6 +560,7 @@ export function ImportExportScreen({ deps }: { deps: ImportFlowDeps }) {
       onRead={(options) => void onRead(options)}
       onImport={(scopeId) => void onImport(scopeId)}
       onExport={(options) => void onExport(options)}
+      onExportCancel={() => setExportState({})}
     />
   );
 }
@@ -558,6 +605,18 @@ export function importIntoVault(
   );
 }
 
+/** Refusals that leave an item out of the store, or an older version of it in there. */
+const NOT_TAKEN_IN = new Set(['forged', 'unsigned', 'after-removal', 'missing']);
+
+function refusedItems(owners: ReadonlySet<string>): number {
+  return manifestKeeper.getWarning().items.filter((finding) => {
+    if (!owners.has(finding.owner) || !NOT_TAKEN_IN.has(finding.verdict)) return false;
+    // Not one a later, accepted copy has since caught up with.
+    const held = vaultStore.items.get(finding.id);
+    return !held || held.revision < (finding.revision ?? finding.manifestRevision ?? 0);
+  }).length;
+}
+
 export default function ImportExport() {
   const t = useT();
   const { active, isLoading } = useVault();
@@ -573,7 +632,10 @@ export default function ImportExport() {
   const scopes: Scope[] = [{ id: 'me', label: t('ie.myVault'), owner, count: mine.length }];
   const deps: ImportFlowDeps = {
     client: importClient,
-    items: () => active,
+    // Read from the store, not from this render: an export refreshes it first.
+    items: () => vaultStore.snapshot().filter((item) => !isHiddenKind(item.kind) && !isTrashed(item)),
+    refresh: () => queryClient.refetchQueries({ queryKey: vaultKey }),
+    refused: refusedItems,
     scopes,
     importInto: importIntoVault,
     notListed: () => manifestKeeper.getWarning().publishFailed,
