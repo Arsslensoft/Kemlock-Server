@@ -213,7 +213,7 @@ impl AccountEraser for FakePrivacy {
         Ok(g.canned.clone())
     }
 
-    async fn erased_by_admin(&self, user: UserId) -> Result<(), StoreError> {
+    async fn erased_by_admin(&self, user: UserId, _vault_held: bool) -> Result<(), StoreError> {
         self.lock().by_admin.push(user);
         Ok(())
     }

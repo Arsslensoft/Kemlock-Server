@@ -24,6 +24,7 @@ use kemlock_app::dedup::TagStore;
 use kemlock_app::federation_view::BoxFut;
 use kemlock_app::policies::PolicyRepo;
 use kemlock_app::ports::{DeviceRepo, Event, EventLog, ItemStore, UserRepo};
+use kemlock_app::privacy::AccountEraser;
 use kemlock_app::spaces::{SpaceChanges, SpaceFacts, SpaceRepo};
 use kemlock_app::sso::MembershipFacts;
 use kemlock_crypto::sig1;
@@ -37,7 +38,7 @@ use kemlock_domain::{
     ServerId, SpaceId, TagSet, User, UserId, VersionVector,
 };
 use kemlock_federation::descriptor::VALIDITY_SECS;
-use kemlock_federation::extra::Acknowledgement;
+use kemlock_federation::extra::{Acknowledgement, MemberApply, MemberStore};
 use kemlock_federation::home::Policy;
 use kemlock_federation::hub::Confirmation;
 use kemlock_federation::job::RunOutcome;
@@ -1882,6 +1883,84 @@ async fn a_device_added_at_one_new_home_survives_the_next_promotion_elsewhere() 
     for node in [&b, &c, &d] {
         Phone::new(node, &old_key).sign_in(old.id).await;
     }
+}
+
+/// An admin of a replica who erased a member's copy gets it back by accepting that person's own
+/// vault again, which its home offers anew. Once the owner has erased the account at home it
+/// stays erased, whatever is accepted here.
+#[tokio::test]
+async fn an_erased_copy_returns_only_while_its_owner_has_the_account() {
+    // What the console's Erase does.
+    async fn admin_erases(node: &Node, user: UserId) {
+        let copy = UserRepo::by_id(node.store(), user)
+            .await
+            .expect("a read")
+            .expect("the copy");
+        let rows = AccountEraser::erase_user(node.store(), &copy)
+            .await
+            .expect("erased");
+        node.store()
+            .erased_by_admin(user, rows.vault_held)
+            .await
+            .expect("noted");
+    }
+
+    let fabric = Arc::new(Fabric::default());
+    let a = Node::new("back-a", &fabric).await;
+    let b = Node::new("back-b", &fabric).await;
+    pair(&a, &b).await;
+    let user = new_user("member@example.org");
+    UserRepo::insert(a.store(), &user).await.expect("an account");
+    let owner = Owner::User(user.id);
+    a.facade
+        .set_policy(owner, Policy::Federated, vec![b.id])
+        .await
+        .expect("the home federates the vault");
+    a.visit(&b).await;
+    b.facade.accept_offer(owner).await.expect("B accepts");
+    a.visit(&b).await;
+    b.visit(&a).await;
+    let account = MemberStore::member_account(a.store(), user.id)
+        .await
+        .expect("a read")
+        .expect("the account");
+
+    admin_erases(&b, user.id).await;
+    // The offer B had answered went with the copy: A's next one is put to the admin.
+    a.visit(&b).await;
+    let offers = b.facade.offers().await.expect("offers");
+    assert_eq!(offers.len(), 1);
+    assert_eq!(offers[0].state, OfferState::Pending);
+    b.facade.accept_offer(owner).await.expect("B accepts again");
+    a.visit(&b).await;
+    b.visit(&a).await;
+    assert!(
+        UserRepo::by_id(b.store(), user.id)
+            .await
+            .expect("a read")
+            .is_some(),
+        "the copy came back"
+    );
+
+    // Erased here again, and then by the owner at A while the new offer waits.
+    admin_erases(&b, user.id).await;
+    a.visit(&b).await;
+    let own = UserRepo::by_id(a.store(), user.id)
+        .await
+        .expect("a read")
+        .expect("the account");
+    AccountEraser::erase_user(a.store(), &own)
+        .await
+        .expect("the owner erases it");
+    a.visit(&b).await;
+    b.facade
+        .accept_offer(owner)
+        .await
+        .expect("the offer that waited is accepted all the same");
+    assert_eq!(
+        MemberStore::apply_member_account(b.store(), owner, a.id, &account).await,
+        Ok(MemberApply::Unchanged)
+    );
 }
 
 /// A former home can't make the next home publish an account it holds from somewhere else.

@@ -1,12 +1,23 @@
 // Devices and approval requests as the page works with them. The five words of a request are
 // worked out here from its one-time public key; the server's `phrase` is never shown.
 import type { DeviceEntryDto, DevicesApi, PendingApprovalDto } from '@/api/devices';
+import type { Placement } from '@/api/placement';
 import type { DeviceKind } from '@/api/types';
 import type { MessageId } from '@/i18n';
 import { approvalPhrase } from '@/lib/approvalPhrase';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { uuidBytes } from '@/sharing/bundle';
 import type { SharingCrypto } from '@/sharing/crypto';
+
+/**
+ * Whether a vault of the account may also be kept on another server, where a sign-out here may not
+ * reach. `null` is a server that federates nothing; `undefined` is a list that hasn't loaded or
+ * couldn't be read, which is warned about rather than taken for a single server.
+ */
+export function keptElsewhere(placement: Placement | null | undefined): boolean {
+  if (placement === undefined) return true;
+  return placement?.vaults.some((vault) => vault.servers.length > 1) ?? false;
+}
 
 /** A request's key is a kx1 public key. */
 export const KX1_PUBLIC_LEN = 1600;

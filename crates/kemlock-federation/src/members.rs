@@ -329,7 +329,8 @@ impl Inherited {
 
 /// One registration of a device that was signed out. The time it was made and its key tell it
 /// from a later registration of the same device, so no server takes away a device that signed in
-/// again since, whatever order the records arrive in.
+/// again since, whatever order the records arrive in. An entry with no key, from a server that had
+/// cleared it before the sign-out, stands for the registration of that time under any key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedOutDevice {
     pub id: DeviceId,

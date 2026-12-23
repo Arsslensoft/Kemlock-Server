@@ -576,6 +576,18 @@ impl<S: FedStore> Replica<S> {
         true
     }
 
+    /// Whether the account copy a record's entity key names follows `server`.
+    async fn follows(&self, key: &[u8], server: ServerId) -> bool {
+        let Ok(id) = <[u8; 16]>::try_from(key) else {
+            return false;
+        };
+        let user = UserId(uuid::Uuid::from_bytes(id));
+        matches!(
+            self.store.account_standing(user).await,
+            Ok(AccountStanding::Copy(home)) if home == server
+        )
+    }
+
     /// Applies, once, the member records of the kinds a server stored before it knew them: a
     /// replica updated after they arrived keeps them as applied, and is not sent them again.
     pub async fn replay_member_records(&self) -> Result<()> {
@@ -608,21 +620,31 @@ impl<S: FedStore> Replica<S> {
                     by_user.entry(key).or_default().push(record);
                 }
             }
-            for of_user in by_user.values() {
-                let (account, mut signed_out) =
+            for (key, of_user) in &by_user {
+                let (account, mut standing) =
                     about_member(of_user.iter().copied(), settings.home);
-                signed_out.retain(|record| record.signer != me);
-                // The sign-outs go on both sides of the account, as when a member's record
-                // arrives.
-                for record in &signed_out {
+                standing.retain(|record| record.signer != me);
+                // Every list first, as a replica that had been up to date applied each when it
+                // arrived: however often the space changed homes since, none was passed over.
+                let lists: Vec<&HomeRecord> = of_user
+                    .iter()
+                    .copied()
+                    .filter(|r| r.kind == members::SIGNED_OUT_KIND && r.signer != me)
+                    .collect();
+                for record in &lists {
                     complete &= self.apply_signed_out_record(record).await;
                 }
-                if let Some(record) =
-                    account.filter(|r| r.kind == members::HEIR_KIND && r.signer != me)
-                {
-                    complete &= self.apply_member_record(record).await;
+                // Then the newest account record, which gives back what it names: an heir's
+                // was never applied, and a home's is applied again for the copy that follows it.
+                if let Some(record) = account.filter(|r| r.signer != me) {
+                    let again = record.kind == members::HEIR_KIND
+                        || (!lists.is_empty() && self.follows(key, record.signer).await);
+                    if again {
+                        complete &= self.apply_member_record(record).await;
+                    }
                 }
-                for record in &signed_out {
+                // And the lists that still stand after it.
+                for record in &standing {
                     complete &= self.apply_signed_out_record(record).await;
                 }
             }
@@ -1553,5 +1575,57 @@ mod tests {
 
         assert_eq!(replica.replay_member_records().await, Ok(()));
         assert_eq!(replica.store.applied_accounts(), [(home, user)]);
+    }
+    /// The replay is the first time a replica hears these records: a former home's sign-out is
+    /// applied though that home's own account record followed it and the space has moved on.
+    #[tokio::test]
+    async fn the_replay_applies_a_former_homes_sign_out() {
+        use crate::ports::HomeStatus;
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let (former, me) = (ia.server, ib.server);
+        let current = ServerId::random();
+        let replica = Replica::new(MemoryStore::new(me), Arc::new(ib));
+        let user = UserId::random();
+        let vault = Owner::Space(SpaceId::random());
+        let settings = VaultFederation {
+            epoch: 2,
+            ..VaultFederation::federated(vault, current, vec![me])
+        };
+        replica.store.put_vault(&settings).await.expect("a vault");
+        replica.store.set_members(vault, vec![user]);
+        let account = account(user);
+        let gone = SignedOut {
+            user,
+            devices: vec![members::SignedOutDevice {
+                id: kemlock_domain::DeviceId::random(),
+                registered_at: 1_700_000_000,
+                jkt: None,
+            }],
+        };
+        let records = [
+            (1, members::SIGNED_OUT_KIND, gone.to_payload()),
+            (2, members::KIND, account.to_payload()),
+        ];
+        for (n, kind, payload) in records {
+            let held = StoredHomeRecord {
+                signed: Vec::new(),
+                record: HomeRecord {
+                    index: crate::home::home_index(1, n),
+                    kind: kind.to_owned(),
+                    payload,
+                    ..record(vault, former, &account)
+                },
+                status: HomeStatus::Applied,
+            };
+            replica
+                .store
+                .put_home_record(&held)
+                .await
+                .expect("a record");
+        }
+
+        assert_eq!(replica.replay_member_records().await, Ok(()));
+        assert_eq!(replica.store.applied_sign_outs(), [(former, user)]);
     }
 }

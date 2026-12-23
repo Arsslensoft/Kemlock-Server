@@ -123,6 +123,8 @@ pub struct ErasedRows {
     pub sends: u64,
     /// The files of attachments and file Sends to delete.
     pub blobs: Vec<BlobId>,
+    /// This server held the account's own vault, as its home or as a replica.
+    pub vault_held: bool,
 }
 
 pub trait AccountEraser: Send + Sync {
@@ -148,11 +150,12 @@ pub trait AccountEraser: Send + Sync {
     ) -> impl Future<Output = Result<ErasedRows, StoreError>> + Send;
 
     /// Notes that the erasure just made of `user` was an admin's here, not the person's own: a
-    /// copy of another server's account can then be had back. A store that keeps no such mark
-    /// does nothing.
+    /// copy of another server's account can then be had back. `vault_held` is what the erasure
+    /// found ([`ErasedRows::vault_held`]). A store that keeps no such mark does nothing.
     fn erased_by_admin(
         &self,
         _user: UserId,
+        _vault_held: bool,
     ) -> impl Future<Output = Result<(), StoreError>> + Send {
         ready(Ok(()))
     }

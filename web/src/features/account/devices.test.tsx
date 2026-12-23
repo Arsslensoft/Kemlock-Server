@@ -10,6 +10,7 @@ import { renderWithIntl } from '@/test/render';
 import { fakeSharingCrypto } from '@/test/fake-space-crypto';
 import { DevicesView, type DevicesViewProps } from './DevicesView';
 import {
+  keptElsewhere,
   type ApprovalRow,
   approveRequest,
   deviceKindLabelId,
@@ -317,6 +318,24 @@ const ROW: ApprovalRow = {
   phrase: 'tulip anchor rover mint ladle',
   publicKey: KEY,
 };
+
+describe('keptElsewhere', () => {
+  const server = { id: 'a', name: 'Home', role: 'home' as const, status: 'online' as const, inUse: true };
+  const placement = (servers: number) => ({
+    vaults: [{ id: 'me', name: 'Mine', servers: Array.from({ length: servers }, () => server) }],
+    apps: [],
+  });
+
+  it('takes a list that isn’t there yet, or couldn’t be read, for another server', () => {
+    expect(keptElsewhere(undefined)).toBe(true);
+  });
+
+  it('says no for one server, and yes for two', () => {
+    expect(keptElsewhere(null)).toBe(false);
+    expect(keptElsewhere(placement(1))).toBe(false);
+    expect(keptElsewhere(placement(2))).toBe(true);
+  });
+});
 
 describe('DevicesView', () => {
   it('shows this browser and the title', () => {

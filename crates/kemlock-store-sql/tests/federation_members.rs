@@ -385,6 +385,63 @@ async fn a_device_that_signed_in_again_is_not_taken_away(store: &SqlStore) {
     );
 }
 
+/// Ending an account's sessions clears its devices' keys. A device signed out after that is named
+/// without one, and a replica that still holds its key takes it away, but not a later
+/// registration of it.
+async fn a_device_whose_key_was_cleared_is_signed_out_everywhere(store: &SqlStore) {
+    let (old_home, new_home) = (ServerId::random(), ServerId::random());
+    let id = UserId::random();
+    let phone = DeviceId::random();
+    let mut copy = copy_of(id, &unique_email("cleared"));
+    copy.devices = vec![registration(phone)];
+    let replica = memory().await;
+    for server in [store, &replica] {
+        server
+            .apply_member_account(a_space(), old_home, &copy)
+            .await
+            .expect("the copy");
+    }
+
+    DeviceRepo::clear_key(store, phone, &format!("jkt-{}", phone.0))
+        .await
+        .expect("sessions ended");
+    DeviceRepo::remove_signed_out(store, phone)
+        .await
+        .expect("signed out");
+    let gone = signed_out(store, id).await;
+    assert_eq!(
+        gone,
+        [SignedOutDevice {
+            jkt: None,
+            ..named(phone)
+        }]
+    );
+
+    let later = Device {
+        created_at: MADE_AT + time::Duration::hours(1),
+        ..device(id, phone)
+    };
+    DeviceRepo::upsert(&replica, &later)
+        .await
+        .expect("signed in again");
+    assert_eq!(
+        replica
+            .sign_out_copied_devices(new_home, id, &[old_home], &gone)
+            .await,
+        Ok(0)
+    );
+    DeviceRepo::upsert(&replica, &device(id, phone))
+        .await
+        .expect("as first registered");
+    assert_eq!(
+        replica
+            .sign_out_copied_devices(new_home, id, &[old_home], &gone)
+            .await,
+        Ok(1)
+    );
+    assert!(held(&replica, id).await.is_empty());
+}
+
 /// Two sign-outs of one device at once both succeed.
 async fn one_device_signed_out_twice_at_once_is_no_error(store: &SqlStore) {
     let id = UserId::random();
@@ -542,11 +599,14 @@ async fn a_copy_an_admin_erased_comes_back_with_its_own_vault(store: &SqlStore) 
             UserRepo::insert(store, &local).await.expect("account");
         }
         let here = found(store, id).await.expect("an account");
-        AccountEraser::erase_user(store, &here)
+        let rows = AccountEraser::erase_user(store, &here)
             .await
             .expect("erased");
         if by_admin {
-            store.erased_by_admin(id).await.expect("noted");
+            store
+                .erased_by_admin(id, rows.vault_held)
+                .await
+                .expect("noted");
         }
         assert_eq!(
             store.apply_member_account(a_space(), home, &account).await,
@@ -578,10 +638,13 @@ async fn a_copy_an_admin_erased_comes_back_with_its_own_vault(store: &SqlStore) 
     // An admin here erased the copy first, and the vault was accepted again: its home's erasure
     // still ends it, with no account held here.
     let here = found(store, id).await.expect("an account");
-    AccountEraser::erase_user(store, &here)
+    let rows = AccountEraser::erase_user(store, &here)
         .await
         .expect("erased");
-    store.erased_by_admin(id).await.expect("noted");
+    store
+        .erased_by_admin(id, rows.vault_held)
+        .await
+        .expect("noted");
     accept(store, vault, home).await;
     store.erase_vault(vault).await.expect("its home erased it");
     accept(store, vault, home).await;
@@ -592,6 +655,46 @@ async fn a_copy_an_admin_erased_comes_back_with_its_own_vault(store: &SqlStore) 
     assert!(found(store, id).await.is_none());
 }
 
+/// The owner erases at home a copy this server holds nothing of, an admin here having erased it:
+/// it no longer comes back. Another server's word changes nothing.
+async fn the_word_of_its_home_ends_a_copys_way_back(store: &SqlStore) {
+    for from_home in [false, true] {
+        let home = ServerId::random();
+        let id = UserId::random();
+        let account = copy_of(id, &unique_email("ended"));
+        store
+            .apply_member_account(a_space(), home, &account)
+            .await
+            .expect("the copy");
+        let here = found(store, id).await.expect("an account");
+        let rows = AccountEraser::erase_user(store, &here)
+            .await
+            .expect("erased");
+        store
+            .erased_by_admin(id, rows.vault_held)
+            .await
+            .expect("noted");
+
+        let said_by = if from_home { home } else { ServerId::random() };
+        store
+            .keep_erased(Owner::User(id), said_by)
+            .await
+            .expect("noted");
+
+        accept(store, Owner::User(id), home).await;
+        assert_eq!(
+            store
+                .apply_member_account(Owner::User(id), home, &account)
+                .await,
+            Ok(if from_home {
+                MemberApply::Unchanged
+            } else {
+                MemberApply::Applied
+            })
+        );
+    }
+}
+
 async fn run_all(store: &SqlStore) {
     an_inherited_account_makes_a_copy_that_its_own_server_can_take_back(store).await;
     only_a_real_removal_is_recorded_as_a_sign_out(store).await;
@@ -599,11 +702,13 @@ async fn run_all(store: &SqlStore) {
     an_account_erased_here_is_never_made_again(store).await;
     the_copy_of_an_unpaired_server_may_come_back(store).await;
     a_device_that_signed_in_again_is_not_taken_away(store).await;
+    a_device_whose_key_was_cleared_is_signed_out_everywhere(store).await;
     one_device_signed_out_twice_at_once_is_no_error(store).await;
     a_server_that_federates_nothing_of_an_account_keeps_no_sign_outs(store).await;
     the_latest_sign_outs_are_the_ones_passed_on(store).await;
     a_copy_that_moves_forgets_the_origin_said_for_it(store).await;
     a_copy_an_admin_erased_comes_back_with_its_own_vault(store).await;
+    the_word_of_its_home_ends_a_copys_way_back(store).await;
     the_mark_of_the_replayed_records_is_kept(store).await;
 }
 

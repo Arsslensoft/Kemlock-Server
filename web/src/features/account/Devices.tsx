@@ -11,7 +11,7 @@ import { encodeB64 } from '@/lib/b64url';
 import { uuidBytes } from '@/sharing/bundle';
 import { sharingCrypto } from '@/sharing/crypto';
 import { DevicesView } from './DevicesView';
-import { approveRequest, leaveThisBrowser, loadApprovals, otherDevices } from './devicesModel';
+import { approveRequest, keptElsewhere, leaveThisBrowser, loadApprovals, otherDevices } from './devicesModel';
 import { describeAccountError } from './errors';
 import { useRun } from './useRun';
 
@@ -72,7 +72,7 @@ export default function Devices() {
       cryptoAvailable={sharingCrypto.available}
       trustAvailable={sharingCrypto.available && sharingCrypto.canWrapForThisDevice !== false}
       busy={pending || leaving}
-      elsewhere={placement.data?.vaults.some((vault) => vault.servers.length > 1) ?? false}
+      elsewhere={keptElsewhere(placement.data)}
       error={error}
       onApprove={(row) => {
         const account = state.userId;

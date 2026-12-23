@@ -395,7 +395,8 @@ pub trait MemberStore: Send + Sync {
 
     /// Takes away, from the copy of `user` held here, the registrations `signer`, the home of a
     /// space, says were signed out, and records that they were. A device held here under a later
-    /// registration or another key has signed in again, and stays. It only ever takes away, and
+    /// registration, or another key than the one named, has signed in again, and stays; an entry
+    /// that names no key matches any. It only ever takes away, and
     /// only where the copy follows `signer` or one of `vouched` (the servers the space has a
     /// record of this account by): never from an account that began here, a copy this server
     /// speaks for, or one whose personal vault is federated here. Returns how many devices went.
@@ -619,6 +620,13 @@ pub trait VaultErasure: Send + Sync {
     /// here (a copy is marked as one). One transaction.
     fn erase_vault(&self, _vault: Owner) -> impl Future<Output = R<VaultErased>> + Send {
         ready(Ok(VaultErased::default()))
+    }
+
+    /// `home` says it erased `vault`, which this server holds nothing of. An account erased here
+    /// that could still return (an admin erased the copy) stays erased from now on, when it
+    /// followed `home` or `home` offered its vault. A store that keeps no such mark does nothing.
+    fn keep_erased(&self, _vault: Owner, _home: ServerId) -> impl Future<Output = R<()>> + Send {
+        ready(Ok(()))
     }
 }
 

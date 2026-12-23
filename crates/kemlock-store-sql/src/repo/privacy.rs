@@ -60,6 +60,7 @@ use kemlock_domain::spaces::Member;
 use kemlock_domain::{BlobId, Device, Item, Owner, ServerId, SpaceId, User, UserId, VersionVector};
 use kemlock_federation::extra::VaultErased;
 use kemlock_federation::home::Policy;
+use kemlock_federation::message::OfferState;
 use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
@@ -353,18 +354,32 @@ pub(super) async fn mark_account_erased(
 }
 
 /// Marks the erasure of a copied account as an admin's: accepting the person's own vault again
-/// clears it. Nothing for an account that began here.
+/// clears it. The offer of that vault that was already accepted goes too, so that the next one
+/// is put to the admin. Nothing for an account that began here.
 pub(super) async fn let_copy_return<C: ConnectionTrait>(
     db: &C,
     user: Uuid,
+    vault_held: bool,
 ) -> Result<(), StoreError> {
-    erased_accounts::Entity::update_many()
+    let marked = erased_accounts::Entity::update_many()
         .col_expr(erased_accounts::Column::Returnable, Expr::value(true))
         .filter(erased_accounts::Column::UserId.eq(user))
         .filter(erased_accounts::Column::WasCopy.eq(true))
         .exec(db)
         .await
         .store()?;
+    if marked.rows_affected == 0 {
+        return Ok(());
+    }
+    let mut offers = vault_offers::Entity::delete_many()
+        .filter(vault_offers::Column::OwnerType.eq(i16::from(Owner::TYPE_USER)))
+        .filter(vault_offers::Column::OwnerId.eq(user));
+    // A vault that was held had been accepted, whatever its offer says since (a change of its
+    // servers that was declined). Otherwise a refusal stays a refusal.
+    if !vault_held {
+        offers = offers.filter(vault_offers::Column::State.eq(OfferState::Accepted.as_str()));
+    }
+    offers.exec(db).await.store()?;
     Ok(())
 }
 
@@ -868,6 +883,11 @@ async fn erase_in(
         .rows_affected;
 
     // The account's own vault.
+    out.vault_held = vault_federation::Entity::find_by_id((i16::from(Owner::TYPE_USER), uid))
+        .one(txn)
+        .await
+        .store()?
+        .is_some();
     delete_owner_data(txn, i16::from(Owner::TYPE_USER), uid, me, &mut out).await?;
 
     // Sessions, devices and what hangs on them.
@@ -1335,8 +1355,11 @@ impl AccountEraser for SqlStore {
         self.erase_account(user).await
     }
 
-    async fn erased_by_admin(&self, user: UserId) -> Result<(), StoreError> {
-        let_copy_return(self.writer(), user.0).await
+    async fn erased_by_admin(&self, user: UserId, vault_held: bool) -> Result<(), StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        // A failure drops the transaction, which rolls it back.
+        let_copy_return(&txn, user.0, vault_held).await?;
+        txn.commit().await.store()
     }
 
     async fn erase_due_user(

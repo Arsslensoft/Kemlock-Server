@@ -305,7 +305,8 @@ impl AdminUserRepo for SqlStore {
         let txn = self.writer().begin().await.store()?;
         let outcome = match erase_in(&txn, user).await {
             Ok(()) => match mark_account_erased(&txn, user.0, me).await {
-                Ok(_) => let_copy_return(&txn, user.0).await,
+                // This path leaves the vault's settings as they are.
+                Ok(_) => let_copy_return(&txn, user.0, false).await,
                 Err(err) => Err(err),
             },
             refused => refused,
