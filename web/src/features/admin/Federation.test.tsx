@@ -152,6 +152,17 @@ describe('FederationView', () => {
     expect(screen.queryByRole('button', { name: /as the home of|Hand over|Refuse the promotion/ })).not.toBeInTheDocument();
   });
 
+  it('takes the server’s word that a later promotion is a second home', () => {
+    const held = OVERVIEW.vaults[0]!;
+    const split = {
+      ...held,
+      heldPromotions: [{ newHomeId: 'f'.repeat(32), epoch: held.epoch + 1, at: NOW - 60, split: true }],
+    } as FedVault;
+    view({ ...OVERVIEW, vaults: [split] });
+    expect(screen.getByText('Two homes')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /as the home of|Hand over|Refuse the promotion/ })).not.toBeInTheDocument();
+  });
+
   it('offers to unpair a revoked peer, saying it is not asked to delete anything', async () => {
     const onUnpair = vi.fn();
     view({ ...OVERVIEW, peers: [peer({ state: 'revoked', name: 'Old box' })] }, { onUnpair });
