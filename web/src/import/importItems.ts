@@ -1,10 +1,10 @@
-// Seals imported items in this browser and writes them 500 at a time, all or none within a batch.
+// Seals imported items in this browser and writes them a batch at a time (batches.ts), all or none
+// within a batch.
 // Nothing of the file reaches the server in the clear: it sees ciphertext, as for any saved item.
 import { saveBatch } from '@/features/vault/batch';
 import type { VaultDeps, VaultStore } from '@/features/vault/vault';
+import { inBatches, writeBytes } from './batches';
 import type { NewItem } from './toItems';
-
-export const BATCH_SIZE = 500;
 
 export interface ImportOutcome {
   imported: number;
@@ -23,8 +23,10 @@ export async function importItems(
   onProgress?: (done: number, total: number) => void,
 ): Promise<ImportOutcome> {
   let done = 0;
-  for (let start = 0; start < items.length; start += BATCH_SIZE) {
-    const chunk = items.slice(start, start + BATCH_SIZE);
+  for (const chunk of inBatches(
+    items.map((item) => [item]),
+    (item) => writeBytes(item.data),
+  )) {
     const ids = chunk.map((item) => item.id);
     let next = 0;
     await saveBatch(
