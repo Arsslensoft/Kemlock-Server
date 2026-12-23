@@ -52,15 +52,26 @@ export interface ListQuery {
   typeNames?: TypeNames | undefined;
 }
 
+/** Each list of items sorted by name, once: a search filters it again on every key. */
+const sorted = new WeakMap<readonly VaultItem[], VaultItem[]>();
+
+function byName(items: readonly VaultItem[]): VaultItem[] {
+  let out = sorted.get(items);
+  if (!out) {
+    out = [...items].sort((a, b) => itemName(a).localeCompare(itemName(b)));
+    sorted.set(items, out);
+  }
+  return out;
+}
+
 /** The items a list shows for `query`, by name. The type and the vault combine. */
 export function filterItems(items: readonly VaultItem[], query: ListQuery): VaultItem[] {
   const { kind, vault = ALL_VAULTS, fav, q = '', typeNames } = query;
-  return items
+  return byName(items)
     .filter((item) => (kind ? item.kind === kind : true))
     .filter((item) => inVault(item, vault))
     .filter((item) => (fav ? isFavorite(item) : true))
-    .filter((item) => matches(item, q, typeNames))
-    .sort((a, b) => itemName(a).localeCompare(itemName(b)));
+    .filter((item) => matches(item, q, typeNames));
 }
 
 export interface KindCounts {
