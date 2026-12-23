@@ -1130,6 +1130,26 @@ async fn forgetting_a_peer_takes_it_out_of_our_vaults_and_leaves_no_offer_of_it(
         .put_vault(&VaultFederation::federated(only, me, vec![gone.id]))
         .await
         .expect("settings");
+    // A vault homed here that does not list the peer, with the peer's own claim on it waiting.
+    let claimed = user_owner();
+    let claim = kemlock_federation::home::PromotionRecord {
+        vault: claimed,
+        epoch: 1,
+        new_home: gone.id,
+        previous_home: stays.id,
+        issued_at: 5,
+        replicas: vec![me],
+    }
+    .sign(&kemlock_federation::testing::identity(1, 5, &kemlock_federation::suite::Suite::IMPLEMENTED).signing);
+    // Only the record's fields are read here, so which key signed it does not matter.
+    let claim = claim.expect("signed").encode();
+    store
+        .put_vault(&VaultFederation {
+            held_demotion: vec![claim],
+            ..VaultFederation::federated(claimed, me, vec![stays.id])
+        })
+        .await
+        .expect("settings");
     let theirs = user_owner();
     store
         .put_offer(&StoredOffer {
@@ -1149,6 +1169,9 @@ async fn forgetting_a_peer_takes_it_out_of_our_vaults_and_leaves_no_offer_of_it(
     let only = store.get_vault(only).await.expect("read").expect("kept");
     assert!(only.replicas.is_empty());
     assert_eq!(only.policy, kemlock_federation::home::Policy::Local);
+    let claimed = store.get_vault(claimed).await.expect("read").expect("kept");
+    assert!(claimed.held_demotion.is_empty());
+    assert_eq!(claimed.replicas, vec![stays.id]);
     assert_eq!(store.offer(theirs).await.expect("read"), None);
 }
 

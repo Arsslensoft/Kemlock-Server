@@ -177,8 +177,10 @@ pub trait FederationView: Send + Sync {
     /// member), so that it has no OPAQUE record here and signs in with its device key.
     fn is_replica_account(&self, user: UserId) -> BoxFut<'_, Result<bool, StoreError>>;
 
-    /// Whether this server became the home of `user`'s account: it came here as a copy, and a
-    /// promotion made this server the one that speaks for it.
+    /// Whether this server became the home of `user`'s account and holds no password record of
+    /// it: it came here as a copy, or began here and was away under another home, and this
+    /// server speaks for it now. Such an account signs in with its device key and may be given
+    /// a password.
     fn became_home(&self, _user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
         Box::pin(async { Ok(false) })
     }

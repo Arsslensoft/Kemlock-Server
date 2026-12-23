@@ -512,8 +512,8 @@ impl InstallRequestDto {
 /// Refuses an account whose vault is federated: a replica holds a copy of the account (its wraps and
 /// its ciphertext), or the personal vault has replicas. Another server's copies of the old root
 /// key's wraps and of the items can't be replaced from here, and an account that is itself a
-/// replica copy has no authority to rotate. A server with no federation answers nothing, so none
-/// is refused.
+/// replica copy has no authority to rotate, unless this server became its home. A server with no
+/// federation answers nothing, so none is refused.
 async fn refuse_federated(view: &MaybeView, user: UserId) -> Result<(), Problem> {
     let Some(view) = &view.0 else {
         return Ok(());
@@ -521,7 +521,11 @@ async fn refuse_federated(view: &MaybeView, user: UserId) -> Result<(), Problem>
     let copied = view
         .is_replica_account(user)
         .await
-        .map_err(|e| Problem::from(AppError::from(e)))?;
+        .map_err(|e| Problem::from(AppError::from(e)))?
+        && !view
+            .became_home(user)
+            .await
+            .map_err(|e| Problem::from(AppError::from(e)))?;
     let shared = view
         .vault_servers(Owner::User(user))
         .await

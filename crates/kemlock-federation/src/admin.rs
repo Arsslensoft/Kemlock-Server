@@ -346,7 +346,7 @@ fn still_waiting(
         let Ok(promotion) = home::peek_promotion(record) else {
             continue;
         };
-        if home::apply_promotion(next, &promotion).is_ok() {
+        if home::apply_promotion(next, &promotion).is_ok() || home::rivals(next, &promotion) {
             kept.push(record.clone());
         } else if home::apply_promotion(current, &promotion).is_ok() {
             return Err(FedError::Refused(

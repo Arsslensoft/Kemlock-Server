@@ -885,6 +885,8 @@ async fn the_old_home_follows_the_new_home_for_an_account_that_began_on_it() {
             Ok(MemberApply::Refused)
         );
 
+        assert_eq!(store.became_home(account.id).await, Ok(false));
+
         let mut handed = VaultFederation::federated(vault, new_home, vec![me]);
         handed.epoch = 2;
         handed.home_history = vec![(1, me)];
@@ -911,5 +913,151 @@ async fn the_old_home_follows_the_new_home_for_an_account_that_began_on_it() {
             assert_eq!(after.wrapped_root_key, record.wrapped_root_key);
         }
         assert_eq!(store.is_replica_account(account.id).await, Ok(false));
+        // While the other server is the home, it gives the password, not this one.
+        assert_eq!(store.became_home(account.id).await, Ok(false));
+        let mut back = VaultFederation::federated(vault, me, vec![new_home]);
+        back.epoch = 3;
+        back.home_history = vec![(1, me), (2, new_home)];
+        store.put_vault(&back).await.expect("home again");
+        // The account signs in with its device key and is given a password again; an admin,
+        // who kept theirs, is not.
+        assert_eq!(
+            store.became_home(account.id).await,
+            Ok(role == Role::User)
+        );
     }
+}
+
+#[tokio::test]
+async fn an_account_copy_stays_with_this_server_once_its_vault_is_homed_here() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let url = common::file_url(&dir.path().join("db.sqlite3"));
+    let store = SqlStore::connect(&url).await.expect("a new database");
+    let me = ServerInfo::server_id(&store);
+    let old_home = ServerId::random();
+    let owner = UserId::random();
+    let vault = Owner::User(owner);
+    assert_eq!(
+        store
+            .apply_member_account(vault, old_home, &copy_of(owner, &unique_email("ada")))
+            .await,
+        Ok(MemberApply::Applied)
+    );
+    // This server took the vault over and the old home was unpaired: a local row, homed here.
+    store
+        .put_vault(&VaultFederation::local(vault, me))
+        .await
+        .expect("settings");
+    assert_eq!(
+        store.account_standing(owner).await,
+        Ok(AccountStanding::Local)
+    );
+    store.close().await.expect("closed");
+
+    // A marker an earlier version left behind is put right by the migration.
+    let db = sea_orm::Database::connect(url.clone())
+        .await
+        .expect("a raw connection");
+    for sql in [
+        format!("UPDATE replicated_accounts SET home = X'{}'", old_home.0.simple()),
+        "DELETE FROM seaql_migrations WHERE version = 'm20261222_040002_s4_account_copy_home'"
+            .to_owned(),
+    ] {
+        sea_orm::ConnectionTrait::execute_unprepared(&db, &sql)
+            .await
+            .expect("the old state is put back");
+    }
+    db.close().await.expect("closed");
+    let store = SqlStore::connect(&url).await.expect("the migration runs");
+    assert_eq!(
+        store.account_standing(owner).await,
+        Ok(AccountStanding::Local)
+    );
+}
+
+#[tokio::test]
+async fn a_peers_manifest_is_measured_against_what_is_held_and_who_may_write_it() {
+    let store = memory().await;
+    let account = user(&unique_email("ada"));
+    UserRepo::insert(&store, &account).await.expect("account");
+    let vault = Owner::User(account.id);
+    let item = ItemId::random();
+    put(&store, draft(item, vault, None, 1)).await;
+    put(&store, draft(item, vault, Some(1), 2)).await;
+    let held = store.item_revisions(vault).await.expect("revisions");
+    assert_eq!(held.get(&item), Some(&2));
+    assert_eq!(held.len(), 1);
+    assert_eq!(store.may_sign_manifest(vault, account.id).await, Ok(true));
+    assert_eq!(
+        store.may_sign_manifest(vault, UserId::random()).await,
+        Ok(false)
+    );
+}
+
+#[tokio::test]
+async fn an_account_copy_keeps_its_marker_when_the_vault_it_came_with_cannot_be_erased() {
+    use kemlock_federation::forget::Forgetting;
+
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let url = common::file_url(&dir.path().join("db.sqlite3"));
+    let store = SqlStore::connect(&url).await.expect("a new database");
+    let me = ServerInfo::server_id(&store);
+    let (old_home, other) = (ServerId::random(), ServerId::random());
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    assert_eq!(
+        store
+            .apply_member_account(vault, old_home, &copy_of(id, &unique_email("ada")))
+            .await,
+        Ok(MemberApply::Applied)
+    );
+    store
+        .put_vault(&VaultFederation::federated(vault, old_home, vec![me]))
+        .await
+        .expect("settings");
+    put(&store, draft(ItemId::random(), vault, None, 1)).await;
+    // The account is also a member of a space another server is the home of.
+    let space = SpaceId::random();
+    let now = datetime!(2026-06-01 12:00 UTC);
+    let mut changes = SpaceChanges::new(space);
+    changes.space = Some(Space {
+        id: space,
+        name: vec![1; 40],
+        key_version: 1,
+        keys_pending_since: None,
+        created_at: now,
+        updated_at: now,
+    });
+    let mut member = Member::invited(space, id, SpaceRole::Owner, CustomPermissions::NONE, id, now);
+    member.state = MemberState::Confirmed;
+    changes.members.push(member);
+    SpaceRepo::create(&store, changes).await.expect("a space");
+    store
+        .put_vault(&VaultFederation::federated(
+            Owner::Space(space),
+            other,
+            vec![me],
+        ))
+        .await
+        .expect("settings");
+
+    let db = sea_orm::Database::connect(url.clone())
+        .await
+        .expect("a raw connection");
+    sea_orm::ConnectionTrait::execute_unprepared(
+        &db,
+        "CREATE TRIGGER items_stay BEFORE DELETE ON items \
+         BEGIN SELECT RAISE(ABORT, 'kept'); END",
+    )
+    .await
+    .expect("a trigger");
+    db.close().await.expect("closed");
+
+    assert!(store.forget_peer(old_home).await.is_err());
+    // The marker still names the peer, so a later run finds the copy again.
+    let marked = format!(
+        "replicated_accounts WHERE home = X'{}'",
+        old_home.0.simple()
+    );
+    assert_eq!(rows_in(&url, &marked).await, 1);
 }

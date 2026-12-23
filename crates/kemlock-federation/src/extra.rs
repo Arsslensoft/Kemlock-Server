@@ -14,6 +14,7 @@ use crate::ports::Peer;
 use kemlock_app::ports::StoreError;
 use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::{Attachment, AttachmentId, BlobId, ItemId, Owner, ServerId, UserId};
+use std::collections::HashMap;
 use std::future::{Future, ready};
 
 type R<T> = std::result::Result<T, StoreError>;
@@ -274,6 +275,24 @@ pub trait MemberStore: Send + Sync {
         ready(Ok(None))
     }
 
+    /// Whether `user` may write the manifest of `vault`, by the test a write of one is put to
+    /// (`kemlock_app::manifests`): for a space, a confirmed member with edit on a collection
+    /// while no key replacement waits.
+    ///
+    /// The default asks for a member only, for a store that keeps no permissions.
+    fn may_sign_manifest(&self, vault: Owner, user: UserId) -> impl Future<Output = R<bool>> + Send {
+        let members = self.member_ids(vault);
+        async move { Ok(members.await?.contains(&user)) }
+    }
+
+    /// The newest revision held here of each item of `vault`, tombstones included. A manifest
+    /// that lists what is not held is not kept.
+    ///
+    /// The default holds none, so no manifest that lists an item is kept.
+    fn item_revisions(&self, _vault: Owner) -> impl Future<Output = R<HashMap<ItemId, u64>>> + Send {
+        ready(Ok(HashMap::new()))
+    }
+
     /// The published key bundle of the account `user` held here, which a manifest it signed is
     /// checked under.
     fn signer_bundle(&self, _user: UserId) -> impl Future<Output = R<Option<Vec<u8>>>> + Send {
@@ -360,6 +379,16 @@ pub trait MemberStore: Send + Sync {
     /// signs in with its device keys.
     fn is_replica_account(&self, _user: UserId) -> impl Future<Output = R<bool>> + Send {
         ready(Ok(false))
+    }
+
+    /// Whether this server gives `user` a password though it holds no record of one: it took the
+    /// account over from another server, or the account began here, another server was its home
+    /// and gave it a password, and this server is its home again.
+    fn became_home(&self, user: UserId) -> impl Future<Output = R<bool>> + Send {
+        async move {
+            Ok(self.is_replica_account(user).await?
+                && self.account_standing(user).await? == AccountStanding::Local)
+        }
     }
 
     /// What this server holds under the account id `user`: nothing, an account of its own, or a

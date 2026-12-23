@@ -440,6 +440,8 @@ struct VaultStatusDto {
     events_pulled: usize,
     tags_pulled: usize,
     in_step: Option<bool>,
+    /// Items the peer gave that no key held here verifies.
+    unverified: usize,
     note: Option<String>,
 }
 
@@ -734,6 +736,7 @@ fn vault_status_dto(v: &VaultStatus) -> VaultStatusDto {
         events_pulled: v.events_pulled,
         tags_pulled: v.tags_pulled,
         in_step: v.in_step,
+        unverified: v.unverified,
         note: v.note.clone(),
     }
 }

@@ -539,6 +539,8 @@ export interface Peer extends ServerView {
   signedWrites: boolean;
   /** The peer reads the past bundles of a member account. */
   pastBundles: boolean;
+  /** Items the peer gave that no key held here verifies: this server does not have them. */
+  unverified: number;
   /** Set while a key mismatch against this peer is unresolved. */
   mismatch: boolean;
 }

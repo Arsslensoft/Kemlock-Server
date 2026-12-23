@@ -20,6 +20,7 @@ use crate::spaces::{SpaceRepo, SpacesError};
 use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::spaces::{SpaceError, SpaceState};
 use kemlock_domain::{Owner, UserId};
+use std::collections::BTreeSet;
 use std::future::Future;
 
 /// Where signed manifests are kept, one per owner.
@@ -102,6 +103,33 @@ pub trait ManifestAccess: Send + Sync {
     ) -> impl Future<Output = Result<(), AppError>> + Send;
 }
 
+/// Who may write the manifest of a space: a confirmed member (by the members table, and by the
+/// chain on a chained space, whose members `by_chain` names) with edit on at least one of its
+/// collections, while the space's keys aren't waiting for a replacement. A manifest lists the
+/// space's items, so it is written by someone who can write them. Also what a manifest another
+/// server held is checked against.
+pub fn space_manifest_writer(
+    state: &SpaceState,
+    by_chain: Option<&BTreeSet<UserId>>,
+    user: UserId,
+) -> Result<(), SpaceError> {
+    state.confirmed_actor(user)?;
+    if by_chain.is_some_and(|confirmed| !confirmed.contains(&user)) {
+        return Err(SpaceError::NotAMember);
+    }
+    state.ensure_keys_open()?;
+    let may_edit = state
+        .collections
+        .iter()
+        .any(|c| state.access(user, c.id).is_some_and(|a| a.edit));
+    if !may_edit {
+        return Err(SpaceError::Forbidden(
+            "you need edit access to a collection of this space",
+        ));
+    }
+    Ok(())
+}
+
 fn own_vault(actor: &Actor, owner: Owner) -> Result<(), AppError> {
     match owner {
         Owner::User(user) if user == actor.user => Ok(()),
@@ -148,9 +176,7 @@ impl<R: SpaceRepo> SpaceMembers<R> {
 }
 
 impl<R: SpaceRepo> ManifestAccess for SpaceMembers<R> {
-    /// A confirmed member with edit on at least one collection of the space (a manifest lists
-    /// the space's items, so it is written by someone who can write them), while the space's
-    /// keys aren't waiting for a replacement.
+    /// What [`space_manifest_writer`] says.
     async fn may_write(&self, actor: &Actor, owner: Owner) -> Result<(), ManifestError> {
         let Owner::Space(space) = owner else {
             return Ok(own_vault(actor, owner)?);
@@ -160,22 +186,9 @@ impl<R: SpaceRepo> ManifestAccess for SpaceMembers<R> {
             .load(space)
             .await?
             .ok_or(ManifestError::Space(SpacesError::NotFound))?;
-        self.ensure_confirmed(&state, actor.user)
-            .await
-            .map_err(ManifestError::Space)?;
-        state
-            .ensure_keys_open()
-            .map_err(|e| ManifestError::Space(e.into()))?;
-        let may_edit = state
-            .collections
-            .iter()
-            .any(|c| state.access(actor.user, c.id).is_some_and(|a| a.edit));
-        if !may_edit {
-            return Err(ManifestError::Space(
-                SpaceError::Forbidden("you need edit access to a collection of this space").into(),
-            ));
-        }
-        Ok(())
+        let by_chain = self.spaces.chain_confirmed_members(state.space.id).await?;
+        space_manifest_writer(&state, by_chain.as_ref(), actor.user)
+            .map_err(|e| ManifestError::Space(e.into()))
     }
 
     /// Any confirmed member of the space.

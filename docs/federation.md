@@ -539,6 +539,13 @@ keeps exactly the servers the peer knows. Two replicas that promote themselves a
 record for the next epoch; the first one a peer takes wins and the other fails the previous-home
 check, which is why an admin does it, with a step-up token.
 
+**Two homes.** When two admins promote before their servers hear of each other, both are home at
+the same epoch, and each refuses the other's home records. A server told of a second home for the
+epoch it has answers as it does for any passed epoch, keeps the record with the held promotions
+(its epoch is the vault's own), and the console says the vault has two homes. Nothing joins them:
+decide which server people use and unpair the other, which drops the record. Only a server that has
+this says so; an older one refuses the record and keeps quiet.
+
 **A server that missed one.** Each server keeps the last 8 promotions before the current one. The
 home announces its own at each visit until the peer says it applied it, or that it is at that epoch
 or past it (`the promotion is for an epoch we already passed`). A peer that answers
@@ -767,9 +774,11 @@ it has seen. After a server has pulled a vault's items from a peer it sends `Man
 18: `{0: 18, 1: vault, 2: the counter held here}`), and the peer answers with type 114: `{0: 114,
 1: vault, 2: the version vector the peer held when it answered, 3: signer user id, 4: manifest bytes,
 5: signature}`, the last three empty when its counter is not higher. The receiver keeps it only when
-it has pulled everything in that vector, the signer is an account of the vault held here, the
-signature verifies under that account's published bundle, the manifest is this vault's, and the
-counter is above the held one by at most 2^32. The highest counter wins, so one stored at a replica
+it has pulled everything in that vector, every item the manifest lists is held at that revision or
+later (a pull passes what it refuses), the signer may write it as the write route asks (for a space,
+a confirmed member with edit on a collection while no key replacement waits), the signature verifies
+under that account's published bundle, the manifest is this vault's, and the counter is above the
+held one by at most 2^32. The highest counter wins, so one stored at a replica
 reaches the home the same way. `Manifest` is asked only of a peer whose descriptor lists
 `x-kemlock-manifests1`; an older server gets none and gives none.
 

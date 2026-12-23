@@ -7,7 +7,7 @@ use crate::conflict::{Rank, Version, merge_ranked};
 use crate::eventsync::{EventSync, LogEntry, PeerEvent};
 use crate::extra::{ErasureOutbox, PendingErasure, VaultErased, VaultErasure};
 use crate::hashtree::{Leaf, leaf_digest};
-use crate::home::{Policy, VaultFederation, home_index, keep_earlier};
+use crate::home::{Policy, VaultFederation, home_index, keep_earlier, peek_promotion};
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use crate::keyrecs::{self, KeyStore, StoredKeyRecord};
 use crate::outbox::{Withheld, Withholding};
@@ -171,6 +171,8 @@ struct Extras {
     withheld: HashMap<(ServerId, Owner), Withheld>,
     /// The members `member_ids` answers with, by vault.
     members: HashMap<Owner, Vec<UserId>>,
+    /// The members who may only view: they sign no manifest.
+    view_only: HashSet<(Owner, UserId)>,
     /// The members `writer_ids` adds to them: those who left.
     former_members: HashMap<Owner, Vec<UserId>>,
     /// What `space_has_collection` answers, where a test says: absent means yes.
@@ -362,6 +364,11 @@ impl MemoryStore {
         self.extras().members.insert(vault, members);
     }
 
+    /// Makes `user` a member of `vault` who may only view it.
+    pub fn set_view_only(&self, vault: Owner, user: UserId) {
+        self.extras().view_only.insert((vault, user));
+    }
+
     /// Sets what `space_has_collection` answers for `collection` of `vault`.
     pub fn set_has_collection(
         &self,
@@ -510,6 +517,12 @@ impl PeerRepo for MemoryStore {
         let mut st = self.lock();
         let me = st.server;
         for vault in st.vaults.values_mut() {
+            if vault.home == me {
+                // Nothing a server that is no longer a peer signed waits to be accepted.
+                vault
+                    .held_demotion
+                    .retain(|r| !peek_promotion(r).is_ok_and(|p| p.new_home == id));
+            }
             if vault.home == me && vault.replicas.contains(&id) {
                 vault.replicas.retain(|r| *r != id);
                 if vault.replicas.is_empty() {
@@ -1111,6 +1124,22 @@ impl crate::extra::FedAdminRepo for MemoryStore {
     }
 }
 impl crate::extra::MemberStore for MemoryStore {
+    async fn may_sign_manifest(&self, vault: Owner, user: UserId) -> Result<bool, StoreError> {
+        let extras = self.extras();
+        Ok(extras.members.get(&vault).is_some_and(|m| m.contains(&user))
+            && !extras.view_only.contains(&(vault, user)))
+    }
+
+    async fn item_revisions(&self, vault: Owner) -> Result<HashMap<ItemId, u64>, StoreError> {
+        let st = self.lock();
+        let mut revisions = HashMap::new();
+        for head in st.heads.values().filter(|i| i.owner == vault) {
+            let newest = st.versions_of(head.id).iter().map(|v| v.revision.0).max();
+            revisions.insert(head.id, newest.unwrap_or(head.revision.0));
+        }
+        Ok(revisions)
+    }
+
     async fn latest_manifest(
         &self,
         vault: Owner,

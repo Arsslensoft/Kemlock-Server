@@ -2,11 +2,12 @@
 //! the servers that hold the vault, so a device that fails over still finds the one it has seen.
 //!
 //! A server takes its peer's manifest in the same visit, after it has pulled the peer's items:
-//! the answer says what the peer held when it gave the manifest, and the manifest is kept only
-//! when everything of that has been pulled, so it never runs ahead of the items it lists. The
-//! highest counter wins, whichever server it was written at. The signature is checked here under
-//! the signer's published bundle before anything is stored: a peer can pass a manifest on, not
-//! make one.
+//! the answer says what the peer held when it gave the manifest, and it is looked at only once
+//! the pull has passed all of that. A pull passes what it refuses, so the manifest is kept only
+//! when every item it lists is held here at that revision or later. The highest counter wins,
+//! whichever server it was written at. It is checked as a write of it is before anything is
+//! stored: signed under the signer's published bundle, by someone who may write it. A peer can
+//! pass a manifest on, not make one.
 
 use crate::error::{FedError, Result};
 use crate::message::{Request, Response};
@@ -14,8 +15,9 @@ use crate::replicate::{Channel, FedStore, Replica};
 use kemlock_crypto::bundle::Bundle;
 use kemlock_crypto::manifest::Manifest;
 use kemlock_domain::manifest::SignedManifest;
-use kemlock_domain::{Owner, ServerId, UserId, VersionVector};
+use kemlock_domain::{ItemId, Owner, ServerId, UserId, VersionVector};
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 /// A server that lists this among its suites answers `Manifest` requests. An older one would drop
 /// the session on the request, so none is sent to a peer that doesn't list it.
@@ -97,8 +99,9 @@ impl<S: FedStore> Replica<S> {
         Ok(self.store().keep_manifest(&manifest).await?)
     }
 
-    /// `record` as it is stored, or `None` when it isn't a manifest of `vault`, signed by one of
-    /// the vault's accounts held here, with a counter a write could have reached from `have`.
+    /// `record` as it is stored, or `None` when it isn't a manifest of `vault`, signed by an
+    /// account that may write it, with a counter a write could have reached from `have`, listing
+    /// only items held here.
     async fn check_manifest(
         &self,
         vault: Owner,
@@ -111,9 +114,8 @@ impl<S: FedStore> Replica<S> {
             || !SignedManifest::is_signature_len(record.signature.len())
             || !self
                 .store()
-                .member_ids(vault)
+                .may_sign_manifest(vault, record.signer)
                 .await?
-                .contains(&record.signer)
         {
             return Ok(None);
         }
@@ -136,6 +138,17 @@ impl<S: FedStore> Replica<S> {
         {
             return Ok(None);
         }
+        let held = self.store().item_revisions(vault).await?;
+        // A tombstone this server never had is nothing missing: there is no older item to show.
+        let missing = opened.entries.iter().any(|entry| {
+            match held.get(&ItemId(Uuid::from_bytes(entry.item_id))) {
+                Some(revision) => *revision < entry.revision,
+                None => !entry.deleted,
+            }
+        });
+        if missing {
+            return Ok(None);
+        }
         let stored_at = i64::try_from(now)
             .ok()
             .and_then(|secs| OffsetDateTime::from_unix_timestamp(secs).ok())
@@ -156,8 +169,10 @@ mod tests {
     use super::*;
     use crate::extra::MemberStore as _;
     use crate::memory::MemoryStore;
+    use crate::ports::{ReplicaStore as _, VaultRepo as _};
     use crate::suite::Suite;
-    use crate::testing::identity;
+    use crate::testing::{draft, identity};
+    use kemlock_crypto::manifest::Entry;
     use kemlock_crypto::owner::Owner as CryptoOwner;
     use kemlock_crypto::{kx1, sig1};
     use std::sync::Arc;
@@ -186,10 +201,19 @@ mod tests {
     }
 
     fn signed(user: UserId, key: &sig1::SigningKey, counter: u64) -> SignedManifest {
+        listing(user, key, counter, Vec::new())
+    }
+
+    fn listing(
+        user: UserId,
+        key: &sig1::SigningKey,
+        counter: u64,
+        entries: Vec<Entry>,
+    ) -> SignedManifest {
         let manifest = Manifest {
             owner: CryptoOwner::user(*user.0.as_bytes()),
             counter,
-            entries: Vec::new(),
+            entries,
         };
         SignedManifest {
             owner: Owner::User(user),
@@ -274,5 +298,53 @@ mod tests {
                 .expect("sync")
         );
         assert_eq!(counter(&b).await, Some(4));
+
+        // One listing an item the pull went past without taking it waits for the item.
+        let item = ItemId::random();
+        a.store()
+            .put(draft(item, vault, None, 1, NOW * 1000))
+            .expect("written");
+        let listed = listing(user, &key, 6, vec![Entry::live(*item.0.as_bytes(), 1, b"item")]);
+        a.store().keep_manifest(&listed).await.expect("stored");
+        let latest = a.store().latest(vault).await.expect("read");
+        b.store()
+            .set_peer_cursor(a_id, vault, &latest)
+            .await
+            .expect("moved past");
+        assert!(
+            !b.sync_manifest(&mut to_a, a_id, vault, NOW)
+                .await
+                .expect("sync")
+        );
+        assert_eq!(counter(&b).await, Some(4));
+        b.store()
+            .put(draft(item, vault, None, 1, NOW * 1000))
+            .expect("held");
+        assert!(
+            b.sync_manifest(&mut to_a, a_id, vault, NOW)
+                .await
+                .expect("sync")
+        );
+        assert_eq!(counter(&b).await, Some(6));
+
+        // A member who may only view signs a higher one: it is left, as a write of it would be.
+        let viewer = UserId::random();
+        let theirs = sig1::SigningKey::generate();
+        for server in [&a, &b] {
+            server.store().set_members(vault, vec![user, viewer]);
+            server.store().set_view_only(vault, viewer);
+            server
+                .store()
+                .set_signer_bundle(viewer, bundle_of(&theirs));
+        }
+        let mut forged = signed(user, &theirs, 7);
+        forged.signer = viewer;
+        a.store().keep_manifest(&forged).await.expect("stored");
+        assert!(
+            !b.sync_manifest(&mut to_a, a_id, vault, NOW)
+                .await
+                .expect("sync")
+        );
+        assert_eq!(counter(&b).await, Some(6));
     }
 }
