@@ -12696,6 +12696,16 @@
             },
             "description": "Signed in. `prf` is the root key wrapped under the PRF output, when the passkey has a copy for the account's key version"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the options are too old, ask for new ones; `invalid-request`: not a challenge this server made, or one already used"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -13338,6 +13348,16 @@
             },
             "description": "Signed in"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -13346,7 +13366,7 @@
                 }
               }
             },
-            "description": "Wrong code"
+            "description": "`code-wrong`: wrong or used code; `unauthorized`: another device key, or the account has no authenticator app"
           },
           "429": {
             "content": {
@@ -13417,6 +13437,16 @@
             },
             "description": "Signed in"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -13425,7 +13455,7 @@
                 }
               }
             },
-            "description": "Wrong, used or expired code"
+            "description": "`code-wrong`: wrong, used or expired code; `unauthorized`: another device key, or the account has no email method"
           },
           "429": {
             "content": {
@@ -13489,7 +13519,7 @@
                 }
               }
             },
-            "description": "The server can't mail codes"
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made, or the server can't mail codes"
           },
           "401": {
             "content": {
@@ -13562,6 +13592,16 @@
             },
             "description": "Signed in; every two-step method of the account is off and the code is spent"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -13570,7 +13610,7 @@
                 }
               }
             },
-            "description": "Wrong or spent code, or another device key"
+            "description": "`code-wrong`: wrong or spent code; `unauthorized`: another device key"
           },
           "429": {
             "content": {
@@ -13632,6 +13672,16 @@
               }
             },
             "description": "Signed in"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made"
           },
           "401": {
             "content": {
@@ -13703,6 +13753,16 @@
               }
             },
             "description": "Options for `navigator.credentials.get`; asking again replaces the challenge"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made"
           },
           "401": {
             "content": {
