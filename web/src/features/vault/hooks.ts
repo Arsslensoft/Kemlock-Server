@@ -12,6 +12,7 @@ import { duplicatesViewStore } from '@/features/duplicates/viewState';
 import { requestsAfterSave, requestsAfterSync } from '@/features/reports/requestsAfterSave';
 import { manifestKeeper, writeChecker } from '@/manifest/instance';
 import { onForget } from '@/app/forget';
+import { createOwnerSigningApi } from '@/api/ownerSigning';
 import { signedApi } from '@/api/signedWrites';
 import { trackedApi } from '@/manifest/tracked';
 import { forgetKeyFacts } from './keyFacts';
@@ -45,7 +46,8 @@ const spaceKeys = createSpaceKeyLoader(spaceDeps);
 // and the signature of every item the server serves is checked before the item is taken in. The API
 // the vault reads and writes through is also watched by the manifest keeper (src/manifest): what
 // the server serves is checked against the signed manifest, and this browser's writes are signed in.
-const deps: VaultDeps = {
+const ownerSigning = createOwnerSigningApi(api);
+export const deps: VaultDeps = {
   api: trackedApi(signedApi(api, vaultCrypto), manifestKeeper),
   crypto: vaultCrypto,
   ensureSpaceKeys: spaceKeys.ensure,
@@ -56,8 +58,8 @@ const deps: VaultDeps = {
     return reason === 'untrusted' || reason === 'former' ? reason : undefined;
   },
   writes: writeChecker,
-  // What a member taken out of a space could still sign, and what opens under a marked key, is held
-  // to the last manifest this browser accepted.
+  // What may be taken in unsigned, what a member taken out of a space could still sign, and what
+  // opens under a marked key, is held to the last manifest this browser accepted.
   acceptedManifest: (owner) => manifestKeeper.acceptedManifest(owner),
   // What this browser has seen signed is kept across reloads, sealed by the worker.
   floors: {
@@ -72,6 +74,8 @@ const deps: VaultDeps = {
   },
   served: (dto, opened, verdict) => manifestKeeper.served(dto, opened, verdict),
   rejected: (dto, verdict) => manifestKeeper.rejected(dto, verdict),
+  taken: (dto) => manifestKeeper.taken(dto),
+  signedOnly: (owner) => ownerSigning.required(owner),
 };
 
 /** The files of items on this server: what a move or a copy sends again under another item, and what a download reads. */

@@ -492,7 +492,14 @@ export function createManifestKeeper(deps: KeeperDeps) {
             });
             publishWarning();
           }
-          if (served.revision <= have.revision && !sibling) return;
+          if (served.revision <= have.revision && !sibling) {
+            // Held or unopened before, and opened now: it may be listed from here on.
+            if (served.revision === have.revision && !differs && served.opened && !have.opened) {
+              ledger.set(dto.id, { ...have, opened: true, signed: have.signed === true || served.signed === true });
+              dirty = true;
+            }
+            return;
+          }
         }
         ledger.set(dto.id, served);
         dirty = true;
@@ -512,6 +519,23 @@ export function createManifestKeeper(deps: KeeperDeps) {
         revision: dto.revision,
       });
       publishWarning();
+    },
+
+    /**
+     * The vault took a revision in: a warning that one of this item's was not taken in, at this
+     * revision or an earlier one, is over.
+     */
+    taken(dto: ItemDto): void {
+      const key = `${dto.owner}|${dto.id}`;
+      const finding = anomalies.get(key);
+      if (
+        finding &&
+        (finding.verdict === 'unsigned' || finding.verdict === 'after-removal' || finding.verdict === 'forged') &&
+        dto.revision >= (finding.revision ?? 0)
+      ) {
+        anomalies.delete(key);
+        publishWarning();
+      }
     },
 
     /** Takes in what this browser just wrote, and plans the manifest that lists it. */
@@ -545,7 +569,17 @@ export function createManifestKeeper(deps: KeeperDeps) {
       const account = deps.accountId();
       if (!account) return null;
       const checked = await check(owner, account);
-      return checked.problem ? null : (checked.accepted ?? null);
+      if (checked.problem || !checked.accepted) return null;
+      // Items are about to be taken in on its word: its counter is one a server is held to from
+      // now on.
+      if (checked.fresh && checked.acceptedBytes) {
+        await deps.records.put(checked.key, {
+          manifest: checked.acceptedBytes,
+          counter: checked.accepted.counter,
+          deleted: checked.record?.deleted ?? {},
+        });
+      }
+      return checked.accepted;
     },
 
     /** Resolves once every item told to `served` and `wrote` so far is in the ledger. */

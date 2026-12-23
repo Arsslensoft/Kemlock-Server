@@ -1,13 +1,14 @@
 // What the vault takes in of what the server serves, by write signature (docs/crypto.md, "Signed
-// item writes"): a signature that fails is never taken in; an unsigned newer revision of an item of
-// an owner whose writes are signed is not either; before that, unsigned items are taken as ever.
+// item writes"): a signature that fails is never taken in; an unsigned revision of an item of an
+// owner whose writes are signed is taken in only when the signed manifest lists exactly it, and is
+// held until then; before that, unsigned items are taken as ever.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SyncResult } from '@/api/client';
 import type { ItemDto } from '@/api/types';
 import { signedItem } from '@/api/signedWrites';
 import { createWriteChecker } from '@/manifest/writes';
 import { decodeB64, encodeB64, utf8 } from '@/lib/b64url';
-import { ciphertextHash } from '@/manifest/format';
+import { TOMBSTONE_HASH, ciphertextHash } from '@/manifest/format';
 import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
 import { type SignedFloor, memoryFloorStore, parseFloor } from '@/spaces/anchors';
 import { type VaultDeps, VaultStore, syncVault } from './vault';
@@ -147,14 +148,14 @@ describe('syncing with write signatures', () => {
     expect(samePage.store.items.has(B)).toBe(false);
     expect(samePage.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: B, revision: 1 }), 'unsigned');
 
-    // Separate pages: unsigned arrives on page 1, signed arrives on page 2 -> page 1 item evicted.
+    // Separate pages: what was taken in before the owner was seen signing is never taken away.
     const crossPage = setup();
     await crossPage.sync(await sealed(B, 1));
     expect(crossPage.store.items.has(B)).toBe(true);
     await crossPage.sync(await signedItem(crypto, await sealed(A, 1)));
     expect(crossPage.store.items.get(A)?.revision).toBe(1);
-    expect(crossPage.store.items.has(B)).toBe(false);
-    expect(crossPage.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: B, revision: 1 }), 'unsigned');
+    expect(crossPage.store.items.has(B)).toBe(true);
+    expect(crossPage.rejected).not.toHaveBeenCalled();
   });
 
   it('never takes in a signature that fails', async () => {
@@ -283,6 +284,119 @@ describe('syncing with write signatures', () => {
     await syncVault(deps, store);
     expect(store.items.get(A)?.revision).toBe(1);
     expect(served).toHaveBeenCalledWith(expect.anything(), true, undefined);
+  });
+});
+
+describe('an unsigned revision the signed manifest is asked about', () => {
+  async function entryOf(dto: ItemDto) {
+    return {
+      id: dto.id,
+      revision: dto.revision,
+      hash: dto.deleted ? TOMBSTONE_HASH : await ciphertextHash(decodeB64(dto.ciphertext ?? '')),
+      deleted: dto.deleted,
+    };
+  }
+
+  /** A vault that has seen its account sign, with a manifest the test sets. */
+  async function signing(options: { signedOnly?: boolean; floors?: ReturnType<typeof memoryFloorStore> } = {}) {
+    const run = setup(options.floors);
+    const listed: ItemDto[] = [];
+    const taken = vi.fn();
+    run.deps.acceptedManifest = async (owner) => ({
+      owner,
+      counter: 1,
+      entries: await Promise.all(listed.map(entryOf)),
+    });
+    run.deps.taken = taken;
+    if (options.signedOnly) run.deps.signedOnly = async () => true;
+    await run.sync(await signedItem(crypto, await sealed(B, 1)));
+    return { ...run, listed, taken };
+  }
+
+  it('is taken in when the manifest lists exactly it: an app write, an edit and a deletion', async () => {
+    const { store, sync, listed, rejected } = await signing();
+    const added = await sealed(A, 1);
+    listed.push(added);
+    await sync(added);
+    expect(store.items.get(A)?.revision).toBe(1);
+
+    const edited = await sealed(A, 2);
+    listed.splice(0, 1, edited);
+    await sync(edited);
+    expect(store.items.get(A)?.revision).toBe(2);
+
+    listed.splice(0, 1, tombstone(A, 3));
+    await sync(tombstone(A, 3));
+    expect(store.items.has(A)).toBe(false);
+    expect(rejected).not.toHaveBeenCalled();
+  });
+
+  it('is held until a newer manifest lists it, the revision held staying meanwhile', async () => {
+    const { store, sync, listed, rejected, taken } = await signing();
+    const first = await sealed(A, 1);
+    listed.push(first);
+    await sync(first);
+
+    const edited = await sealed(A, 2);
+    await sync(edited);
+    expect(store.items.get(A)?.revision).toBe(1);
+    expect(store.held.get(A)?.dto.revision).toBe(2);
+    expect(rejected).toHaveBeenCalledWith(expect.objectContaining({ id: A, revision: 2 }), 'unsigned');
+
+    // The app signs its manifest after the items: the next sync serves nothing new and takes it in.
+    listed.splice(0, 1, edited);
+    await sync();
+    expect(store.items.get(A)?.revision).toBe(2);
+    expect(store.held.size).toBe(0);
+    expect(taken).toHaveBeenLastCalledWith(expect.objectContaining({ id: A, revision: 2 }));
+  });
+
+  it('is held when the manifest lists another ciphertext at its revision', async () => {
+    const { store, sync, listed } = await signing();
+    listed.push(await sealed(A, 1, 'listed'));
+    await sync(await sealed(A, 1, 'swapped'));
+    expect(store.items.has(A)).toBe(false);
+    expect(store.held.has(A)).toBe(true);
+  });
+
+  it('is held for a deletion the manifest does not list, and the item stays', async () => {
+    const { store, sync, listed } = await signing();
+    const first = await sealed(A, 1);
+    listed.push(first);
+    await sync(first);
+    await sync(tombstone(A, 2));
+    expect(store.items.get(A)?.revision).toBe(1);
+    expect(store.held.get(A)?.dto.deleted).toBe(true);
+  });
+
+  it('is refused below the floor, though the manifest lists it', async () => {
+    const floors = memoryFloorStore();
+    const first = setup(floors);
+    await first.sync(await signedItem(crypto, await sealed(A, 3)));
+
+    const { store, sync, listed } = await signing({ floors });
+    const old = await sealed(A, 2);
+    listed.push(old);
+    await sync(old);
+    expect(store.items.has(A)).toBe(false);
+    expect(store.held.has(A)).toBe(false);
+  });
+
+  it('is refused, listed or not, when the owner takes signed writes only', async () => {
+    const { store, sync, listed, rejected } = await signing({ signedOnly: true });
+    const written = await sealed(A, 1);
+    listed.push(written);
+    await sync(written);
+    expect(store.items.has(A)).toBe(false);
+    expect(store.held.has(A)).toBe(false);
+    expect(rejected).toHaveBeenCalledWith(expect.objectContaining({ id: A }), 'unsigned');
+  });
+
+  it('says nothing of a deletion of an item that was never held or listed as live', async () => {
+    const { store, sync, rejected } = await signing();
+    await sync(tombstone(A, 4));
+    expect(rejected).not.toHaveBeenCalled();
+    expect(store.held.size).toBe(0);
   });
 });
 

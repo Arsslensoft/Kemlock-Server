@@ -1345,7 +1345,9 @@ keeps one of them from freezing it.
   so a signed one is accepted as a *sibling*, and the next manifest lists it. A copy signed by a
   member since removed counts as signed only when it is the very copy accepted before. Each warning
   is shown to the person. An item newer than its entry, or not listed, was written by a device that
-  has not signed a manifest since (an app that writes none, for one), and is accepted.
+  has not signed a manifest since (an app that writes none, for one), and is accepted by the comparison;
+  whether it is *taken in* is up to its write signature ("Signed item writes", "What each party
+  checks").
 - **Writing.** After its own writes, and only then, a client signs the manifest it last accepted
   with items it was served taken in, at a counter one above the highest it knows (above the server's
   `currentCounter` when it answers 409, unless that is 2^32 above its own), and `PUT`s it. It takes in
@@ -1474,17 +1476,45 @@ vault, never a bundle the server served; for a space, the bundle of a writer the
 - `unknown`: it can't be checked now: the vault is locked, the writer's bundle at that key version
   isn't held, or the space doesn't vouch for the writer (a member who has left, say).
 
-A revision at or below the revision the client already holds is never a change. Otherwise the
-client takes a revision in as the item's current one when it is `signed`; it **never takes in an
-`invalid` one**; and for an `unsigned` or `unknown` one it follows its own record, never what the
-server says. It keeps, per owner, the highest revision of each item it has seen with a valid
-signature (the **floor**), sealed in its local store so a reload or a fresh full sync still has it.
-It takes in no `unsigned` or `unknown` revision above an item's floor, tombstones included, and
-once it has seen the owner signed it takes in none of an item it holds at all, and it shows the
-refusal to the person, who still has the revision they held. An item it never saw signed, and an
-item on a client that has never seen the owner signed, is taken in as it always was. So a server
-can't turn signing off by leaving it out for what the client has seen, which is why the signed
-manifest stays: it lists revisions the owner's devices signed, for the rest.
+A client **takes a revision in** as the item's current one, or doesn't, by these rules, in this order.
+It keeps, per owner, the highest revision of each item it has seen with a valid signature (the
+**floor**: the revision, the ciphertext's hash and the deleted state), sealed in its local store so a
+reload or a fresh full sync still has it. It has **seen an owner sign** once it has a floor for that
+owner, or a `signed` revision of it in this session.
+
+1. A revision lower than the one the client holds is never a change. One at the same revision
+   replaces it only when it is `signed` by a current writer (a sibling a federation picked).
+2. An `invalid` revision is never taken in.
+3. A `signed` revision is taken in.
+4. An `unsigned` or `unknown` revision of an owner the client has not seen sign is taken in.
+5. An `unsigned` or `unknown` revision of an owner it has seen sign, tombstones included:
+   - below the item's floor, it is refused;
+   - `unsigned`, for an owner that is **signed-only** ("The signed-only flag"), it is refused;
+   - when it is the very copy the floor pins, or the verified manifest ("Signed manifest") lists
+     exactly it (revision, hash, deleted state), it is taken in;
+   - otherwise it is **held**: the revision already held stays, this one is kept aside and shown to the
+     person, and it is judged again at each sync, when a newer manifest, a member list that could not
+     be read before, or a space since trusted may vouch for it.
+
+A revision already taken in is never taken away by a later verdict. A held tombstone of an item the
+client neither holds nor knows as live (from its floor or the manifest) changes nothing, and is not
+shown.
+
+**Why this lets the apps in and keeps a server out.** An app that can't sign an item still signs the
+manifest that lists what it wrote, with its account's `sig1` key. A server or a replica holds no such
+key, so it can't make either signature:
+
+- it can't **roll an item back**: a revision below the floor is refused, and an older manifest has a
+  lower counter than the one the client keeps;
+- it can't **delete** one: a tombstone it made is neither signed nor listed, so the item stays;
+- it can't **swap** one: the manifest names the ciphertext's hash, and the envelope opens only under
+  its own id, revision, kind and owner.
+
+What is left open: a client that has never seen the owner sign takes what it is served, so the signed
+manifest ("Signed manifest") is what notices a change there. A space's manifest may be signed by any
+member who may edit one of its collections, so such a member, working with the server, could have an
+unsigned change of another collection they hold the key of listed, and taken in; the server itself
+refuses that write. Signed-only closes it.
 
 The manifest keeper uses the verdict for deletions ("How a client uses it"): a tombstone whose
 signature verifies, by the account itself or by a member allowed to write the collection, is a
