@@ -548,7 +548,8 @@ fn join_notes(note: Option<String>, spill: Option<String>) -> Option<String> {
     clean_notes(joined.map(|text| text.trim_end().to_string()))
 }
 
-fn percent_encode(text: &str) -> String {
+/// `text` with everything but RFC 3986's unreserved characters percent-encoded.
+pub(crate) fn percent_encode(text: &str) -> String {
     let mut out = String::new();
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
