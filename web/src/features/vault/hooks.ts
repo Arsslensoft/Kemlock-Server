@@ -318,7 +318,7 @@ async function afterFailure(): Promise<void> {
  * Reads the vault again, after a write whose answer was lost. Twice: the first may join a sync
  * that began before the write. False when the server can't be read.
  */
-async function readBack(): Promise<boolean> {
+export async function readBack(): Promise<boolean> {
   try {
     await syncCoordinator.runSync();
     await syncCoordinator.runSync();

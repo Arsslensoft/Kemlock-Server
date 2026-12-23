@@ -22,6 +22,8 @@ export interface NewItem {
   id: string;
   kind: string;
   data: ItemData;
+  /** The id it has in a Kemlock export, which says the same entry on every reading. */
+  origin?: string;
 }
 
 /**
@@ -42,6 +44,8 @@ export interface Conversion {
   warnings: Array<{ code: 'files' | 'skipped' | 'spaces' | 'folders' | 'codes' | 'keys' | 'references'; count: number }>;
   /** What the warnings count, by name. */
   left?: LeftOut[];
+  /** The mark of the file read (`sourceMark`), so that an import of it can be run again. */
+  source?: string;
 }
 
 const MATCH: Record<UriMatchName, WebsiteRule['match']> = {

@@ -23,7 +23,7 @@ const SCOPES: Scope[] = [
 function setup(over: Partial<ImportFlowDeps> = {}) {
   const importInto = vi.fn<ImportFlowDeps['importInto']>(async (conversion, _owner, onProgress) => {
     onProgress(conversion.items.length, conversion.items.length);
-    return conversion.items.length;
+    return { imported: conversion.items.length, present: 0 };
   });
   const save = vi.fn<NonNullable<ImportFlowDeps['save']>>(() => true);
   const items = [
@@ -67,6 +67,28 @@ describe('Import', () => {
     expect(await screen.findByText(/Imported 2 items\./)).toBeInTheDocument();
     // Once imported, the button can't import the same file twice.
     expect(screen.getByRole('button', { name: 'Import 2 items' })).toBeDisabled();
+  });
+
+  it('says how far a failed import got, and lets it be continued', async () => {
+    let runs = 0;
+    const importInto = vi.fn<ImportFlowDeps['importInto']>(async (_conversion, _owner, onProgress) => {
+      runs += 1;
+      if (runs === 1) {
+        onProgress(1, 2);
+        throw new Error('down');
+      }
+      return { imported: 1, present: 1 };
+    });
+    setup({ importInto });
+    const user = await choose(BITWARDEN);
+    await user.click(await screen.findByRole('button', { name: 'Read the file' }));
+    await user.click(await screen.findByRole('button', { name: 'Import 2 items' }));
+    expect(await screen.findByText(/The import stopped with 1 of 2 items saved/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Import 2 items' }));
+    expect(await screen.findByText(/1 entry was already in your vault or its Trash/)).toBeInTheDocument();
+    // The same file is read into the same mark, which is what a second run goes by.
+    expect(importInto.mock.calls[1]?.[0].source).toMatch(/^[0-9a-f]{64}\|bitwarden-json$/);
   });
 
   it('asks for the password of an encrypted export and says when it is wrong', async () => {
@@ -204,7 +226,7 @@ describe('Export', () => {
 describe('importThenPublish', () => {
   it('publishes the vault after a success and returns the count', async () => {
     const publish = vi.fn();
-    await expect(importThenPublish(async () => ({ imported: 3 }), publish)).resolves.toBe(3);
+    await expect(importThenPublish(async () => ({ imported: 3 }), publish)).resolves.toEqual({ imported: 3 });
     expect(publish).toHaveBeenCalledOnce();
   });
 

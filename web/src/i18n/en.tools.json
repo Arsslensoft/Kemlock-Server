@@ -96,6 +96,8 @@
   "ie.importCount": "{count, plural, one {Import # item} other {Import # items}}",
   "ie.progress": "Encrypted and saved {done} of {total}",
   "ie.imported": "{count, plural, one {Imported # item.} other {Imported # items.}} They sync to your apps now.",
+  "ie.present": "{count, plural, one {# entry was} other {# entries were}} already in your vault or its Trash, and {count, plural, one {was} other {were}} not added again.",
+  "ie.partial": "The import stopped with {done} of {total} items saved. Press Import again to add the rest: nothing is added twice.",
   "ie.unlisted": "Your other devices may not take in the imported items yet: this browser couldn't save the signed list of your items. Save any item here to try again.",
   "ie.export": "Export",
   "ie.format": "Format",
