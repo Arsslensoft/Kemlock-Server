@@ -740,6 +740,8 @@ impl TokenRepo for FakeStore {
 
 impl TwoFactorRepo for FakeStore {
     async fn list(&self, user: UserId) -> Result<Vec<TwoFactor>, StoreError> {
+        // A real read waits for the database: two requests overlap here.
+        tokio::task::yield_now().await;
         Ok(self.two_factor_of(user))
     }
 
@@ -842,6 +844,24 @@ impl RecoveryCodeRepo for FakeStore {
             return Err(StoreError::Backend("the database is away".to_owned()));
         }
         if g.recovery.contains_key(&user) {
+            return Ok(false);
+        }
+        g.recovery.insert(user, sealed.to_vec());
+        Ok(true)
+    }
+
+    async fn replace_recovery_code(
+        &self,
+        user: UserId,
+        was: Option<&[u8]>,
+        sealed: &[u8],
+        _at: OffsetDateTime,
+    ) -> Result<bool, StoreError> {
+        let mut g = self.lock();
+        if g.recovery_code_fails {
+            return Err(StoreError::Backend("the database is away".to_owned()));
+        }
+        if g.recovery.get(&user).map(Vec::as_slice) != was {
             return Ok(false);
         }
         g.recovery.insert(user, sealed.to_vec());
