@@ -7,9 +7,12 @@
 
 mod common;
 
-use common::{MADE_AT, draft, external, file, memory, put, tombstone, user_owner};
+use common::{
+    MADE_AT, draft, external, file, memory, put, tombstone, unique_email, user, user_owner,
+};
 use kemlock_app::files::AttachmentRepo;
-use kemlock_app::ports::{ItemStore, StoreError};
+use kemlock_app::ports::{ItemStore, StoreError, UserRepo};
+use kemlock_app::privacy::AccountEraser;
 use kemlock_app::quota::QuotaRefusal;
 use kemlock_domain::{Attachment, AttachmentId, AttachmentStatus, BlobId, ItemId, Owner};
 use kemlock_store_sql::SqlStore;
@@ -248,7 +251,31 @@ async fn racing_announces_cannot_exceed_the_quota(store: &SqlStore) {
     assert_eq!(by_id(store, off.id).await, None);
 }
 
+/// A file announced as its owner's account is erased leaves no row behind.
+async fn nothing_is_announced_for_an_erased_account(store: &SqlStore) {
+    let account = user(&unique_email("erased"));
+    UserRepo::insert(store, &account).await.expect("the account");
+    AccountEraser::erase_user(store, &account)
+        .await
+        .expect("erased");
+    let late = attachment(
+        ItemId::random(),
+        Owner::User(account.id),
+        AttachmentStatus::Pending,
+    );
+    assert_eq!(
+        AttachmentRepo::add(store, &late).await,
+        Err(StoreError::NotFound)
+    );
+    assert!(matches!(
+        AttachmentRepo::add_within_quota(store, &late, None).await,
+        Err(StoreError::NotFound)
+    ));
+    assert!(by_id(store, late.id).await.is_none());
+}
+
 async fn run_all(store: &SqlStore) {
+    nothing_is_announced_for_an_erased_account(store).await;
     rows_round_trip(store).await;
     pending_becomes_ready_once(store).await;
     remove_is_idempotent(store).await;
