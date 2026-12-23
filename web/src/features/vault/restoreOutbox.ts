@@ -24,6 +24,10 @@ export interface Unsent {
   otherSent?: boolean;
   /** Deleted on the server since: never sent as it is. */
   gone?: boolean;
+  /** The signed list names a newer version than this one, so it isn't sent over it. */
+  newerListed?: boolean;
+  /** Written, and not named by a stored signed list yet: kept until one does. */
+  unlisted?: boolean;
   /** The server turned it down. */
   refused?: boolean;
   /** When this copy was first put by. */

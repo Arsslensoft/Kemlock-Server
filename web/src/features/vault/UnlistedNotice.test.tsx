@@ -65,7 +65,7 @@ describe('what is held', () => {
 
   it('is kept from the copy accepted before, or deleted after a question', async () => {
     mocks.items = [];
-    mocks.held = [{ dto, item: { ...item, held: true } }];
+    mocks.held = [{ dto, item: { ...item, held: true }, seen: true, flagged: true, ahead: false }];
     mocks.canWrite = true;
     renderWithIntl(<UnlistedNotice />);
     const user = userEvent.setup();
@@ -77,13 +77,44 @@ describe('what is held', () => {
     expect(mocks.removeHeld).toHaveBeenCalledWith(mocks.held[0], expect.anything());
   });
 
-  it('can only be deleted where no copy was accepted', () => {
+  it('can only be deleted where no copy was accepted and the server says it holds it', () => {
     mocks.items = [];
-    mocks.held = [{ dto, item: null }];
+    mocks.held = [{ dto, item: null, seen: false, flagged: true, ahead: false }];
     mocks.canWrite = true;
     renderWithIntl(<UnlistedNotice />);
     expect(screen.getByText('An item this browser never accepted')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Keep' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+  });
+
+  it('says where a copy was accepted before, and in the question before deleting it', async () => {
+    mocks.items = [];
+    mocks.held = [{ dto, item: null, seen: true, flagged: true, ahead: false }];
+    mocks.canWrite = true;
+    renderWithIntl(<UnlistedNotice />);
+    expect(screen.getByText(/accepted before and doesn't have open now/)).toBeInTheDocument();
+    expect(screen.queryByText('An item this browser never accepted')).not.toBeInTheDocument();
+    expect(screen.getByText('A Kemlock app that still has it can keep it.')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Delete' }));
+    expect(within(screen.getByRole('dialog')).getByText(/can keep it\. Delete it for everyone/)).toBeInTheDocument();
+  });
+
+  it.each([true, false])('offers no delete for a live item the server does not say it holds (seen: %s)', (seen) => {
+    mocks.items = [];
+    mocks.held = [{ dto, item: null, seen, flagged: false, ahead: false }];
+    mocks.canWrite = true;
+    renderWithIntl(<UnlistedNotice />);
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    expect(screen.getByText(/can seal it again from the space's page/)).toBeInTheDocument();
+  });
+
+  it('offers nothing for what is only newer than the chain read here', () => {
+    mocks.items = [];
+    mocks.held = [{ dto, item: { ...item, held: true }, seen: true, flagged: false, ahead: true }];
+    mocks.canWrite = true;
+    renderWithIntl(<UnlistedNotice />);
+    expect(screen.queryByRole('button', { name: 'Keep' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    expect(screen.getByText(/checked again at the next sync/)).toBeInTheDocument();
   });
 });

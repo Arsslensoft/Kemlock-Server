@@ -108,6 +108,8 @@ export interface HeldRevision {
   verdict: Exclude<WriteVerdict, 'signed' | 'invalid'> | 'older' | 'sibling' | 'held';
   /** An older copy of an item deleted for good, held until the person keeps or deletes it. */
   oldCopy?: boolean;
+  /** Held for a key version ahead of the chain read here: taken in once the chain has it. */
+  ahead?: boolean;
 }
 
 export class VaultStore {
@@ -128,6 +130,8 @@ export class VaultStore {
   readonly floors = new Map<string, Map<string, FloorEntry>>();
   /** Owners whose floor changed since it was last kept. */
   readonly dirtyFloors = new Set<string>();
+  /** Owners whose kept floor couldn't be read: asked again, and not saved over meanwhile. */
+  readonly unreadFloors = new Set<string>();
   /** By item id, the newest revision served that is held aside. */
   readonly held = new Map<string, HeldRevision>();
   /**
@@ -175,6 +179,7 @@ export class VaultStore {
     this.signedOwners.clear();
     this.floors.clear();
     this.dirtyFloors.clear();
+    this.unreadFloors.clear();
     this.held.clear();
     this.unopened.clear();
     this.deletedServed.clear();
@@ -438,23 +443,32 @@ export async function openDto(
   };
 }
 
-/** The signed floor of an owner: from this session, or from the sealed store. A store that can't be read is an empty floor, which only means less is refused. */
+/**
+ * The signed floor of an owner: from this session, or from the sealed store. A store that can't be
+ * read leaves what this session saw, which only means less is refused; it is read again at the next
+ * ask, and nothing is saved over it until it has been.
+ */
 async function floorOf(deps: VaultDeps, store: VaultStore, owner: string): Promise<Map<string, FloorEntry>> {
-  let floor = store.floors.get(owner);
-  if (!floor) {
-    const epoch = store.epoch;
-    let kept: SignedFloor = {};
-    try {
-      kept = (await deps.floors?.load(owner)) ?? {};
-    } catch {
-      kept = {};
-    }
-    floor = new Map(Object.entries(kept));
-    // A store that was reset meanwhile can't be read: that empty floor is not the next session's.
-    if (store.epoch !== epoch) return floor;
-    store.floors.set(owner, floor);
-    if (floor.size > 0) store.signedOwners.add(owner);
+  const known = store.floors.get(owner);
+  if (known && !store.unreadFloors.has(owner)) return known;
+  const epoch = store.epoch;
+  let kept: SignedFloor | undefined;
+  try {
+    kept = (await deps.floors?.load(owner)) ?? {};
+  } catch {
+    kept = undefined;
   }
+  // A store that was reset meanwhile can't be read: that floor is not the next session's.
+  if (store.epoch !== epoch) return new Map(Object.entries(kept ?? {}));
+  const floor = store.floors.get(owner) ?? new Map<string, FloorEntry>();
+  for (const [id, entry] of Object.entries(kept ?? {})) {
+    const seen = floor.get(id);
+    if (!seen || seen.revision < entry.revision) floor.set(id, entry);
+  }
+  store.floors.set(owner, floor);
+  if (kept) store.unreadFloors.delete(owner);
+  else store.unreadFloors.add(owner);
+  if (floor.size > 0) store.signedOwners.add(owner);
   return floor;
 }
 
@@ -464,6 +478,8 @@ async function keepFloors(deps: VaultDeps, store: VaultStore): Promise<void> {
   for (const owner of [...store.dirtyFloors]) {
     // After a reset the floors are gone: saving now would keep an empty one.
     if (store.epoch !== epoch) return;
+    // Not read yet: saving now would put this session's part over all that is kept.
+    if (store.unreadFloors.has(owner)) continue;
     store.dirtyFloors.delete(owner);
     try {
       await deps.floors?.save(owner, Object.fromEntries(store.floors.get(owner) ?? []));
@@ -572,7 +588,7 @@ async function hold(
   floor: Map<string, FloorEntry>,
   dto: ItemDto,
   verdict: HeldRevision['verdict'],
-  oldCopy = false,
+  extra: Pick<HeldRevision, 'oldCopy' | 'ahead'> = {},
 ): Promise<void> {
   const epoch = store.epoch;
   // The server's own holding is no finding about the revision: it is listed in the held items.
@@ -590,7 +606,7 @@ async function hold(
   // At the revision accepted here, only what the server holds back is kept aside: the replacement
   // didn't take the copy this browser did.
   if (!current || dto.revision > current.revision || (verdict === 'held' && dto.revision === current.revision)) {
-    store.held.set(dto.id, { dto, verdict, ...(oldCopy ? { oldCopy } : {}) });
+    store.held.set(dto.id, { dto, verdict, ...extra });
   }
   if (verdict === 'held' && current?.owner === dto.owner && dto.revision >= current.revision) {
     store.items.set(dto.id, { ...current, held: true });
@@ -601,7 +617,8 @@ async function hold(
  * Whether a space's served item is held rather than the item (docs/crypto.md, I4 and "Items"): the
  * server says it holds it, or the verified chain refuses it, under a key since replaced, or new
  * under a marked one. A member taken out still has those keys, so the server's flag is only a hint.
- * `keep` is for the copy already open here at this revision, which stays as it is.
+ * `keep` is for the copy already open here at this revision, which stays as it is; `ahead` holds
+ * what is under a key version the chain read here hasn't reached.
  */
 async function heldByKeys(
   deps: VaultDeps,
@@ -610,7 +627,7 @@ async function heldByKeys(
   floored: FloorEntry | undefined,
   dto: ItemDto,
   current: VaultItem | undefined,
-): Promise<'hold' | 'keep' | undefined> {
+): Promise<'hold' | 'ahead' | 'keep' | undefined> {
   const space = spaceOf(dto.owner);
   if (space === null || dto.deleted) return undefined;
   // An older revision than the one here is not taken in either way.
@@ -619,12 +636,13 @@ async function heldByKeys(
   if (!dto.collectionId) return undefined;
   const collection = await deps.chainCollection?.(space, dto.collectionId);
   if (!collection) return undefined;
-  // A version ahead of the chain read here is not refused for good: it is tried again.
-  if (dto.keyVersion > collection.keyVersion) return undefined;
+  // A version ahead of the chain read here is held too, not refused for good: taken now it would not
+  // open, would empty the item and raise its floor. It is judged again at every sync.
   if (dto.keyVersion === collection.keyVersion) {
     if (!collection.marked || (await acceptedBefore(deps, store, floor, floored, dto))) return undefined;
   }
-  return current?.revision === dto.revision && current.data !== null ? 'keep' : 'hold';
+  if (current?.revision === dto.revision && current.data !== null) return 'keep';
+  return dto.keyVersion > collection.keyVersion ? 'ahead' : 'hold';
 }
 
 /** How far after a deletion was seen something must be written to count as written since. */
@@ -666,6 +684,16 @@ async function oldCopyOfDeleted(deps: VaultDeps, store: VaultStore, dto: ItemDto
  * each party checks"). Nothing already taken in is ever taken away by it.
  */
 async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<void> {
+  const epoch = store.epoch;
+  await judgeServed(deps, store, dto);
+  if (store.epoch !== epoch) return;
+  // The mark on the accepted copy goes with the held revision it stood for, however that one left.
+  const item = store.items.get(dto.id);
+  if (!item?.held || item.owner !== dto.owner || store.held.get(dto.id)?.verdict === 'held') return;
+  store.items.set(dto.id, { ...item, held: false });
+}
+
+async function judgeServed(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<void> {
   // A lock or sign-out resets the store while this waits: nothing is kept after that, not an item
   // that did not open for want of the keys, and not a floor.
   const epoch = store.epoch;
@@ -700,8 +728,8 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
       deps.served?.(dto, false, verdict);
       return;
     }
-    if (held === 'hold') {
-      await hold(deps, store, floor, dto, 'held');
+    if (held === 'hold' || held === 'ahead') {
+      await hold(deps, store, floor, dto, 'held', held === 'ahead' ? { ahead: true } : {});
       return;
     }
   }
@@ -840,7 +868,7 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
       if (kept) floor.set(dto.id, kept);
       else floor.delete(dto.id);
       store.dirtyFloors.add(dto.owner);
-      await hold(deps, store, floor, dto, 'older', true);
+      await hold(deps, store, floor, dto, 'older', { oldCopy: true });
       return;
     }
   }
@@ -1325,6 +1353,22 @@ async function manifestEntry(
   let entries = listed.get(list);
   if (!entries) listed.set(list, (entries = new Map(list.entries.map((entry) => [entry.id, entry]))));
   return entries.get(id);
+}
+
+/**
+ * Pins an item's floor to a revision this browser has just written itself, which the server holds:
+ * after a restore its revisions start again, and what was seen before says nothing of this one.
+ * Only for the caller's own write, or the same body served back.
+ */
+export async function pinFloor(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<void> {
+  const epoch = store.epoch;
+  const hash = await dtoHash(dto);
+  const floor = await floorOf(deps, store, dto.owner);
+  if (store.epoch !== epoch) return;
+  floor.set(dto.id, floorEntry(dto, hash));
+  store.signedOwners.add(dto.owner);
+  store.dirtyFloors.add(dto.owner);
+  await keepFloors(deps, store);
 }
 
 /** Drops what is remembered of an item that is about to be written anew. */

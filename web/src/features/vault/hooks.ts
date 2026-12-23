@@ -291,8 +291,8 @@ async function settleKept(): Promise<void> {
     checkedEpoch = vaultStore.epoch;
     await manifestKeeper.verify(true);
   }
-  const { ready } = restoreEnv();
-  await dropConfirmed({ account, outbox, store: vaultStore, ...confirmedBy(manifestKeeper, ready) });
+  const { ready, list } = restoreEnv();
+  await dropConfirmed({ account, outbox, store: vaultStore, list, ...confirmedBy(manifestKeeper, ready) });
 }
 
 /** Sends what was put by, then has the signed lists made anew. */

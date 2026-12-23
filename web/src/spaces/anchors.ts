@@ -488,7 +488,8 @@ export function indexedDbStores(
         return 'stale';
       }
     }
-    await put(ANCHORS, key, '1');
+    // Where nothing can be written what is kept is still read: the canary is made another time.
+    await put(ANCHORS, key, '1').catch(() => undefined);
     return 'ok';
   }
   /** The text kept under a key, opened; undefined when nothing is kept, or the keys changed. */

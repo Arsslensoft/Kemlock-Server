@@ -5,6 +5,7 @@
 //
 // Only what opens here under its own id, revision, kind and owner is offered, and never what a
 // signed list says is older or deleted (the keeper answers that). No React in here.
+import type { ServedItemDto } from '@/api/spaces';
 import type { ItemDto } from '@/api/types';
 import { inBatches, writeBytes } from '@/import/batches';
 import { encodeB64 } from '@/lib/b64url';
@@ -199,16 +200,33 @@ export async function confirmDeletion(
   store.held.delete(dto.id);
 }
 
+export interface HeldFound extends UnsignedDeletion {
+  /** This browser accepted a signed copy of the item before, whether or not it still has it. */
+  seen: boolean;
+  /** The server itself says it holds it back. */
+  flagged: boolean;
+  /** Under a key version the chain read here hasn't reached: it is judged again at the next sync. */
+  ahead: boolean;
+}
+
 /**
  * The items a space's server holds back, or its keys refuse (vault.ts), each with the copy accepted
- * before, null where this browser has none. Settled by the person: `keepHeld` or `confirmDeletion`.
+ * before, null where this browser has none open (after a reload, say). Settled by the person:
+ * `keepHeld` or `confirmDeletion`.
  */
-export function findHeld(store: VaultStore): UnsignedDeletion[] {
-  const out: UnsignedDeletion[] = [];
-  for (const { dto, verdict } of store.held.values()) {
+export function findHeld(store: VaultStore): HeldFound[] {
+  const out: HeldFound[] = [];
+  for (const { dto, verdict, ahead } of store.held.values()) {
     if (verdict !== 'held') continue;
     const item = store.items.get(dto.id);
-    out.push({ dto, item: item?.owner === dto.owner && item.data !== null ? item : null });
+    const floored = store.floors.get(dto.owner)?.get(dto.id);
+    out.push({
+      dto,
+      item: item?.owner === dto.owner && item.data !== null ? item : null,
+      seen: floored !== undefined && !floored.placeOnly && !floored.deleted,
+      flagged: (dto as ServedItemDto).held === true,
+      ahead: ahead === true,
+    });
   }
   return out;
 }

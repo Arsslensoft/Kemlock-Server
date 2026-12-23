@@ -19,6 +19,7 @@ import { claimTabKey, keepTabKeyAlive, purgeClosedTabKeys } from '@/app/tabKey';
 import { vaultCrypto } from '@/crypto-port';
 import { I18nProvider } from '@/i18n';
 import { installImportWorker } from '@/import/install';
+import { decodeB64 } from '@/lib/b64url';
 import { localReady, resealAgain, setKeyWatch, setResealFinisher } from '@/local/gate';
 import { resealJournal } from '@/local/resealJournal';
 import './styles/index.css';
@@ -53,8 +54,13 @@ setResealFinisher(async (account) => (await import('@/local/finishReseal')).fini
 // A tab left with the keys from before a replacement locks, and touches nothing kept (`local/gate.ts`).
 setKeyWatch({
   held: () => vaultCrypto.ownKeyVersion(),
-  marked: (account) => resealJournal.version(account),
-  mark: (account, version) => resealJournal.setVersion(account, version),
+  identify: () => vaultCrypto.ownFingerprint(),
+  served: async () => {
+    const keys = await api.accountKeys();
+    return { version: keys.keyVersion, id: await vaultCrypto.fingerprint(decodeB64(keys.publicBundle)) };
+  },
+  marked: (account) => resealJournal.marked(account),
+  mark: (account, keys) => resealJournal.setMarked(account, keys),
   behind: () => {
     if (session.getState().status !== 'unlocked') return;
     const next = router.state.location.href;

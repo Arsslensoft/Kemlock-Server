@@ -151,11 +151,10 @@ export async function answerStep(api: StepApi, challenge: string, code: string, 
   try {
     return await call({ challenge, code });
   } catch (error) {
-    // Not a wrong password: the challenge stands, and another code may be typed. An older server
-    // says it with its plain 401; any other 401 is not about the code, and another won't help.
-    if (isApiError(error) && (error.slug === 'code-wrong' || (error.status === 401 && error.slug === 'unauthorized'))) {
-      throw new WrongCodeError();
-    }
+    // Not a wrong password: the challenge stands, and another code may be typed. Any other refusal,
+    // a plain 401 among them, is not about the code, and another won't help: the step is over, as for
+    // an authenticator code.
+    if (isApiError(error, 'code-wrong')) throw new WrongCodeError();
     throw error;
   }
 }

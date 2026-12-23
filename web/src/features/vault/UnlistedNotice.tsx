@@ -8,7 +8,7 @@ import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import { HeldContent, hasHidden } from './HeldContent';
 import { useCanWrite, useHeldItems, useOldCopies, useUnlisted, useUnsignedDeletions } from './hooks';
-import type { UnsignedDeletion } from './repair';
+import type { HeldFound, UnsignedDeletion } from './repair';
 import { type VaultItem, itemName, vaultStore } from './vault';
 
 /** The most names a notice lists. */
@@ -85,14 +85,24 @@ export function DeletionsNoticeView({
 
 /**
  * The items held back (vault.ts): keep writes the copy accepted before under the current key, delete
- * removes the item for everyone. Nothing held is opened here.
+ * removes the item for everyone. Nothing held is opened here. Delete is never the only way out of
+ * what the server doesn't say it holds: that is sealed again, or kept by an app.
  */
 function HeldItems() {
   const t = useT();
   const canWrite = useCanWrite();
   const { items, keep, remove } = useHeldItems();
-  const [deleting, setDeleting] = useState<UnsignedDeletion | null>(null);
+  const [deleting, setDeleting] = useState<HeldFound | null>(null);
   if (items.length === 0) return null;
+  const nameOf = (held: HeldFound) =>
+    held.item ? itemName(held.item) : t(held.seen ? 'repair.held.notOpen' : 'repair.held.unknown');
+  /** What a row without the usual two buttons says instead. */
+  const advice = (held: HeldFound) => {
+    if (held.ahead) return 'repair.held.newer';
+    if (held.item) return undefined;
+    if (!held.flagged) return 'repair.held.notFlagged';
+    return held.seen ? 'repair.held.appCanKeep' : undefined;
+  };
   const failure = keep.error ?? remove.error;
   const described = failure ? describeError(failure) : undefined;
   const busy = keep.isPending || remove.isPending;
@@ -106,19 +116,21 @@ function HeldItems() {
           const writable =
             !held.item?.readOnlyKey &&
             canWrite({ owner: held.dto.owner, collectionId: held.item?.collectionId ?? held.dto.collectionId } as VaultItem);
+          const note = advice(held);
           return (
             <li key={held.dto.id}>
-              {held.item ? itemName(held.item) : t('repair.held.unknown')}{' '}
-              {held.item && writable ? (
+              {nameOf(held)}{' '}
+              {held.item && writable && !held.ahead ? (
                 <Button size="small" isDisabled={busy} onPress={() => keep.mutate(held)}>
                   {t('repair.deleted.keep')}
                 </Button>
               ) : null}{' '}
-              {writable ? (
+              {writable && !held.ahead && (held.item || held.flagged) ? (
                 <Button size="small" isDisabled={busy} onPress={() => setDeleting(held)}>
                   {t('repair.deleted.delete')}
                 </Button>
               ) : null}
+              {note ? <p className="hint">{t(note)}</p> : null}
             </li>
           );
         })}
@@ -129,12 +141,12 @@ function HeldItems() {
         onOpenChange={(open) => {
           if (!open) setDeleting(null);
         }}
-        title={deleting?.item ? itemName(deleting.item) : t('repair.held.unknown')}
+        title={deleting ? nameOf(deleting) : ''}
         confirmLabel={t('repair.deleted.delete')}
         pending={remove.isPending}
         onConfirm={() => deleting && remove.mutate(deleting, { onSuccess: () => setDeleting(null) })}
       >
-        <p>{t('repair.held.deleteConfirm')}</p>
+        <p>{t(deleting?.seen && !deleting.item ? 'repair.held.deleteSeen' : 'repair.held.deleteConfirm')}</p>
       </ConfirmDialog>
     </Notice>
   );

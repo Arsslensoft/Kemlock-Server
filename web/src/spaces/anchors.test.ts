@@ -387,8 +387,8 @@ describe('a tab left with the keys from before a replacement', () => {
       const behind = vi.fn();
       gate.setKeyWatch({
         held: async () => worker.epoch,
-        marked: (account) => browser.version(account),
-        mark: (account, next) => browser.setVersion(account, next),
+        marked: (account) => browser.marked(account),
+        mark: (account, keys) => browser.setMarked(account, keys),
         behind,
       });
       await gate.localReady(A);

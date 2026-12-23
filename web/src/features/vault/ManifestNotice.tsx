@@ -12,6 +12,7 @@ import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import { acceptRestored, useKept, useVault } from './hooks';
+import { isHiddenKind } from './kinds';
 import { restoreStorage } from './restore';
 import type { Unsent } from './restoreOutbox';
 import { itemName, vaultStore } from './vault';
@@ -112,13 +113,24 @@ export function ManifestNoticeView({
   );
 }
 
-const KEPT: Record<'differs' | 'gone' | 'refused' | 'waiting' | 'toDelete', MessageId> = {
+const KEPT: Record<'differs' | 'newer' | 'gone' | 'refused' | 'unlisted' | 'waiting' | 'toDelete', MessageId> = {
   differs: 'manifest.restore.differs',
+  newer: 'manifest.restore.listedNewer',
+  unlisted: 'manifest.restore.unlisted',
   gone: 'manifest.restore.gone',
   refused: 'manifest.restore.refused',
   waiting: 'manifest.restore.waiting',
   toDelete: 'manifest.restore.toDelete',
 };
+
+const putByName = (item: Unsent) =>
+  itemName({ ...item, format: 'kem1', keyVersion: 1, opened: true, sizes: { ciphertext: 0, itemKey: 0 } });
+
+/** Whether a copy can be kept as a new item: Kemlock's own items are not. */
+const copyable = (item: Unsent) => Boolean(item.differs) && !isHiddenKind(item.kind);
+
+/** Why a copy that differs isn't sent. */
+const differing = (item: Unsent) => (item.newerListed ? 'newer' : 'differs');
 
 /**
  * Copies this browser holds that the server lacks or has older, with no restore accepted here: sent
@@ -143,11 +155,10 @@ export function OfferedNoticeView({
 }) {
   const t = useT();
   if (items.length === 0) return null;
-  const name = (item: Unsent) =>
-    itemName({ ...item, format: 'kem1', keyVersion: 1, opened: true, sizes: { ciphertext: 0, itemKey: 0 } });
+  const name = (item: Unsent) => (isHiddenKind(item.kind) ? t('manifest.restore.ownData') : putByName(item));
   // Why one was not sent, once that was tried.
   const line = (item: Unsent) => {
-    const state = item.gone ? 'gone' : item.differs ? 'differs' : item.refused ? 'refused' : undefined;
+    const state = item.gone ? 'gone' : item.differs ? differing(item) : item.refused ? 'refused' : undefined;
     return state ? t(KEPT[state], { name: name(item) }) : name(item);
   };
   const list = (entries: Unsent[]) => (
@@ -178,7 +189,7 @@ export function OfferedNoticeView({
         <Button size="small" isDisabled={busy} onPress={onSend}>
           {t('manifest.restore.send')}
         </Button>
-        {items.some((item) => item.differs) ? (
+        {items.some(copyable) ? (
           <Button size="small" isDisabled={busy} onPress={onCopy}>
             {t('manifest.restore.copy')}
           </Button>
@@ -236,9 +247,18 @@ export function KeptNoticeView({
   const t = useT();
   if (items.length === 0) return null;
   const state = (item: Unsent) =>
-    item.gone ? 'gone' : item.differs ? 'differs' : item.refused ? 'refused' : item.deleted ? 'toDelete' : 'waiting';
-  const name = (item: Unsent) =>
-    itemName({ ...item, format: 'kem1', keyVersion: 1, opened: true, sizes: { ciphertext: 0, itemKey: 0 } });
+    item.gone
+      ? 'gone'
+      : item.differs
+        ? differing(item)
+        : item.refused
+          ? 'refused'
+          : item.unlisted
+            ? 'unlisted'
+            : item.deleted
+              ? 'toDelete'
+              : 'waiting';
+  const name = (item: Unsent) => (isHiddenKind(item.kind) ? t('manifest.restore.ownData') : putByName(item));
   const asked = items.filter((item) => item.ask && item.deleted);
   const old = items.filter((item) => item.ask && !item.deleted);
   const rest = items.filter((item) => !item.ask);
@@ -291,7 +311,7 @@ export function KeptNoticeView({
         <Button size="small" isDisabled={busy} onPress={onRetry}>
           {t('manifest.restore.retry')}
         </Button>
-        {items.some((item) => item.differs) ? (
+        {items.some(copyable) ? (
           <Button size="small" isDisabled={busy} onPress={onCopy}>
             {t('manifest.restore.copy')}
           </Button>

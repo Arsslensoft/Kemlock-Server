@@ -2,6 +2,7 @@
 // manifest keeper: another device accepted the restore first and left an item as the backup had it.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ManifestDto, PutManifestBody } from '@/api/manifests';
+import { NetworkError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import { encodeB64, fromUtf8, utf8 } from '@/lib/b64url';
 import { TOMBSTONE_HASH, type ManifestEntry, ciphertextHash, encodeManifest } from '@/manifest/format';
@@ -11,7 +12,7 @@ import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
 import { type RestoreEnv, dropConfirmed, putBy, restoreOffered, sendOffered } from './restore';
 import { createOutboxStore } from './restoreOutbox';
 import { confirmedBy } from './restoreWiring';
-import { type VaultItem, VaultStore } from './vault';
+import { type VaultDeps, type VaultItem, VaultStore, syncVault } from './vault';
 
 const ACCOUNT = '99999999-9999-4999-8999-999999999999';
 const OWNER = `user:${ACCOUNT}`;
@@ -184,7 +185,7 @@ describe('copies put by, beside a finding that stays', () => {
 });
 
 describe('sending what was offered', () => {
-  it('sends those copies alone, and lets go of nothing the server is held to', async () => {
+  it('sends those copies alone, and lets go of nothing else the server is held to', async () => {
     const run = await setup();
     await run.check();
     const record = await run.record();
@@ -193,10 +194,13 @@ describe('sending what was offered', () => {
 
     expect(result.sent).toBe(1);
     expect(run.puts).toEqual([NEWER]);
-    // No restore: nothing read again or taken as the base, no floor or record let go of.
+    // No restore: nothing read again or taken as the base, no record let go of, and only the floor
+    // of what was written is moved, to that very revision.
     expect(run.accept).not.toHaveBeenCalled();
     expect(run.readAgain).not.toHaveBeenCalled();
-    expect(run.saveFloor).not.toHaveBeenCalled();
+    expect(run.saveFloor).toHaveBeenCalledExactlyOnceWith(OWNER, {
+      [NEWER]: { revision: 1, hash: expect.any(String), deleted: false },
+    });
     expect(await run.record()).toEqual(record);
     expect(run.keeper.getWarning().items.map((one) => one.verdict)).toEqual(['resurrected']);
     expect(restoreOffered.get()).toEqual([]);
@@ -215,5 +219,125 @@ describe('sending what was offered', () => {
     expect(restoreOffered.get()).toMatchObject([{ id: SAME, differs: true }]);
     await run.check();
     expect(restoreOffered.get()).toMatchObject([{ id: SAME, differs: true }]);
+  });
+});
+
+/** As the page syncs: one page of what the server holds, every write of it signed. */
+async function syncAgain(run: Awaited<ReturnType<typeof setup>>, served: ItemDto[]): Promise<void> {
+  const deps: VaultDeps = {
+    ...run.env.deps,
+    api: {
+      ...run.env.deps.api,
+      sync: async () => ({ notModified: false, page: { items: served, cursor: 'd', more: false } }),
+    },
+    writes: { beginSync: () => undefined, verdict: async () => 'signed' },
+  };
+  await syncVault(deps, run.store);
+}
+
+describe('what Send writes below what this browser saw before', () => {
+  it('is taken in by the next sync, and nothing older than it is', async () => {
+    const run = await setup();
+    await run.check();
+    const put: ItemDto[] = [];
+    const real = run.env.deps.api.putItem;
+    run.env.deps.api.putItem = async (one, condition) => {
+      put.push(one);
+      return real(one, condition);
+    };
+
+    await sendOffered(run.env, restoreOffered.get());
+    await syncAgain(run, put);
+
+    expect(run.store.items.get(NEWER)).toMatchObject({ revision: 1, data: { name: NEWER } });
+    expect(run.store.held.has(NEWER)).toBe(false);
+    expect(run.store.floors.get(OWNER)?.get(NEWER)?.revision).toBe(1);
+  });
+
+  it('is not written where the signed list names a higher revision', async () => {
+    const run = await setup();
+    await run.check();
+    const named = [await entry(NEWER, 7)];
+    run.env.list = async () => named;
+
+    await sendOffered(run.env, restoreOffered.get());
+
+    expect(run.puts).toEqual([]);
+    expect(run.saveFloor).not.toHaveBeenCalled();
+    expect(restoreOffered.get()).toMatchObject([{ id: NEWER, differs: true, newerListed: true }]);
+    expect(await run.left()).toContain(NEWER);
+  });
+
+  it('is not written while the signed list is refused', async () => {
+    const run = await setup();
+    await run.check();
+    run.env.list = async () => null;
+
+    await sendOffered(run.env, restoreOffered.get());
+
+    expect(run.puts).toEqual([]);
+    expect(await run.left()).toContain(NEWER);
+  });
+
+  it('stays put by until a stored list names it', async () => {
+    const run = await setup();
+    await run.check();
+    let named: ManifestEntry[] = [];
+    run.env.list = async () => named;
+    const publish = vi.fn(async () => undefined);
+    run.env.publish = publish;
+    const settle = () =>
+      dropConfirmed({
+        account: ACCOUNT,
+        outbox: run.outbox,
+        store: run.store,
+        list: run.env.list,
+        ...confirmedBy(run.keeper, async () => true),
+      });
+
+    await sendOffered(run.env, restoreOffered.get());
+    expect(publish).toHaveBeenCalledWith(OWNER);
+    await settle();
+    expect(await run.left()).toContain(NEWER);
+    expect(restoreOffered.get()).toEqual([]);
+
+    named = [await entry(NEWER, 1)];
+    await settle();
+    expect(await run.left()).not.toContain(NEWER);
+  });
+
+  it('is not written again over what was written since', async () => {
+    const run = await setup();
+    await run.check();
+    run.env.list = async () => [];
+    await sendOffered(run.env, restoreOffered.get());
+    run.store.items.set(NEWER, { ...item(NEWER, 2), data: { name: 'written since' } });
+
+    const kept = (await run.outbox.load(ACCOUNT))?.items.filter((one) => one.id === NEWER) ?? [];
+    await sendOffered(run.env, kept);
+
+    expect(run.puts).toEqual([NEWER]);
+    expect(restoreOffered.get()).toMatchObject([{ id: NEWER, differs: true }]);
+  });
+
+  it('is taken as written when the answer was lost', async () => {
+    const run = await setup();
+    await run.check();
+    const landed: ItemDto[] = [];
+    run.env.deps.api.putItem = async (one) => {
+      landed.push(one);
+      throw new NetworkError('offline');
+    };
+    await sendOffered(run.env, restoreOffered.get());
+    await syncAgain(run, landed);
+    // The floor of before holds it back.
+    expect(run.store.held.get(NEWER)?.verdict).toBe('older');
+
+    await sendOffered(run.env, restoreOffered.get());
+
+    expect(landed).toHaveLength(1);
+    expect(run.store.items.get(NEWER)).toMatchObject({ revision: 1, data: { name: NEWER } });
+    expect(run.store.held.has(NEWER)).toBe(false);
+    expect(await run.left()).not.toContain(NEWER);
   });
 });

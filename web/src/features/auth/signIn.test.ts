@@ -160,7 +160,7 @@ describe('password sign-in', () => {
     await expect(signIn.secondStep('123456')).rejects.toThrow('no sign-in waiting');
   });
 
-  it('takes only a wrong code, or an older server’s plain 401, as a code to type again', async () => {
+  it('takes only a wrong code as a code to type again, not a plain 401', async () => {
     const refused = (slug: string) =>
       new ApiError(401, { type: `urn:kemlock:problem:${slug}`, title: 'no', status: 401 });
     for (const kind of ['email', 'recovery'] as const) {
@@ -170,7 +170,7 @@ describe('password sign-in', () => {
         return answerStep(api, 'chal', '000000', kind).catch((error: unknown) => error);
       };
       expect(await answer('code-wrong')).toBeInstanceOf(WrongCodeError);
-      expect(await answer('unauthorized')).toBeInstanceOf(WrongCodeError);
+      expect(await answer('unauthorized')).toMatchObject({ slug: 'unauthorized' });
       expect(await answer('session-ended')).toMatchObject({ slug: 'session-ended' });
     }
   });

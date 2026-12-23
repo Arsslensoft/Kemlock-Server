@@ -114,14 +114,16 @@ describe.each([
     expect(store.held.get(ITEM)?.verdict).toBe('held');
   });
 
-  it('shows nothing of itself to a browser that never accepted a copy, which can delete it', async () => {
+  it('shows nothing of itself to a browser that never accepted a copy', async () => {
     const { store, deps, sync, puts, verdicts } = setup();
     verdicts.set(2, 'former');
     await sync(await lateWrite(flagged));
 
     expect(store.items.has(ITEM)).toBe(false);
     const [held] = findHeld(store);
-    expect(held).toMatchObject({ item: null, dto: { revision: 2 } });
+    expect(held).toMatchObject({ item: null, seen: false, flagged, dto: { revision: 2 } });
+    // Deleting it is offered only where the server says it holds it (UnlistedNotice).
+    if (!flagged) return;
     await confirmDeletion(deps, store, held!);
     expect(puts[0]).toMatchObject({ id: ITEM, deleted: true, revision: 3 });
     expect(findHeld(store)).toEqual([]);
@@ -152,6 +154,51 @@ describe('a held item', () => {
     await sync();
     expect(findHeld(store)).toHaveLength(1);
   });
+
+  it('still says after a reload that this browser accepted it', async () => {
+    const { store, deps, sync } = setup();
+    await sync(await sealed(1, 'ours'));
+    // As after a reload: nothing in memory, the floor read again from the sealed store.
+    const floors = Object.fromEntries(store.floors.get(OWNER)!);
+    const reloaded = new VaultStore();
+    const kept = { ...deps, floors: { load: async () => floors, save: async () => undefined } };
+    const late = await lateWrite(false);
+    const api = { ...deps.api, sync: async () => ({ notModified: false as const, page: { items: [late], cursor: 'c', more: false } }) };
+    await syncVault({ ...kept, api }, reloaded);
+    expect(findHeld(reloaded)).toMatchObject([{ item: null, seen: true, flagged: false, ahead: false }]);
+  });
+
+  it('is what a revision under a key version ahead of the chain is, until the chain has it', async () => {
+    const { store, sync, chain } = setup();
+    await sync(await sealed(1, 'ours'));
+    // The chain read here is behind the revision served.
+    chain.keyVersion = CURRENT - 1;
+    await sync(await sealed(2, 'newer'));
+    expect(store.items.get(ITEM)).toMatchObject({ revision: 1, held: true, data: { name: 'ours' } });
+    expect(store.floors.get(OWNER)?.get(ITEM)?.revision).toBe(1);
+    expect(findHeld(store)[0]).toMatchObject({ ahead: true, flagged: false, seen: true });
+
+    chain.keyVersion = CURRENT;
+    await sync();
+    expect(store.items.get(ITEM)).toMatchObject({ revision: 2, data: { name: 'newer' } });
+    expect(store.items.get(ITEM)?.held).toBeFalsy();
+    expect(findHeld(store)).toEqual([]);
+  });
+
+  it.each(['signed', 'former', 'unknown'] as const)(
+    'loses its mark with the held revision when that is served without the flag (%s)',
+    async (verdict) => {
+      const { store, sync, verdicts } = setup();
+      const copy = await sealed(1, 'ours');
+      await sync(copy);
+      await sync({ ...copy, held: true } as ItemDto);
+      verdicts.set(1, verdict);
+      await sync(verdict === 'signed' ? { ...copy, keyVersion: 1 } : copy);
+      expect(store.items.get(ITEM)).toMatchObject({ revision: 1, data: { name: 'ours' } });
+      expect(store.items.get(ITEM)?.held).toBeFalsy();
+      expect(findHeld(store)).toEqual([]);
+    },
+  );
 
   it('keeps the open copy when the same revision is served under a replaced key, unflagged', async () => {
     const { store, sync } = setup();
