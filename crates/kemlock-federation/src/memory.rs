@@ -181,6 +181,8 @@ struct Extras {
     edits: HashMap<(Owner, UserId, kemlock_domain::spaces::CollectionId), Option<bool>>,
     /// The account copies applied: the home that signed and the user.
     accounts_applied: Vec<(ServerId, UserId)>,
+    /// The vaults whose home records can't be read, as a corrupt row leaves them.
+    unreadable: HashSet<Owner>,
     /// The accounts that live here, for `member_account`.
     accounts_held: HashMap<UserId, crate::members::MemberAccount>,
     /// What `account_standing` answers, where a test says: absent means nothing is held.
@@ -320,6 +322,11 @@ impl MemoryStore {
 
     fn extras(&self) -> MutexGuard<'_, Extras> {
         self.extras.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Makes reading `vault`'s home records fail.
+    pub fn set_unreadable(&self, vault: Owner) {
+        self.extras().unreadable.insert(vault);
     }
 
     /// Sets what the home's store would read of a space, for publishing.
@@ -617,6 +624,9 @@ impl VaultRepo for MemoryStore {
         after: u64,
         limit: u32,
     ) -> Result<Vec<StoredHomeRecord>, StoreError> {
+        if self.extras().unreadable.contains(&vault) {
+            return Err(StoreError::Backend("a record can't be read".to_owned()));
+        }
         let st = self.lock();
         let mut out: Vec<StoredHomeRecord> = st
             .home_records
@@ -1259,6 +1269,17 @@ impl crate::extra::MemberStore for MemoryStore {
         &self,
         _vault: Owner,
         home: ServerId,
+        account: &crate::members::MemberAccount,
+    ) -> Result<crate::extra::MemberApply, StoreError> {
+        self.extras().accounts_applied.push((home, account.id));
+        Ok(crate::extra::MemberApply::Applied)
+    }
+
+    async fn apply_inherited_account(
+        &self,
+        _vault: Owner,
+        home: ServerId,
+        _origin: ServerId,
         account: &crate::members::MemberAccount,
     ) -> Result<crate::extra::MemberApply, StoreError> {
         self.extras().accounts_applied.push((home, account.id));

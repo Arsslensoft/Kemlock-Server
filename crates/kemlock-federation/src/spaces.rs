@@ -30,6 +30,7 @@
 //! now).
 
 use crate::cbor::{Fields, Value};
+use crate::consent::about_member;
 use crate::error::{FedError, Result};
 use crate::publish::{GONE_KEY, Publisher, whole_records};
 use crate::replicate::{FedStore, Replica};
@@ -866,30 +867,27 @@ impl<S: FedStore> Replica<S> {
 
     /// Applies the latest `member-account` home record stored for `user` in `vault` again.
     async fn reapply_member_account(&self, vault: Owner, user: UserId) {
-        let Ok(records) = self.store.home_records(vault, 0, u32::MAX).await else {
+        let (Ok(Some(settings)), Ok(records)) = (
+            self.store.get_vault(vault).await,
+            self.store.home_records(vault, 0, u32::MAX).await,
+        ) else {
             return;
         };
-        let key = user.0.as_bytes().to_vec();
-        let mut account = None;
-        let mut signed_out = Vec::new();
-        // In index order, so the last account record is the newest.
-        for record in whole_records(&records) {
-            if crate::publish::entity_key(&record.payload).as_deref() != Some(key.as_slice()) {
-                continue;
-            }
-            match record.kind.as_str() {
-                crate::members::KIND | crate::members::HEIR_KIND => account = Some(record),
-                crate::members::SIGNED_OUT_KIND => signed_out.push(record),
-                _ => {}
-            }
-        }
+        let key = user.0.as_bytes();
+        let records = whole_records(&records);
+        let (account, signed_out) = about_member(
+            records.iter().filter(|record| {
+                crate::publish::entity_key(&record.payload).as_deref() == Some(key.as_slice())
+            }),
+            settings.home,
+        );
         // The sign-outs go on both sides of the account: before, so a removal is recorded while
         // the device is still listed, and after, so no older list brings a device back.
         for record in &signed_out {
             self.apply_signed_out_record(record).await;
         }
         if let Some(record) = account {
-            self.apply_member_record(&record).await;
+            self.apply_member_record(record).await;
         }
         for record in &signed_out {
             self.apply_signed_out_record(record).await;
