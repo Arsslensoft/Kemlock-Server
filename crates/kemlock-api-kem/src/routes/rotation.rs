@@ -18,6 +18,7 @@ use super::devices::token_response;
 use super::profile::{account_of, other_devices, proof_needed, record};
 use super::reauth::reauthenticate;
 use super::two_step::{nonce_header, require_proof_via_api};
+use super::contract::ManifestRequest;
 use super::view::MaybeView;
 use crate::dto::{FreshProof, TokenResponse, decode};
 use crate::extract::{Authed, BatchBody, Body};
@@ -33,7 +34,7 @@ use kemlock_app::b64url;
 use kemlock_app::devices::KeyCopyRepo;
 use kemlock_app::ports::{TokenSigner, UserRepo};
 use kemlock_app::rotation::{
-    InstallRequest, Plan, Rotation, RotationError, RotationStore, StagedItem,
+    InstallRequest, Plan, Rotation, RotationError, RotationManifest, RotationStore, StagedItem,
 };
 use kemlock_domain::sends::SendId;
 use kemlock_domain::unlock::{GrantId, KeyProtection};
@@ -384,6 +385,10 @@ pub(crate) struct InstallRequestDto {
     /// The client moves the account's spaces to the new keys itself.
     #[serde(default)]
     spaces_handled: bool,
+    /// The signed manifest of the account's own vault as the install leaves it, in the form
+    /// `PUT /manifests/{owner}` takes, signed by the new keys: stored in the same transaction.
+    #[serde(default)]
+    manifest: Option<ManifestRequest>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -491,6 +496,13 @@ impl InstallRequestDto {
                 })
                 .collect::<Result<_, Problem>>()?,
             spaces_handled: self.spaces_handled,
+            manifest: match &self.manifest {
+                Some(sent) => Some(RotationManifest {
+                    bytes: decode("manifest.manifest", &sent.manifest)?,
+                    signature: decode("manifest.signature", &sent.signature)?,
+                }),
+                None => None,
+            },
         })
     }
 }
@@ -758,7 +770,7 @@ async fn handle_install<S, P, K, R>(
     Extension(repos): Extension<Arc<Repos<R>>>,
     authed: Authed,
     view: MaybeView,
-    body: Body,
+    BatchBody(body): BatchBody,
 ) -> Result<Json<RotatedDto>, Problem>
 where
     S: Store + KeyCopyRepo,
@@ -922,6 +934,7 @@ fn doc_previous_keys() {}
         StagedItemDto,
         StagedDto,
         InstallRequestDto,
+        ManifestRequest,
         KitDto,
         DeviceCopyDto,
         PasskeyWrapDto,

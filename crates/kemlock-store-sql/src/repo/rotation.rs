@@ -9,6 +9,7 @@
 //! their change ids, their tags cleared and the same checks as any write.
 
 use super::items::{lock_meta, signed_only_in, write_in};
+use super::manifests;
 use crate::convert::utc;
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
@@ -725,6 +726,16 @@ impl SqlStore {
                 .exec(txn)
                 .await,
             )?;
+        }
+
+        // The manifest of what the install wrote, signed by the new keys: the stored one is signed
+        // by the old, which no device that signs in from now on would accept.
+        if let Some(manifest) = &install.manifest
+            && !manifests::follow_in(txn, manifest).await?
+        {
+            return Err(RotationError::Incomplete(
+                "manifest: its counter does not follow the stored one".to_owned(),
+            ));
         }
 
         // The staged rows have done their work.

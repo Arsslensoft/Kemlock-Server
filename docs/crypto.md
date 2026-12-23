@@ -384,7 +384,7 @@ version after `N`, at most `2^32 - 1`; nothing else is accepted):
 | The emergency-access boxes | A new `"emergency-access"` box of `R′` to each contact's **current** bundle. A grant the client does not re-seal returns to `accepted` with no box, and the grantor confirms it again |
 | The space recovery boxes ("Using the state") | A new `"account-recovery"` box of `R′` per enrolment, to the chain's current recovery key, with the same `keySeq`. One not re-sealed is deleted; the member enrols again |
 | The duplicate tags ("Duplicate tags") | Deleted with the rewrite of the items: they are `HMAC` under a key of the user key |
-| The signed manifest ("Signed manifest") | Not part of the install: the revisions and hashes change, and the old signature was made by the old `sig1` key. The rotating client signs a new one with the new key at a counter above the stored one, and `PUT`s it as soon as the install is done |
+| The signed manifest ("Signed manifest") | The revisions and hashes change, and the old signature was made by the old `sig1` key, so the rotating client signs a new one with the new key at a counter above the stored one and sends it with the install (`manifest`), which stores it in the same transaction. An install without one leaves the old manifest, and the client `PUT`s the new one as soon as the install is done |
 
 Not touched, because they do not come from the root key: the master password, its OPAQUE record and
 KDF settings; the second step; passkeys as credentials; the space and collection keys (their
@@ -467,7 +467,8 @@ POST /kem/v1/account/rotation
   "emergency": [{"id", "sealedKey"}], "dropEmergency": [id],
   "recovery": [{"space", "keySeq", "box"}], "dropRecovery": [space],
   "sends": [{"id", "sealedKey", "meta"}],
-  "spacesHandled": bool }
+  "spacesHandled": bool,
+  "manifest"?: {"manifest", "signature"} }           as for PUT /manifests/{owner}
 ```
 
 `GET /kem/v1/account/rotation` answers what the server holds that the install must cover, so the
@@ -654,7 +655,10 @@ opens the vault with the new keys can finish the spaces: it opens `sealedPreviou
   signed-owner memory): they are sealed under a child of the user key, so none opens after a
   rotation. A client that did not rotate and finds them unreadable treats them as lost, not as
   damaged: it asks again (first contact), and does not trust or refuse on what it cannot read.
-- After the install, sign and `PUT` a new manifest, show the new Recovery Kit once, make the
+- Sign the manifest of what the install writes and send it in the install as `manifest`: the server
+  checks it under the new bundle and refuses the whole install (`409 rotation-incomplete`) when its
+  counter does not follow the stored one. A client that cannot signs and `PUT`s one after it.
+- After the install, show the new Recovery Kit once, make the
   device's trusted-device copy, delete the key and local data of version `N` it still holds, and
   do the spaces' part before it forgets the old keys.
 - A device that was not the one rotating treats a `keyVersion` it did not hold, on its next
