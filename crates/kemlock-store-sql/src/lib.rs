@@ -36,10 +36,12 @@ pub use bind_secrets::BindReport;
 pub use connect::{SqliteSync, StoreOptions};
 pub use fanout::{Dialect, NUDGE_CHANNEL, NudgeListener};
 pub use migrate::{
-    check_database, pending_migrations, pre_migration_path, settings_without_migrating,
+    check_database, pending_migrations, pre_migration_path, put_setting_without_migrating,
+    settings_without_migrating,
 };
 #[doc(hidden)]
 pub use owner_lock::AccountHold;
+pub use repo::shared_files::forget_shared_files;
 pub use request_ip::{request_ip, with_request_ip};
 pub use restore_mark::mark_restored_at;
 pub use store::SqlStore;

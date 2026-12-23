@@ -136,17 +136,10 @@ async fn a_registered_server_starts_with_the_relay_that_issued_its_key() {
     use kemlock_app::push::{PushInstallation, PushRepo};
     let dir = TempDir::new("relay-kept");
     let store = memory_store().await;
-    store
-        .put_setting("setting.kemlock_push_relay_url", "https://own.example.org")
-        .await
-        .expect("saved in the console");
-    store
-        .set_installation(&PushInstallation {
-            id: "inst-1".to_owned(),
-            sealed_key: vec![1, 2, 3],
-        })
-        .await
-        .expect("registered");
+    let registered = PushInstallation {
+        id: "inst-1".to_owned(),
+        sealed_key: vec![1, 2, 3],
+    };
     let relay = |store: &SqlStore| {
         let store = store.clone();
         let data = dir.0.clone();
@@ -162,18 +155,37 @@ async fn a_registered_server_starts_with_the_relay_that_issued_its_key() {
                 .relay_url
         }
     };
+    let save = |url: &'static str| store.put_setting("setting.kemlock_push_relay_url", url);
 
-    // Registered before the address was recorded: the one saved in the console, not the default.
-    assert_eq!(relay(&store).await, "https://own.example.org");
-    // And from then on that one, whatever is saved.
+    // An address saved that is no relay's is passed over, not a reason to stay down.
+    save("http://relay.example.org").await.expect("saved");
+    assert_eq!(relay(&store).await, kemlock_notify::push::DEFAULT_RELAY_URL);
+
+    // Registered before the address was recorded, with another one saved: which relay issued the
+    // key can't be told, so the key goes nowhere.
+    save("https://own.example.org").await.expect("saved");
     store
-        .put_setting(
-            "setting.kemlock_push_relay_url",
-            "https://other.example.org",
-        )
+        .set_installation(&registered)
         .await
-        .expect("changed");
+        .expect("registered");
     assert_eq!(relay(&store).await, "https://own.example.org");
+    assert_eq!(store.installation().await.expect("read"), None);
+
+    // With the relay recorded, that one, whatever is saved.
+    store
+        .set_installation(&registered)
+        .await
+        .expect("registered");
+    store
+        .set_installation_relay("https://own.example.org")
+        .await
+        .expect("recorded");
+    save("https://other.example.org").await.expect("changed");
+    assert_eq!(relay(&store).await, "https://own.example.org");
+    assert_eq!(
+        store.installation().await.expect("read"),
+        Some(registered.clone())
+    );
 }
 
 #[tokio::test]

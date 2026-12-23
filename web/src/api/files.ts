@@ -26,6 +26,23 @@ export interface FileDto {
   status: 'pending' | 'ready';
 }
 
+/** One entry of `GET /kem/v1/spaces/{id}/files`, which only the space's owner and admins get. */
+export interface SpaceFileDto {
+  fileId: string;
+  itemId: string;
+  size: number;
+  status: 'pending' | 'ready';
+  createdAt?: string | null;
+}
+
+export async function listSpaceFiles(api: Pick<Api, 'request'>, spaceId: string): Promise<SpaceFileDto[]> {
+  const reply = await api.request<{ files: SpaceFileDto[] }>({
+    method: 'GET',
+    path: `/kem/v1/spaces/${encodeURIComponent(spaceId)}/files`,
+  });
+  return reply.files;
+}
+
 export interface FilesApi {
   /** Starts the upload of a file whose `KMA1` form is `size` bytes long. */
   start(itemId: string, size: number): Promise<StartFileResponse>;

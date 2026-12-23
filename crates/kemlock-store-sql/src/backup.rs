@@ -577,6 +577,26 @@ fn start_after(select: &mut SelectStatement, key: &[(&'static str, Value)]) {
     select.cond_where(any);
 }
 
+/// One page of `table` in its key's order: the rows after the one with `after`.
+fn page_query(
+    table: &TableSpec,
+    columns: &[ColumnSpec],
+    after: Option<&[(&'static str, Value)]>,
+) -> SelectStatement {
+    let mut select = Query::select();
+    select
+        .columns(columns.iter().map(|c| Alias::new(c.name)))
+        .from(Alias::new(table.name));
+    for key in &table.key {
+        select.order_by(Alias::new(*key), Order::Asc);
+    }
+    if let Some(after) = after {
+        start_after(&mut select, after);
+    }
+    select.limit(BATCH);
+    select
+}
+
 async fn snapshot_in<C: ConnectionTrait>(
     txn: &C,
     dir: &Path,
@@ -600,17 +620,7 @@ async fn snapshot_in<C: ConnectionTrait>(
         // The key of the last row written: each page starts after it.
         let mut after: Option<Vec<(&'static str, Value)>> = None;
         loop {
-            let mut select = Query::select();
-            select
-                .columns(columns.iter().map(|c| Alias::new(c.name)))
-                .from(Alias::new(table.name));
-            for key in &table.key {
-                select.order_by(Alias::new(*key), Order::Asc);
-            }
-            if let Some(after) = &after {
-                start_after(&mut select, after);
-            }
-            select.limit(BATCH);
+            let select = page_query(&table, &columns, after.as_deref());
             let page = txn.query_all(&select).await.store()?;
             let count = page.len() as u64;
             for row in &page {
@@ -666,17 +676,7 @@ impl SqlStore {
         let db = self.reader();
         let mut counts = Vec::new();
         for (table, _) in plan(db).await? {
-            let select = Query::select()
-                .expr(Expr::cust("COUNT(*)"))
-                .from(Alias::new(table.name))
-                .to_owned();
-            let row = db
-                .query_one(&select)
-                .await
-                .store()?
-                .ok_or_else(|| StoreError::Backend("a count returned no row".to_owned()))?;
-            let n: i64 = row.try_get_by_index(0).store()?;
-            counts.push((table.name.to_owned(), u64::try_from(n).unwrap_or(0)));
+            counts.push((table.name.to_owned(), count_rows(db, table.name).await?));
         }
         Ok(counts)
     }
@@ -690,6 +690,26 @@ impl SqlStore {
         &self,
         dir: &Path,
         tables: &[SnapshotTable],
+    ) -> Result<(), StoreError> {
+        self.restore_rows(dir, tables, false).await
+    }
+
+    /// [`restore_from`](Self::restore_from) for the database a server goes on with: the restore
+    /// mark (see [`mark_restored`](Self::mark_restored)) goes in with the rows, so there is never
+    /// one without the other.
+    pub async fn restore_and_mark(
+        &self,
+        dir: &Path,
+        tables: &[SnapshotTable],
+    ) -> Result<(), StoreError> {
+        self.restore_rows(dir, tables, true).await
+    }
+
+    async fn restore_rows(
+        &self,
+        dir: &Path,
+        tables: &[SnapshotTable],
+        mark: bool,
     ) -> Result<(), StoreError> {
         let registry = registry()?;
         for table in tables {
@@ -705,7 +725,15 @@ impl SqlStore {
             }
         }
         let txn = self.writer().begin().await.store()?;
-        match restore_in(&txn, dir, tables, &registry).await {
+        let mut done = restore_in(&txn, dir, tables, &registry).await;
+        // Everything that can refuse the restore happens while it can still be undone.
+        if done.is_ok() {
+            done = check_counts(&txn, tables).await;
+        }
+        if done.is_ok() && mark {
+            done = crate::restore_mark::mark_in(&txn).await;
+        }
+        match done {
             // What came back may hold secrets sealed the old way: the server is stopped for a
             // restore, and the start-up pass seals them to their accounts again before it serves.
             Ok(()) => txn.commit().await.store(),
@@ -736,6 +764,41 @@ pub async fn snapshot_database(url: &str, dir: &Path) -> Result<Snapshot, StoreE
 
 // ---------------------------------------------------------------------------------------------
 // Restoring.
+
+async fn count_rows<C: ConnectionTrait>(db: &C, table: &str) -> Result<u64, StoreError> {
+    let select = Query::select()
+        .expr(Expr::cust("COUNT(*)"))
+        .from(Alias::new(table))
+        .to_owned();
+    let row = db
+        .query_one(&select)
+        .await
+        .store()?
+        .ok_or_else(|| StoreError::Backend("a count returned no row".to_owned()))?;
+    let n: i64 = row.try_get_by_index(0).store()?;
+    Ok(u64::try_from(n).unwrap_or(0))
+}
+
+/// Holds each table the snapshot put back to the count it names. An archive of an earlier release
+/// may name a table that is no part of a snapshot now ([`EXCLUDED`]): nothing was put back there.
+async fn check_counts(
+    txn: &sea_orm::DatabaseTransaction,
+    tables: &[SnapshotTable],
+) -> Result<(), StoreError> {
+    for table in tables {
+        if EXCLUDED.contains(&table.name.as_str()) {
+            continue;
+        }
+        let found = count_rows(txn, &table.name).await?;
+        if found != table.rows {
+            return Err(StoreError::Backend(format!(
+                "table {} holds {found} rows after the restore, the snapshot says {}",
+                table.name, table.rows
+            )));
+        }
+    }
+    Ok(())
+}
 
 async fn restore_in(
     txn: &sea_orm::DatabaseTransaction,
@@ -860,6 +923,24 @@ async fn insert_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Skipping rows by position reads every earlier one again for each page.
+    #[test]
+    fn a_later_page_starts_after_the_last_key_instead_of_skipping_rows() {
+        let registry = registry().expect("a registry");
+        let items = registry.iter().find(|t| t.name == "items").expect("items");
+        let after: Vec<(&'static str, Value)> = items
+            .key
+            .iter()
+            .map(|name| (*name, Value::from(1_i64)))
+            .collect();
+        let select = page_query(items, &items.columns, Some(&after));
+        let sql = DbBackend::Sqlite.build(&select).to_string();
+        assert!(!sql.contains("OFFSET"), "{sql}");
+        for key in &items.key {
+            assert!(sql.contains(&format!("\"{key}\" > ")), "{sql}");
+        }
+    }
 
     #[test]
     fn the_registry_builds_and_names_users_first() {

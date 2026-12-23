@@ -9,7 +9,9 @@ mod send_fakes;
 use fakes::{FakeEnv, FakeStore, World, actor, make_user};
 use file_fakes::{VecBody, kma1_bytes};
 use futures_util::StreamExt;
+use bytes::Bytes;
 use kemlock_app::Actor;
+use kemlock_app::files::{BodyError, BodySource};
 use kemlock_app::ports::Clock;
 use kemlock_app::quota::QuotaRefusal;
 use kemlock_app::sends::{
@@ -1155,4 +1157,67 @@ async fn the_sends_of_a_disabled_or_an_erasing_account_are_closed_until_it_is_op
     );
     s.world.store.set_erasure_pending(sam.user, false);
     assert!(s.access().execute(&id, None).await.is_ok());
+}
+
+/// A body whose Send is deleted as its last byte arrives.
+struct DeletedAtTheEnd {
+    body: VecBody,
+    sends: FakeSends,
+    send: SendId,
+}
+
+impl BodySource for DeletedAtTheEnd {
+    async fn next_chunk(&mut self) -> Result<Option<Bytes>, BodyError> {
+        let chunk = self.body.next_chunk().await?;
+        if chunk.is_none() {
+            self.sends.forget(self.send);
+        }
+        Ok(chunk)
+    }
+}
+
+#[tokio::test]
+async fn a_send_deleted_while_its_bytes_arrive_keeps_none_of_them() {
+    let sends = Sends::new();
+    let me = sends.user("me@example.org").await;
+    let bytes = kma1_bytes(100);
+    let format = SendFileFormat::Kma1;
+    let send = sends
+        .make(&me, sends.file(bytes.len() as u64, format))
+        .await;
+    let mut body = DeletedAtTheEnd {
+        body: VecBody::new(&bytes, 10),
+        sends: sends.sends.clone(),
+        send: send.id,
+    };
+    let refused = sends
+        .upload()
+        .execute(&me, send.id, bytes.len() as u64, &mut body)
+        .await;
+    assert_eq!(refused.err(), Some(SendsError::NotFound));
+    assert_eq!(sends.blobs.count(), 0);
+}
+
+#[tokio::test]
+async fn a_send_deleted_while_its_bytes_are_stored_keeps_none_of_them() {
+    let sends = Sends::new();
+    let me = sends.user("me@example.org").await;
+    let bytes = kma1_bytes(100);
+    let format = SendFileFormat::Kma1;
+    let send = sends
+        .make(&me, sends.file(bytes.len() as u64, format))
+        .await;
+    let (rows, id) = (sends.sends.clone(), send.id);
+    sends.blobs.after_finish(move || rows.forget(id));
+    let refused = sends
+        .upload()
+        .execute(
+            &me,
+            send.id,
+            bytes.len() as u64,
+            &mut VecBody::new(&bytes, 10),
+        )
+        .await;
+    assert_eq!(refused.err(), Some(SendsError::NotFound));
+    assert_eq!(sends.blobs.count(), 0);
 }

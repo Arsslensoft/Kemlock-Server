@@ -14,6 +14,9 @@ use common::{draft, memory, put, tombstone};
 use kemlock_app::SyncDelta;
 use kemlock_app::SyncOutcome;
 use kemlock_app::ports::{ItemStore, StoreError};
+use kemlock_app::sso::{
+    GroupRule, SpaceRole as ProviderRole, SsoSettings, SsoSettingsRepo,
+};
 use kemlock_app::spaces::chain_project::{Batch, project};
 use kemlock_app::spaces::{
     AppendOutcome, COLLECTION_HOLDS_ITEMS, ChainAppend, ChainHead, ExternalChangeMode,
@@ -468,6 +471,16 @@ async fn a_dismissed_rule_is_not_queued_again_until_the_rules_change() {
     let store = memory().await;
     let (space, _, _) = chained(&store).await;
     let account = UserId(Uuid::new_v4());
+    let mut provider = SsoSettings::new("https://idp.example.org", "kemlock", NOW);
+    provider.group_rules = vec![GroupRule {
+        group: "eng".into(),
+        space,
+        role: ProviderRole::Member,
+        collections: vec![],
+    }];
+    SsoSettingsRepo::put_sso_settings(&store, &provider)
+        .await
+        .expect("the rules");
     queue_add(&store, space, account).await;
     queue_add(&store, space, account).await;
     let queued = store.pending_external(space).await.expect("pending");
@@ -480,12 +493,28 @@ async fn a_dismissed_rule_is_not_queued_again_until_the_rules_change() {
             .expect("dropped")
     );
     queue_add(&store, space, account).await;
+    // Saved again with the same rules, the answer stands.
+    SsoSettingsRepo::put_sso_settings(&store, &provider)
+        .await
+        .expect("the same rules");
+    queue_add(&store, space, account).await;
     assert!(
         store
             .pending_external(space)
             .await
             .expect("pending")
             .is_empty()
+    );
+
+    provider.group_rules[0].group = "platform".into();
+    SsoSettingsRepo::put_sso_settings(&store, &provider)
+        .await
+        .expect("new rules");
+    queue_add(&store, space, account).await;
+    assert_eq!(
+        store.pending_external(space).await.expect("pending").len(),
+        1,
+        "new rules ask anew"
     );
 }
 

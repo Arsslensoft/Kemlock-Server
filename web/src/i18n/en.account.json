@@ -94,6 +94,10 @@
   "space.detail.meta": "You are {role} · {members, plural, one {# member} other {# members}} · {collections, plural, one {# collection} other {# collections}}",
   "space.detail.notConfirmed": "You haven't been confirmed in this space yet, so its names and keys stay closed to you. Ask an admin to confirm you.",
 
+  "space.files.title": "Files no item uses",
+  "space.files.hint": "These files were uploaded, but saving the item failed. They still count against the space's storage.",
+  "space.files.entry": "{item}: {size}",
+  "space.files.remove": "Remove",
   "space.members.title": "Members",
   "space.members.member": "Member",
   "space.members.role": "Role",

@@ -27,8 +27,10 @@ pub enum Settled {
 }
 
 /// Makes the file `name` of `folder` and the database's copy of it the same. The database's copy
-/// wins, except when the file has changed since `last` (what the two last agreed on in this
-/// process) and the database has not: that change is this server's own, and is stored.
+/// wins, except when the file has changed since `last` (what the two last agreed on) and the
+/// database has not: that change is this server's own, and is stored. What they agreed on is kept
+/// beside the file, so a change made just before the server stopped, or by hand while it was
+/// stopped, is still told from a stale file.
 pub async fn settle(
     store: &SqlStore,
     folder: &Path,
@@ -41,6 +43,11 @@ pub async fn settle(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("can't read {}: {e}", path.display())),
     };
+    // Named `.tmp`: it is no part of a backup.
+    let agreed = folder.join(format!("{name}.agreed.tmp"));
+    if last.is_none() {
+        *last = std::fs::read(&agreed).ok().filter(|bytes| !bytes.is_empty());
+    }
     let mut file = read()?;
     let stored = store.shared_file(name).await.map_err(|e| e.to_string())?;
     if stored != file {
@@ -77,7 +84,17 @@ pub async fn settle(
         (Some(stored), _) => stored,
     };
     *last = Some(kept.clone());
+    // Written once the file holds it: before that, the file would pass for a change of its own.
+    let agree = |bytes: &[u8]| {
+        if std::fs::read(&agreed).is_ok_and(|old| old == bytes) {
+            return;
+        }
+        if let Err(error) = write_over(&agreed, bytes) {
+            tracing::warn!(file = %agreed.display(), %error, "couldn't note the shared copy");
+        }
+    };
     if file.as_ref() == Some(&kept) {
+        agree(&kept);
         return Ok(Settled::Same);
     }
     let failed = |e: std::io::Error| format!("can't write {}: {e}", path.display());
@@ -92,6 +109,7 @@ pub async fn settle(
         );
     }
     write_over(&path, &kept).map_err(failed)?;
+    agree(&kept);
     Ok(Settled::Taken)
 }
 
@@ -170,6 +188,39 @@ mod tests {
             .await
             .expect("loads");
         assert_eq!((one.as_slice(), two.as_slice()), (&b"one"[..], &b"one"[..]));
+    }
+
+    #[tokio::test]
+    async fn a_change_made_just_before_a_restart_is_not_undone() {
+        let store = store().await;
+        let folder = tempfile::tempdir().expect("a folder");
+        let name = "federation-identity.sealed";
+        std::fs::write(folder.path().join(name), b"old").expect("written");
+        settle(&store, folder.path(), name, &mut None)
+            .await
+            .expect("settles");
+
+        // Rotated, and stopped before the database followed.
+        std::fs::write(folder.path().join(name), b"new").expect("written");
+        assert_eq!(
+            settle(&store, folder.path(), name, &mut None).await,
+            Ok(Settled::Same)
+        );
+        assert_eq!(
+            store.shared_file(name).await.expect("read"),
+            Some(b"new".to_vec())
+        );
+
+        // A file that is only behind takes the database's.
+        store
+            .put_shared_file(name, b"newer")
+            .await
+            .expect("replaced");
+        assert_eq!(
+            settle(&store, folder.path(), name, &mut None).await,
+            Ok(Settled::Taken)
+        );
+        assert_eq!(read(folder.path(), name), b"newer");
     }
 
     #[tokio::test]

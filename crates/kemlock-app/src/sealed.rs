@@ -514,7 +514,7 @@ mod tests {
             }),
         };
         let bytes = with_sid.encode();
-        assert_eq!(bytes[0], 2);
+        assert_eq!(bytes[0], 3);
         assert_eq!(Challenge::decode(&bytes), Some(with_sid));
         assert_eq!(Challenge::decode(&bytes[..bytes.len() - 1]), None);
 
@@ -535,7 +535,7 @@ mod tests {
         };
         assert_eq!(Challenge::decode(&without_sid.encode()), Some(without_sid));
 
-        // A version 2 challenge that ends after the flag has no origin but is still an SSO one.
+        // A challenge that ends after the flag has no origin but is still an SSO one.
         let flag_only = Challenge {
             expires_at: 5,
             user: UserId::random(),

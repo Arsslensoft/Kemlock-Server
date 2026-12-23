@@ -196,7 +196,13 @@ where
     })?;
     // A mistyped setting stops the start here, before anything is touched.
     let file = live::read_file_settings(config.config_file.as_deref()).map_err(RunError::Config)?;
-    live::check_settings(&Layered::from_config(config, file)).map_err(RunError::Config)?;
+    let set = Layered::from_config(config, file);
+    for warning in live::check_settings(&set) {
+        tracing::warn!("{warning}");
+    }
+    for name in live::retired_settings(&set, config.config_file.as_deref()) {
+        tracing::warn!("{name} is retired and does nothing: remove it from the settings");
+    }
     for key in live::unknown_file_keys(config.config_file.as_deref()) {
         tracing::warn!(
             key,
@@ -451,10 +457,6 @@ where
                 _ => None,
             })
     };
-    // No client can enrol a Secret Key yet, so requiring one would refuse every sign-up.
-    if env_bool("KEMLOCK_REQUIRE_2SKD") == Some(true) {
-        tracing::warn!("KEMLOCK_REQUIRE_2SKD is ignored: Secret Keys are not offered yet");
-    }
     if let Some(v) = env_bool("KEMLOCK_ALLOW_WEB_VAULT") {
         api.live.set_allow_web_vault(v);
     }

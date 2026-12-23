@@ -178,6 +178,24 @@ impl AttachmentRepo for SqlStore {
         Ok(())
     }
 
+    async fn of_owner(&self, owner: Owner) -> Result<Vec<Attachment>, StoreError> {
+        let (kind, id) = match owner {
+            Owner::User(user) => (Owner::TYPE_USER, user.0),
+            Owner::Space(space) => (Owner::TYPE_SPACE, space.0),
+        };
+        attachments::Entity::find()
+            .filter(attachments::Column::OwnerType.eq(i16::from(kind)))
+            .filter(attachments::Column::OwnerId.eq(id))
+            .order_by_asc(attachments::Column::CreatedAt)
+            .order_by_asc(attachments::Column::Id)
+            .all(self.reader())
+            .await
+            .store()?
+            .into_iter()
+            .map(attachments::Model::into_domain)
+            .collect()
+    }
+
     /// Old rows that are still pending (an upload nobody finished) or whose item has no row: it
     /// never came, or the tombstone purge deleted it.
     async fn orphans(

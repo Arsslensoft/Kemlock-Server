@@ -9,7 +9,7 @@ use crate::tables::settings;
 use kemlock_app::b64url;
 use kemlock_app::ports::StoreError;
 use sea_orm::ActiveValue::Set;
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 const PREFIX: &str = "server.file.";
@@ -65,4 +65,48 @@ impl SqlStore {
             .store()?;
         Ok(updated.rows_affected == 1)
     }
+
+    /// Stores `bytes` as the copy of `name`, over the one there is.
+    pub async fn put_shared_file(&self, name: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        settings::Entity::insert(settings::ActiveModel {
+            key: Set(format!("{PREFIX}{name}")),
+            value: Set(b64url::encode(bytes)),
+        })
+        .on_conflict(
+            OnConflict::column(settings::Column::Key)
+                .update_column(settings::Column::Value)
+                .to_owned(),
+        )
+        .exec(self.writer())
+        .await
+        .map(drop)
+        .store()
+    }
+
+    /// Removes the copy of `name`, so the file a server finds at its next start is stored
+    /// instead; `false` when there was none.
+    pub async fn forget_shared_file(&self, name: &str) -> Result<bool, StoreError> {
+        let gone = settings::Entity::delete_many()
+            .filter(settings::Column::Key.eq(format!("{PREFIX}{name}")))
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(gone.rows_affected > 0)
+    }
+}
+
+/// Removes every shared copy from the database at `url` as it is: a database from before an
+/// upgrade is put back beside key files that may be newer than its copies.
+pub async fn forget_shared_files(url: &str) -> Result<(), StoreError> {
+    let db = crate::connect::raw(url).await?;
+    let gone = settings::Entity::delete_many()
+        .filter(settings::Column::Key.starts_with(PREFIX))
+        .exec(&db)
+        .await
+        .map(drop)
+        .store();
+    if let Err(e) = db.close().await {
+        tracing::warn!(error = %e, "couldn't close the database");
+    }
+    gone
 }
