@@ -2677,6 +2677,10 @@ A queued change is one of: add a member (`invite`), remove or revoke one (`remov
 (`role`), set a grant (`grant`), take a grant away (`ungrant`). Only a confirmed Owner or Admin
 sees or answers them; anyone else gets `404` or `403`.
 
+An SSO group rule is applied at every sign-in, so what it asked once for an account in a space is
+not queued again while that entry is waiting, dropped or answered. Changing the group rules forgets
+the dropped and answered entries.
+
 ```
 GET    /kem/v1/spaces/{id}/chain/pending         the pending changes, oldest first
 POST   /kem/v1/spaces/{id}/chain/pending/{n}     answer one: the body is an append request

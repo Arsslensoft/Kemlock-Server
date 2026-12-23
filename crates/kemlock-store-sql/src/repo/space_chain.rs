@@ -403,7 +403,9 @@ impl SpaceChainRepo for SqlStore {
     }
 
     async fn dismiss_external(&self, space: SpaceId, id: Uuid) -> Result<bool, StoreError> {
-        let result = pending::Entity::delete_many()
+        // Kept, not deleted, so that a provider's rule doesn't ask for it again at the next sign-in.
+        let result = pending::Entity::update_many()
+            .col_expr(pending::Column::Status, Expr::value("dismissed"))
             .filter(pending::Column::SpaceId.eq(space.0))
             .filter(pending::Column::Id.eq(id))
             .filter(pending::Column::Status.eq("pending"))
@@ -647,12 +649,34 @@ impl SqlStore {
         }))
     }
 
+    /// Keeps a change for an Admin's app to sign. A provider's group rule is applied again at every
+    /// sign-in, so what it asked once for an account is not asked again while that entry is waiting,
+    /// dismissed or done (until the rules change, which drops the last two).
     pub(crate) async fn write_pending(&self, change: PendingExternal) -> Result<(), StoreError> {
-        pending::Entity::insert(pending_model(&change))
-            .exec(self.writer())
-            .await
-            .store()?;
-        Ok(())
+        let txn = self.writer().begin().await.store()?;
+        let outcome = async {
+            if change.source == ExternalSource::Sso {
+                // Two sign-ins at once must not both find nothing.
+                lock_meta(&txn).await?;
+                let asked = pending::Entity::find()
+                    .filter(pending::Column::SpaceId.eq(change.space.0))
+                    .filter(pending::Column::Account.eq(change.account.0))
+                    .filter(pending::Column::Source.eq(ExternalSource::Sso.as_str()))
+                    .one(&txn)
+                    .await
+                    .store()?;
+                if asked.is_some() {
+                    return Ok(());
+                }
+            }
+            pending::Entity::insert(pending_model(&change))
+                .exec(&txn)
+                .await
+                .store()?;
+            Ok::<(), StoreError>(())
+        }
+        .await;
+        finish(txn, outcome, "a failed queued change").await
     }
 
     /// A change to a space that is not a chain append, as `SpaceRepo::apply` meets it. A space

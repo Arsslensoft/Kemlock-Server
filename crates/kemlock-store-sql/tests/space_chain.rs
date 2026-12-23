@@ -464,6 +464,32 @@ async fn answering_marks_the_queued_change_done_in_the_appending_transaction() {
 }
 
 #[tokio::test]
+async fn a_dismissed_rule_is_not_queued_again_until_the_rules_change() {
+    let store = memory().await;
+    let (space, _, _) = chained(&store).await;
+    let account = UserId(Uuid::new_v4());
+    queue_add(&store, space, account).await;
+    queue_add(&store, space, account).await;
+    let queued = store.pending_external(space).await.expect("pending");
+    assert_eq!(queued.len(), 1, "one entry for one question");
+
+    assert!(
+        store
+            .dismiss_external(space, queued[0].id)
+            .await
+            .expect("dropped")
+    );
+    queue_add(&store, space, account).await;
+    assert!(
+        store
+            .pending_external(space)
+            .await
+            .expect("pending")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn held_items_are_kept_per_space() {
     let store = memory().await;
     let space = SpaceId(Uuid::new_v4());
