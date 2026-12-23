@@ -4,6 +4,7 @@ import type { PutResult } from '@/api/client';
 import { ApiError, NetworkError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import { utf8 } from '@/lib/b64url';
+import { SpaceWritesHeldError } from '@/lib/errors';
 import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
 import { type RestoreEnv, discardKept, restore, saveAsCopies, sendKept, sendUnsent } from './restore';
 import { type Unsent, createOutboxStore } from './restoreOutbox';
@@ -103,6 +104,12 @@ describe('sending again what a restored server lacks', () => {
       unsent('down', 2),
       unsent('after', 2),
     ]);
+  });
+
+  it('does not call a write refused while nothing is written to its space', async () => {
+    const { env, store } = setup([], { held: new SpaceWritesHeldError() });
+    const result = await sendUnsent(env.deps, store, [unsent('held', 2), unsent('next', 2)]);
+    expect(result).toEqual({ sent: 1, left: [unsent('held', 2)], deletedAgain: [] });
   });
 
   it('puts by what the page held before anything is let go of, and keeps it through failures', async () => {

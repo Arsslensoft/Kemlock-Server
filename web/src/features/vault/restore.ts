@@ -5,6 +5,7 @@
 import { ApiError, NetworkError, SessionRenewedError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import { encodeB64 } from '@/lib/b64url';
+import { SpaceWritesHeldError } from '@/lib/errors';
 import { isHiddenKind } from './kinds';
 import type { OutboxStore, RestoreState, Unsent } from './restoreOutbox';
 import {
@@ -120,6 +121,8 @@ function same(a: unknown, b: unknown): boolean {
 /** Whether the write was turned down, may work on another try, or nothing more can be sent now. */
 function refusedBy(error: unknown): 'refused' | 'later' | 'stop' {
   if (error instanceof NetworkError || error instanceof SessionRenewedError) return 'stop';
+  // Held only until a brought-back member is removed again or kept.
+  if (error instanceof SpaceWritesHeldError) return 'later';
   // What can't be sealed here (a key that is read-only or gone) holds up nothing else.
   if (!(error instanceof ApiError)) return 'refused';
   if (error.status === 409 || error.status === 412) return 'later';
