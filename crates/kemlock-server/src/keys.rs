@@ -195,6 +195,11 @@ pub fn load_or_create_sealed(
             });
         }
     }
+    // A new key over a restored database would lock every account out of it. The server checks at
+    // its start; a command that loads keys comes here without that.
+    if let Some(why) = path.parent().and_then(crate::restore::unfinished_restore) {
+        return Err(KeyError::Invalid(why));
+    }
     let secret = Zeroizing::new(make());
     let sealed = seal.seal(purpose, &secret);
     let temporary = path.with_extension(format!("tmp{}", std::process::id()));

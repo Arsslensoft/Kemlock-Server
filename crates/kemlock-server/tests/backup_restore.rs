@@ -536,10 +536,34 @@ async fn a_restore_that_cannot_place_a_file_changes_nothing() {
     assert!(error.contains("Nothing was changed"), "{error}");
     assert!(!target.data_folder.join("db.sqlite3").exists());
     assert!(!target.data_folder.join("server.key").exists());
+    assert!(!target.data_folder.join("restore.unfinished").exists());
     let staged = std::fs::read_dir(&target.data_folder)
         .expect("the folder")
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().ends_with(".restoring"))
         .count();
     assert_eq!(staged, 0);
+}
+
+/// A restore killed between its commit and its renames leaves the rows of the archive without its
+/// key files.
+#[tokio::test]
+async fn a_server_does_not_start_over_a_restore_that_was_cut_off() {
+    let f = fixture().await;
+    let target = config(&f.root.path().join("target"));
+    std::fs::create_dir_all(&target.data_folder).expect("the data folder");
+    let note = target.data_folder.join("restore.unfinished");
+    std::fs::write(&note, b"").expect("the note of a restore that was cut off");
+
+    let refused = build(&target).await.err().expect("refused").to_string();
+    assert!(refused.contains("a restore did not finish"), "{refused}");
+    assert!(!refused.contains('\n'), "{refused}");
+    assert!(!target.data_folder.join("opaque-setup.sealed").exists());
+
+    // Run again, the restore finishes and the note goes.
+    restore(&target, &options(&f, Some(&f.key_file), false))
+        .await
+        .expect("restored");
+    assert!(!note.exists());
+    build(&target).await.map(drop).expect("starts");
 }

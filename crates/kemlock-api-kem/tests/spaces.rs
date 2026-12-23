@@ -1242,6 +1242,39 @@ async fn a_spaces_files_are_listed_to_its_owner_and_admins_only() {
 
     assert_eq!(ana.get(&uri).await.status, StatusCode::FORBIDDEN);
     assert_eq!(eve.get(&uri).await.status, StatusCode::NOT_FOUND);
+
+    // An admin who may only view the collection sees the file and can't remove it.
+    let bo = rig.person("bo@example.org").await;
+    let invited = sam
+        .post(
+            &format!("/kem/v1/spaces/{space}/members"),
+            json!({
+                "email": bo.email,
+                "role": "member",
+                "grants": [{"collection": collection.to_string(), "permission": "view"}],
+            }),
+        )
+        .await;
+    assert_eq!(invited.status, StatusCode::CREATED, "{:?}", invited.json());
+    bo.post(
+        &format!("/kem/v1/spaces/{space}/members/me/accept"),
+        json!({}),
+    )
+    .await;
+    let confirmed = sam
+        .post(
+            &format!("/kem/v1/spaces/{space}/members/{}/confirm", bo.id),
+            confirm_body(&sam, &bo, space, collection, 6),
+        )
+        .await;
+    assert_eq!(confirmed.status, StatusCode::OK, "{:?}", confirmed.json());
+    assert_eq!(ana_as_admin(&sam, space, bo.id).await, StatusCode::OK);
+    assert_eq!(bo.get(&uri).await.status, StatusCode::OK);
+    let file = files[0]["fileId"].as_str().expect("an id");
+    let refused = bo
+        .delete(&format!("/kem/v1/items/{item}/files/{file}"))
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{:?}", refused.json());
 }
 
 #[tokio::test]

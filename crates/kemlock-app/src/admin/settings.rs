@@ -475,6 +475,13 @@ fn is_false(value: &str) -> bool {
     )
 }
 
+/// What the server takes a yes-or-no value for when it is neither, which only the environment and
+/// the config file can hold: the side that protects. Checking the address of a new account is the
+/// one setting where that is yes.
+pub fn misread_bool(key: &str) -> bool {
+    key == "signups_verify"
+}
+
 /// A domain list in its stored form: lower-case, comma-separated, no blanks, no repeats.
 fn clean_domains(raw: &str) -> Result<String, AdminError> {
     let mut seen: Vec<String> = Vec::new();
@@ -706,9 +713,19 @@ fn purpose(key: &str) -> String {
 
 impl<R: SettingsRepo, S: SecretSeal, E: EnvSettings> Settings<R, S, E> {
     fn env_value(&self, definition: &Definition) -> Option<String> {
-        self.env
+        let value = self
+            .env
             .get(definition.env)
-            .filter(|v| !v.trim().is_empty())
+            .filter(|v| !v.trim().is_empty())?;
+        // A protection asked for in a way that can't be read is on, not off.
+        if definition.kind == Kind::Bool
+            && misread_bool(definition.key)
+            && !is_true(&value)
+            && !is_false(&value)
+        {
+            return Some("true".to_owned());
+        }
+        Some(value)
     }
 
     async fn saved(&self) -> Result<BTreeMap<String, String>, AdminError> {
@@ -982,6 +999,18 @@ mod tests {
             Ok("starttls".into())
         );
         assert!(validate(def("smtp_security"), "ssl3").is_err());
+    }
+
+    /// The other yes-or-no settings are stricter when off, so a value that is neither stays as it
+    /// is and counts as off.
+    #[test]
+    fn only_the_address_check_counts_as_on_when_it_cannot_be_read() {
+        let protecting: Vec<&str> = DEFINITIONS
+            .iter()
+            .filter(|d| d.kind == Kind::Bool && misread_bool(d.key))
+            .map(|d| d.key)
+            .collect();
+        assert_eq!(protecting, vec!["signups_verify"]);
     }
 
     #[test]

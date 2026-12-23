@@ -10,6 +10,8 @@ arch:
   - armv7
 startup: services
 boot: auto
+# Seconds a stop may take: requests in flight and mail still to send get 30 each.
+timeout: 70
 # The database is a SQLite file under /data: stop the add-on while a backup is taken so the file
 # is consistent.
 backup: cold
