@@ -340,13 +340,21 @@ describe('DevicesView', () => {
     const fingerprint = '12345 67890 11111 22222 33333 44444 55555 66666 77777 88888 99999 00000';
     view({ approvals: [], ownFingerprint: fingerprint });
     expect(screen.getByRole('heading', { name: "Your account's key fingerprint" })).toBeInTheDocument();
-    expect(screen.getByText(fingerprint)).toBeInTheDocument();
+    const region = screen.getByRole('region', { name: "Your account's key fingerprint" });
+    const groups = within(region).getAllByRole('listitem');
+    expect(groups.map((group) => group.querySelector('.fp-digits')?.textContent)).toEqual(fingerprint.split(' '));
+    // Numbered for the eye and for a screen reader: the new device asks for groups by number.
+    expect(groups.map((group) => group.querySelector('.fp-n')?.textContent)).toEqual(
+      Array.from({ length: 12 }, (_, i) => String(i + 1)),
+    );
+    expect(groups[1]).toHaveTextContent('Group 2: 67890');
   });
 
   it("keeps the fingerprint on the page while a request is pending, once and only once", () => {
     const fingerprint = '11111 22222 33333 44444 55555 66666 77777 88888 99999 00000 12345 67890';
     view({ approvals: [ROW], ownFingerprint: fingerprint });
-    expect(screen.getAllByText(fingerprint)).toHaveLength(1);
+    expect(screen.getAllByRole('region', { name: "Your account's key fingerprint" })).toHaveLength(1);
+    expect(screen.getAllByText(fingerprint.split(' ')[0] ?? '')).toHaveLength(1);
     expect(screen.getByText(/at the top of this page/)).toBeInTheDocument();
   });
 

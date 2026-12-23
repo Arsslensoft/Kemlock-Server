@@ -109,7 +109,8 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
     }
 
     /// Registers a new device or updates a known one. A device id that belongs to another
-    /// account is refused. A changed DPoP key ends the device's old refresh tokens.
+    /// account is not used: that row is left alone and this account gets a device with a new id,
+    /// which the tokens name. A changed DPoP key ends the device's old refresh tokens.
     pub async fn register_device(
         &self,
         user: UserId,
@@ -117,10 +118,16 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
         jkt: &str,
     ) -> Result<Device, AppError> {
         let now = self.env.now();
-        let id = info.resolve(&self.env);
-        let known = self.devices.get(id).await?;
+        let mut id = info.resolve(&self.env);
+        let mut known = self.devices.get(id).await?;
+        // A browser or app that another account has used may send that account's id. Refusing
+        // it would shut this account out of that browser for good, and after a second step the
+        // code or the approval is already spent.
+        if known.as_ref().is_some_and(|d| d.user != user) {
+            id = DeviceId(random_uuid(&self.env));
+            known = None;
+        }
         let device = match known {
-            Some(d) if d.user != user => return Err(AppError::Duplicate),
             Some(d) => {
                 // A key that replaces another ends the old key's tokens.
                 if d.dpop_jkt.as_deref().is_some_and(|old| old != jkt) {

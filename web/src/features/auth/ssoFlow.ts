@@ -17,7 +17,7 @@ import type { SsoApi } from '@/api/sso';
 import type { DeviceDto, TokenResponse } from '@/api/types';
 import type { Session } from '@/app/session';
 import { encodeB64 } from '@/lib/b64url';
-import { rememberDeviceId } from '@/lib/device';
+import { type DeviceAccount, rememberDeviceId } from '@/lib/device';
 import { SecurityKeyRejectedError, assertWithPasskey } from '@/lib/passkey';
 import { webAddress } from '@/lib/web-address';
 
@@ -41,7 +41,7 @@ export interface SsoDeps {
   /** Asks the person's authenticator: the browser's own by default, a fake in tests. */
   assert?: (options: Record<string, unknown>) => Promise<Record<string, unknown>>;
   session: Session;
-  device: () => DeviceDto;
+  device: (account?: DeviceAccount) => DeviceDto;
   origin: string;
   storage?: Area;
   now?: () => number;
@@ -95,7 +95,7 @@ let waiting: { challenge: string; next?: string | undefined } | undefined;
 function signedIn(deps: SsoDeps, email: string, tokens: TokenResponse): void {
   const now = deps.now ?? (() => Date.now());
   deps.session.tokenStore.set(tokensFromResponse(tokens, now()));
-  rememberDeviceId(tokens.deviceId);
+  rememberDeviceId(tokens.deviceId, { userId: tokens.userId, email });
   deps.session.signedIn({
     email,
     userId: tokens.userId,
@@ -121,7 +121,7 @@ export async function completeSso(
   const finished = await deps.sso.finish({
     code: returned.code,
     verifier: stash.verifier,
-    device: deps.device(),
+    device: deps.device({ email: stash.email }),
   });
   if (finished.status === 'two_factor_required' && finished.challenge) {
     waiting = { challenge: finished.challenge, next: stash.next };

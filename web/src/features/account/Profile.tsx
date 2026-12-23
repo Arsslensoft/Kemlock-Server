@@ -5,6 +5,7 @@ import { createProfileApi } from '@/api/profile';
 import { createSecondStepsApi } from '@/api/twoStep';
 import { api, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
+import { rememberAddress } from '@/lib/device';
 import { describeError } from '@/lib/errors';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
@@ -103,6 +104,9 @@ export default function Profile() {
                 ...(input.proof !== undefined ? { proof: input.proof } : {}),
               });
               await queryClient.invalidateQueries({ queryKey: profileKey });
+              // So this browser still sends the account's own device id when the new address signs in.
+              const { userId } = session.getState();
+              if (userId) rememberAddress(asked.pendingEmail, userId);
               result = { kind: 'sent', email: asked.pendingEmail };
             }
             return result;
