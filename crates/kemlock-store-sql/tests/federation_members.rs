@@ -1,5 +1,6 @@
 //! The copies of space members' accounts on a real `SqlStore`: an account a new space home
-//! publishes in a former home's place, the sign-outs it carries on, and an account erased here.
+//! publishes in a former home's place, the sign-outs it carries on, and an account erased here,
+//! with the ways a copy can and cannot come back.
 //!
 //! Each scenario runs on every backend that is available: in-memory SQLite, and PostgreSQL and
 //! MySQL when `KEMLOCK_TEST_POSTGRES_URL` / `KEMLOCK_TEST_MYSQL_URL` are set.
@@ -13,8 +14,8 @@ use kemlock_app::privacy::AccountEraser;
 use kemlock_domain::{Device, DeviceId, DeviceKind, Owner, ServerId, SpaceId, User, UserId};
 use kemlock_federation::extra::{AccountStanding, MemberApply, MemberStore};
 use kemlock_federation::forget::Forgetting;
-use kemlock_federation::home::VaultFederation;
-use kemlock_federation::members::{MemberAccount, MemberDevice};
+use kemlock_federation::home::{Policy, VaultFederation};
+use kemlock_federation::members::{MemberAccount, MemberDevice, SignedOutDevice};
 use kemlock_federation::ports::VaultRepo;
 use kemlock_store_sql::SqlStore;
 
@@ -47,6 +48,28 @@ fn registration(id: DeviceId) -> MemberDevice {
     }
 }
 
+/// The sign-out of the registration [`registration`] makes.
+fn named(id: DeviceId) -> SignedOutDevice {
+    SignedOutDevice {
+        id,
+        registered_at: MADE_AT.unix_timestamp(),
+        jkt: Some(format!("jkt-{}", id.0)),
+    }
+}
+
+/// A device of `user` as this server itself registers it.
+fn device(user: UserId, id: DeviceId) -> Device {
+    Device {
+        id,
+        user,
+        name: "A device".to_owned(),
+        kind: DeviceKind::KemlockAndroid,
+        dpop_jkt: Some(format!("jkt-{}", id.0)),
+        created_at: MADE_AT,
+        last_seen_at: MADE_AT,
+    }
+}
+
 fn a_space() -> Owner {
     Owner::Space(SpaceId::random())
 }
@@ -62,7 +85,7 @@ async fn held(store: &SqlStore, id: UserId) -> Vec<DeviceId> {
     ids
 }
 
-async fn signed_out(store: &SqlStore, id: UserId) -> Vec<DeviceId> {
+async fn signed_out(store: &SqlStore, id: UserId) -> Vec<SignedOutDevice> {
     store.signed_out_devices(id, 1024).await.expect("sign-outs")
 }
 
@@ -148,7 +171,7 @@ async fn only_a_real_removal_is_recorded_as_a_sign_out(store: &SqlStore) {
     DeviceRepo::remove_signed_out(store, phone)
         .await
         .expect("signed out");
-    assert_eq!(signed_out(store, id).await, [phone]);
+    assert_eq!(signed_out(store, id).await, [named(phone)]);
 
     // Signing in here again with the same device takes it off the list.
     DeviceRepo::register(
@@ -183,7 +206,7 @@ async fn a_space_home_takes_devices_only_on_the_word_of_the_copys_server(store: 
     // A space that has no word of the server the copy follows: nothing.
     assert_eq!(
         store
-            .sign_out_copied_devices(new_home, id, &[new_home], &[phone])
+            .sign_out_copied_devices(new_home, id, &[new_home], &[named(phone)])
             .await,
         Ok(0)
     );
@@ -204,7 +227,7 @@ async fn a_space_home_takes_devices_only_on_the_word_of_the_copys_server(store: 
     for signer in [new_home, old_home] {
         assert_eq!(
             store
-                .sign_out_copied_devices(signer, owner, &[old_home], &[tablet])
+                .sign_out_copied_devices(signer, owner, &[old_home], &[named(tablet)])
                 .await,
             Ok(0)
         );
@@ -212,26 +235,18 @@ async fn a_space_home_takes_devices_only_on_the_word_of_the_copys_server(store: 
     // An account that began here: nothing.
     let local = user(&unique_email("native"));
     UserRepo::insert(store, &local).await.expect("account");
-    let own = Device {
-        id: DeviceId::random(),
-        user: local.id,
-        name: "A device".to_owned(),
-        kind: DeviceKind::KemlockAndroid,
-        dpop_jkt: None,
-        created_at: MADE_AT,
-        last_seen_at: MADE_AT,
-    };
+    let own = device(local.id, DeviceId::random());
     DeviceRepo::upsert(store, &own).await.expect("a device");
     assert_eq!(
         store
-            .sign_out_copied_devices(new_home, local.id, &[old_home], &[own.id])
+            .sign_out_copied_devices(new_home, local.id, &[old_home], &[named(own.id)])
             .await,
         Ok(0)
     );
     // Another account's device named under this one stays.
     assert_eq!(
         store
-            .sign_out_copied_devices(new_home, id, &[old_home], &[tablet, own.id])
+            .sign_out_copied_devices(new_home, id, &[old_home], &[named(tablet), named(own.id)])
             .await,
         Ok(0)
     );
@@ -241,12 +256,12 @@ async fn a_space_home_takes_devices_only_on_the_word_of_the_copys_server(store: 
     // With that server's word the device goes, and the sign-out is carried on.
     assert_eq!(
         store
-            .sign_out_copied_devices(new_home, id, &[old_home], &[phone])
+            .sign_out_copied_devices(new_home, id, &[old_home], &[named(phone)])
             .await,
         Ok(1)
     );
     assert!(held(store, id).await.is_empty());
-    assert_eq!(signed_out(store, id).await, [phone]);
+    assert_eq!(signed_out(store, id).await, [named(phone)]);
 }
 
 async fn an_account_erased_here_is_never_made_again(store: &SqlStore) {
@@ -326,12 +341,172 @@ async fn the_mark_of_the_replayed_records_is_kept(store: &SqlStore) {
     assert_eq!(store.member_records_replayed().await, Ok(true));
 }
 
+/// A sign-out names one registration. A device registered again since, or holding another key,
+/// signed in again: no older list takes it away.
+async fn a_device_that_signed_in_again_is_not_taken_away(store: &SqlStore) {
+    let (old_home, new_home) = (ServerId::random(), ServerId::random());
+    let id = UserId::random();
+    let phone = DeviceId::random();
+    let mut copy = copy_of(id, &unique_email("again"));
+    copy.devices = vec![registration(phone)];
+    store
+        .apply_member_account(a_space(), old_home, &copy)
+        .await
+        .expect("the copy");
+
+    let first = device(id, phone);
+    let registered_later = Device {
+        created_at: MADE_AT + time::Duration::hours(1),
+        ..first.clone()
+    };
+    let with_another_key = Device {
+        dpop_jkt: Some("another".to_owned()),
+        ..first.clone()
+    };
+    for now in [registered_later, with_another_key] {
+        DeviceRepo::upsert(store, &now).await.expect("signed in");
+        assert_eq!(
+            store
+                .sign_out_copied_devices(new_home, id, &[old_home], &[named(phone)])
+                .await,
+            Ok(0)
+        );
+        assert_eq!(held(store, id).await, [phone]);
+    }
+    DeviceRepo::upsert(store, &first).await.expect("as listed");
+    assert_eq!(
+        store
+            .sign_out_copied_devices(new_home, id, &[old_home], &[named(phone)])
+            .await,
+        Ok(1)
+    );
+}
+
+/// Two sign-outs of one device at once both succeed.
+async fn one_device_signed_out_twice_at_once_is_no_error(store: &SqlStore) {
+    let id = UserId::random();
+    let phone = DeviceId::random();
+    let mut copy = copy_of(id, &unique_email("twice"));
+    copy.devices = vec![registration(phone)];
+    store
+        .apply_member_account(a_space(), ServerId::random(), &copy)
+        .await
+        .expect("the copy");
+
+    let (one, other) = tokio::join!(
+        DeviceRepo::remove_signed_out(store, phone),
+        DeviceRepo::remove_signed_out(store, phone),
+    );
+    one.expect("signed out");
+    other.expect("signed out");
+    assert_eq!(signed_out(store, id).await, [named(phone)]);
+}
+
+/// Sign-outs are kept only where another server could ever have to hear of them.
+async fn a_server_that_federates_nothing_of_an_account_keeps_no_sign_outs(store: &SqlStore) {
+    let local = user(&unique_email("alone"));
+    UserRepo::insert(store, &local).await.expect("account");
+    let phone = DeviceId::random();
+    DeviceRepo::upsert(store, &device(local.id, phone))
+        .await
+        .expect("a device");
+    DeviceRepo::remove_signed_out(store, phone)
+        .await
+        .expect("signed out");
+    assert!(signed_out(store, local.id).await.is_empty());
+
+    let me = ServerInfo::server_id(store);
+    store
+        .put_vault(&VaultFederation::federated(
+            Owner::User(local.id),
+            me,
+            vec![ServerId::random()],
+        ))
+        .await
+        .expect("federated");
+    DeviceRepo::upsert(store, &device(local.id, phone))
+        .await
+        .expect("a device");
+    DeviceRepo::remove_signed_out(store, phone)
+        .await
+        .expect("signed out");
+    assert_eq!(signed_out(store, local.id).await, [named(phone)]);
+}
+
+/// Past the limit a record can carry, the sign-outs made last are the ones kept.
+async fn the_latest_sign_outs_are_the_ones_passed_on(store: &SqlStore) {
+    let id = UserId::random();
+    let (phone, laptop) = (DeviceId::random(), DeviceId::random());
+    let mut copy = copy_of(id, &unique_email("latest"));
+    copy.devices = vec![registration(phone), registration(laptop)];
+    store
+        .apply_member_account(a_space(), ServerId::random(), &copy)
+        .await
+        .expect("the copy");
+
+    for (earlier, later) in [(phone, laptop), (laptop, phone)] {
+        for id_of_device in [earlier, later] {
+            DeviceRepo::upsert(store, &device(id, id_of_device))
+                .await
+                .expect("a device");
+            DeviceRepo::remove_signed_out(store, id_of_device)
+                .await
+                .expect("signed out");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(
+            store.signed_out_devices(id, 1).await,
+            Ok(vec![named(later)])
+        );
+    }
+}
+
+/// The server a copy was said to come from has no claim on it once the copy moves elsewhere,
+/// whether its own vault's home moved or the server it followed was unpaired.
+async fn a_copy_that_moves_forgets_the_origin_said_for_it(store: &SqlStore) {
+    let me = ServerInfo::server_id(store);
+    for unpair in [false, true] {
+        let (origin, heir, then) = (ServerId::random(), ServerId::random(), ServerId::random());
+        let space = a_space();
+        let id = UserId::random();
+        let copy = copy_of(id, &unique_email("moved"));
+        assert_eq!(
+            store
+                .apply_inherited_account(space, heir, origin, &copy)
+                .await,
+            Ok(MemberApply::Applied)
+        );
+        let mut own = VaultFederation::federated(Owner::User(id), then, vec![me]);
+        if !unpair {
+            store.put_vault(&own).await.expect("its own vault");
+        }
+        own.policy = Policy::Local;
+        store.put_vault(&own).await.expect("its own vault");
+        if unpair {
+            store.forget_peer(heir).await.expect("unpaired");
+        }
+        assert_eq!(
+            store.account_standing(id).await,
+            Ok(AccountStanding::Copy(then))
+        );
+        assert_eq!(
+            store.apply_member_account(space, origin, &copy).await,
+            Ok(MemberApply::Refused)
+        );
+    }
+}
+
 async fn run_all(store: &SqlStore) {
     an_inherited_account_makes_a_copy_that_its_own_server_can_take_back(store).await;
     only_a_real_removal_is_recorded_as_a_sign_out(store).await;
     a_space_home_takes_devices_only_on_the_word_of_the_copys_server(store).await;
     an_account_erased_here_is_never_made_again(store).await;
     the_copy_of_an_unpaired_server_may_come_back(store).await;
+    a_device_that_signed_in_again_is_not_taken_away(store).await;
+    one_device_signed_out_twice_at_once_is_no_error(store).await;
+    a_server_that_federates_nothing_of_an_account_keeps_no_sign_outs(store).await;
+    the_latest_sign_outs_are_the_ones_passed_on(store).await;
+    a_copy_that_moves_forgets_the_origin_said_for_it(store).await;
     the_mark_of_the_replayed_records_is_kept(store).await;
 }
 

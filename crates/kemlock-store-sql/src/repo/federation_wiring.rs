@@ -38,7 +38,7 @@ use kemlock_federation::extra::{
 };
 use kemlock_federation::home::{Policy, VaultFederation};
 use kemlock_federation::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
-use kemlock_federation::members::{self, MemberAccount, MemberDevice};
+use kemlock_federation::members::{self, MemberAccount, MemberDevice, SignedOutDevice};
 use kemlock_federation::ports::{Peer, ReplicaStore, VaultRepo};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, OnConflict};
@@ -861,22 +861,29 @@ impl MemberStore for SqlStore {
         &self,
         user: UserId,
         limit: usize,
-    ) -> Result<Vec<DeviceId>, StoreError> {
+    ) -> Result<Vec<SignedOutDevice>, StoreError> {
         let held: HashSet<DeviceId> = DeviceRepo::list(self, user)
             .await?
             .into_iter()
             .map(|d| d.id)
             .collect();
+        // The rows of devices registered again are left out, so that many more are read.
+        let read = u64::try_from(limit.saturating_add(held.len())).unwrap_or(u64::MAX);
         Ok(signed_out_devices::Entity::find()
             .filter(signed_out_devices::Column::UserId.eq(user.0))
             .order_by_desc(signed_out_devices::Column::RemovedAt)
             .order_by_desc(signed_out_devices::Column::DeviceId)
+            .limit(read)
             .all(self.reader())
             .await
             .store()?
             .into_iter()
-            .map(|row| DeviceId(row.device_id))
-            .filter(|id| !held.contains(id))
+            .map(|row| SignedOutDevice {
+                id: DeviceId(row.device_id),
+                registered_at: row.registered_at,
+                jkt: row.jkt,
+            })
+            .filter(|d| !held.contains(&d.id))
             .take(limit)
             .collect())
     }
@@ -886,7 +893,7 @@ impl MemberStore for SqlStore {
         signer: ServerId,
         user: UserId,
         vouched: &[ServerId],
-        devices: &[DeviceId],
+        devices: &[SignedOutDevice],
     ) -> Result<u64, StoreError> {
         let me = ReplicaStore::server_id(self);
         // Only a copy, and not one this server speaks for.
@@ -903,12 +910,14 @@ impl MemberStore for SqlStore {
             return Ok(0);
         }
         let mut gone = 0;
-        for id in devices {
-            if DeviceRepo::get(self, *id)
-                .await?
-                .is_some_and(|d| d.user == user)
-            {
-                DeviceRepo::remove_signed_out(self, *id).await?;
+        for signed_out in devices {
+            // Only the registration named: one made since, or with another key, signed in again.
+            if DeviceRepo::get(self, signed_out.id).await?.is_some_and(|d| {
+                d.user == user
+                    && d.created_at.unix_timestamp() == signed_out.registered_at
+                    && d.dpop_jkt == signed_out.jkt
+            }) {
+                DeviceRepo::remove_signed_out(self, signed_out.id).await?;
                 gone += 1;
             }
         }

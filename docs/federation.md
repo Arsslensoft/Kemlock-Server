@@ -834,15 +834,23 @@ replica added after a promotion. A home that only has the member from such a rec
 second promotion, serves them but does not publish them to further replicas.
 
 **Signing a member's device out after a promotion.** The new home also publishes
-`member-signed-out`, `{0: 1, 1: user id, 2: up to 1024 device ids}`: devices of the member that were
-really removed at it, by a sign-out or by an earlier home's record of one, and are not registered
-again. A device that is only missing from an account's list is never named, so one added at another
-server is not taken for a signed-out one. A replica removes them, with their sessions, from a copy
-only if the copy follows the signing home, or a server whose `member-account` or `member-heir` record
-of this user the space holds. It never touches an account that began there, a copy it speaks for, or
-one whose personal vault it federates, and a space that was never the member's home can touch
-nothing. It is a removal only. A replica added after a promotion may hold no word of the server its
-copy follows: a sign-out does not reach that copy.
+`member-signed-out`, `{0: 1, 1: user id, 2: up to 1024 of {0: device id, 1: when it was registered
+(Unix seconds), 2: DPoP thumbprint, absent when none}}`: registrations of the member's devices that
+were really removed at it, by a sign-out or by an earlier home's record of one, of devices not
+registered again. A device that is only missing from an account's list is never named, so one added
+at another server is not taken for a signed-out one. A replica removes a registration it holds, with
+its sessions, only when the registration time and the key are the ones named: a device that signed
+in again since is another registration and stays. It does so for a copy only, and only if the copy
+follows the signing home, or a server whose `member-account` or `member-heir` record of this user
+the space holds. It never touches an account that began there, a copy it speaks for, or one whose
+personal vault it federates, and a space that was never the member's home can touch nothing. It is a
+removal only. A list signed by a former home of the space is passed over when a later account record
+of that user is held. A replica added after a promotion may hold no word of the server its copy
+follows: a sign-out does not reach that copy.
+
+A server keeps a sign-out to pass on only for an account that could be published to another: a copy,
+or one whose own vault or a space it is in is federated. A server that federates nothing of an
+account records none.
 
 A device signed out at a new home is **not** signed out at the account's own server, if that still
 runs or comes back: its next record lists the device again, and the replicas that follow it take it

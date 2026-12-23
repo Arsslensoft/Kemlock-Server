@@ -140,7 +140,11 @@ pub(crate) mod signed_out_devices {
         pub user_id: Uuid,
         #[sea_orm(primary_key, auto_increment = false)]
         pub device_id: Uuid,
+        /// Unix milliseconds.
         pub removed_at: i64,
+        /// When the removed registration was made, in Unix seconds.
+        pub registered_at: i64,
+        pub jkt: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

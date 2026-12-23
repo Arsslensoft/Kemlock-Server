@@ -747,7 +747,7 @@ impl<S: FedStore> Replica<S> {
                     .store
                     .signed_out_devices(user, members::MAX_SIGNED_OUT)
                     .await?;
-                devices.sort();
+                devices.sort_by_key(|device| device.id);
                 if !devices.is_empty() || publisher.last(members::SIGNED_OUT_KIND, key).is_some() {
                     let gone = SignedOut { user, devices };
                     self.publish(&mut publisher, members::SIGNED_OUT_KIND, gone.to_payload())

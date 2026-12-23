@@ -327,29 +327,48 @@ impl Inherited {
     }
 }
 
-/// A [`SIGNED_OUT_KIND`] record: `{0: 1, 1: user id, 2: array of device ids}`. It names the
-/// account's devices that were really removed (signed out), never ones merely missing from a list.
+/// One registration of a device that was signed out. The time it was made and its key tell it
+/// from a later registration of the same device, so no server takes away a device that signed in
+/// again since, whatever order the records arrive in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedOutDevice {
+    pub id: DeviceId,
+    /// When the registration was made (Unix seconds), as the account's records carry it.
+    pub registered_at: i64,
+    /// The thumbprint of its DPoP key, where it had one.
+    pub jkt: Option<String>,
+}
+
+/// A [`SIGNED_OUT_KIND`] record: `{0: 1, 1: user id, 2: array of {0: device id (16), 1:
+/// registered at (Unix seconds), 2: DPoP thumbprint (absent when none)}}`. It names the account's
+/// registrations that were really removed (signed out), never devices merely missing from a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedOut {
     pub user: UserId,
     /// In id order, so one list always encodes to the same bytes.
-    pub devices: Vec<DeviceId>,
+    pub devices: Vec<SignedOutDevice>,
 }
 
 impl SignedOut {
     pub fn to_payload(&self) -> Vec<u8> {
+        let devices = self
+            .devices
+            .iter()
+            .map(|d| {
+                let mut entry = vec![
+                    (0, Value::bytes(d.id.as_bytes())),
+                    (1, secs(d.registered_at)),
+                ];
+                if let Some(jkt) = &d.jkt {
+                    entry.push((2, Value::text(jkt)));
+                }
+                Value::map(entry)
+            })
+            .collect();
         Value::map(vec![
             (0, Value::Uint(VERSION)),
             (1, Value::bytes(self.user.as_bytes())),
-            (
-                2,
-                Value::Array(
-                    self.devices
-                        .iter()
-                        .map(|d| Value::bytes(d.as_bytes()))
-                        .collect(),
-                ),
-            ),
+            (2, Value::Array(devices)),
         ])
         .encode()
     }
@@ -368,9 +387,16 @@ impl SignedOut {
         let devices = list
             .iter()
             .map(|v| {
-                let id = <[u8; 16]>::try_from(v.as_bytes()?)
-                    .map_err(|_| FedError::Malformed("a device id has 16 bytes"))?;
-                Ok(DeviceId(uuid16(id)))
+                let d = v.as_fields()?;
+                d.only(&[0, 1, 2])?;
+                Ok(SignedOutDevice {
+                    id: DeviceId(uuid16(d.fixed::<16>(0)?)),
+                    registered_at: from_secs(d.uint(1)?)?,
+                    jkt: d
+                        .get(2)
+                        .map(|v| v.as_text().map(str::to_owned))
+                        .transpose()?,
+                })
             })
             .collect::<Result<_>>()?;
         Ok(SignedOut {
@@ -522,5 +548,23 @@ mod tests {
         let value = Value::decode(&payload).expect("decode");
         let f = value.as_fields().expect("a map");
         assert!(f.get(14).is_none());
+    }
+    #[test]
+    fn a_signed_out_list_reads_back_as_written() {
+        let list = SignedOut {
+            user: UserId::random(),
+            devices: [Some("thumbprint".to_owned()), None]
+                .into_iter()
+                .map(|jkt| SignedOutDevice {
+                    id: DeviceId::random(),
+                    registered_at: 1_700_000_000,
+                    jkt,
+                })
+                .collect(),
+        };
+        assert_eq!(
+            SignedOut::from_payload(&list.to_payload()).expect("a list"),
+            list
+        );
     }
 }
