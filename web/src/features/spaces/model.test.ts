@@ -993,6 +993,30 @@ describe('replacing the keys of a space that has a chain', () => {
     expect(api.putBatch).not.toHaveBeenCalled();
   });
 
+  it('sets aside only what doesn’t open, and only when the person says so', async () => {
+    const other = '50000000-0000-4000-8000-000000000007';
+    const { spaceDeps, api, crypto, loaded } = await waiting([served(ITEM, INFRA), served(other, INFRA)]);
+    crypto.replaced = {
+      ok: true,
+      records: [{ entry: 'ZW50cnk', signature: 'c2ln' }],
+      seals: [],
+      names: [],
+      held: [ITEM],
+      rotated: [`collection:${INFRA}`],
+    };
+    const no = vi.fn(async (_ids: string[]) => false);
+    await expect(replaceKeys(spaceDeps, loaded, () => undefined, undefined, no)).rejects.toBeInstanceOf(ReplaceCancelled);
+    expect(no).toHaveBeenCalledWith([ITEM]);
+    expect(api.appendChain).not.toHaveBeenCalled();
+
+    const yes = vi.fn(async (_ids: string[]) => true);
+    await expect(replaceKeys(spaceDeps, loaded, () => undefined, undefined, yes)).resolves.toMatchObject({
+      held: 0,
+      setAside: 1,
+    });
+    expect(api.appendChain.mock.calls[0]?.[1].held).toEqual([ITEM]);
+  });
+
   it('sends nothing when the request would not fit in what the route reads', async () => {
     const { spaceDeps, api, crypto, loaded } = await waiting([served(ITEM, INFRA)]);
     const big = {

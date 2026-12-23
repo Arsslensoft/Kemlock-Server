@@ -694,7 +694,9 @@ impl<'a> Build<'a> {
                 .state
                 .access(&self.me, &collection)
                 .is_some_and(|rights| rights.edit);
-            let again = if may_edit && item.key_version.checked_add(1) == Some(*version) {
+            // Any older version this unlock holds the key of: what is named held here has to be
+            // what can't be opened, since it can only be deleted afterwards.
+            let again = if may_edit && item.key_version < *version {
                 self.rewrite(session, item, &id, &collection, *version, secret, &owner)
             } else {
                 None

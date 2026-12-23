@@ -3495,6 +3495,58 @@ fn items_left_under_an_old_key_version_are_sealed_again_for_the_batch_route() {
     // A reseal signs its writes too, with the collection bound.
     assert_signed_rewrite(&owner, &space, item_out, &general, &me);
 
+    // The next replacement seals the item two versions up, while this unlock holds its old key,
+    // instead of naming it held: what is held can only be deleted.
+    let nia = [0xD9u8; 16];
+    let (_nia, nia_bundle, nia_signature) = open_signed_account(nia);
+    let nia_text = uuid_text(&nia);
+    make(
+        &mut owner,
+        &space,
+        &mut chain,
+        json!({"action": "invite", "member": nia_text, "role": "member", "custom": [],
+               "grants": [{"collection": general_text, "permission": "view"}]}),
+    );
+    make(
+        &mut owner,
+        &space,
+        &mut chain,
+        json!({"action": "confirm", "member": nia_text,
+               "bundle": b64::encode(&nia_bundle.to_bytes()),
+               "bundleSignature": b64::encode(&nia_signature),
+               "fingerprint": b64::encode(&nia_bundle.fingerprint())}),
+    );
+    make(
+        &mut owner,
+        &space,
+        &mut chain,
+        json!({"action": "remove", "member": nia_text}),
+    );
+    let renamed = |target: &str| {
+        find(&out["names"], "target", target)["name"]
+            .as_str()
+            .expect("name")
+            .to_owned()
+    };
+    let behind: Replacement = serde_json::from_value(json!({
+        "items": [served_item(&item, 1, &sealed.ciphertext, &sealed.item_key)],
+        "names": [
+            {"target": "space", "sealed": renamed("space")},
+            {"target": format!("collection:{general_text}"),
+             "sealed": renamed(&format!("collection:{general_text}"))},
+        ],
+    }))
+    .expect("a replacement");
+    let third = serde_json::to_value(
+        owner
+            .build_key_replacement(&space, AT, &behind)
+            .expect("a build"),
+    )
+    .expect("json");
+    assert_eq!(third["ok"], true, "{third}");
+    assert_eq!(third["held"], json!([]));
+    assert_eq!(third["writes"][0]["item"]["keyVersion"], 3);
+
     // An account that holds no chain of the space builds nothing.
     let (other, _, _) = open_signed_account([0xD8; 16]);
     assert_eq!(

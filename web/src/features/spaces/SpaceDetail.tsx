@@ -90,11 +90,13 @@ export default function SpaceDetail() {
   const [confirming, setConfirming] = useState<ConfirmState | null>(null);
   const [replacing, setReplacing] = useState<ReplaceProgress | null>(null);
   // The items a replacement would hold, and what takes the person's answer back to it.
-  const [holding, setHolding] = useState<{ ids: string[]; answer: (go: boolean) => void } | null>(null);
-  const confirmHeld = (ids: string[]) =>
+  // `unreadable`: they are listed but don't open here, rather than not listed.
+  const [holding, setHolding] = useState<{ ids: string[]; unreadable: boolean; answer: (go: boolean) => void } | null>(null);
+  const confirmHeld = (unreadable: boolean) => (ids: string[]) =>
     new Promise<boolean>((resolve) => {
       setHolding({
         ids,
+        unreadable,
         answer: (go) => {
           setHolding(null);
           resolve(go);
@@ -197,15 +199,20 @@ export default function SpaceDetail() {
         onOpenChange={(open) => {
           if (!open) holding?.answer(false);
         }}
-        title={t('space.keys.hold.title')}
+        title={t(holding?.unreadable ? 'space.keys.unreadable.title' : 'space.keys.hold.title')}
         confirmLabel={t('space.keys.hold.confirm')}
         onConfirm={() => holding?.answer(true)}
       >
-        <p>{t('space.keys.hold.body', { count: holding?.ids.length ?? 0 })}</p>
+        <p>
+          {t(holding?.unreadable ? 'space.keys.unreadable.body' : 'space.keys.hold.body', {
+            count: holding?.ids.length ?? 0,
+          })}
+        </p>
         <ul>
           {(holding?.ids ?? []).slice(0, HELD_SHOWN).map((id) => {
             const item = vaultStore.items.get(id);
-            return <li key={id}>{item && item.data ? itemName(item) : t('space.keys.hold.unnamed')}</li>;
+            // The start of its id tells one unreadable item from another.
+            return <li key={id}>{item && item.data ? itemName(item) : `${t('space.keys.hold.unnamed')} (${id.slice(0, 8)})`}</li>;
           })}
         </ul>
         {(holding?.ids.length ?? 0) > HELD_SHOWN ? (
@@ -244,7 +251,7 @@ export default function SpaceDetail() {
           setReplaced(null);
           setReplacing({ phase: 'reading', done: 0, total: 0 });
           void change(() =>
-            replaceKeys(spaceDeps, detail, setReplacing, confirmHeld).catch((caught: unknown) => {
+            replaceKeys(spaceDeps, detail, setReplacing, confirmHeld(false), confirmHeld(true)).catch((caught: unknown) => {
               // The person said no: nothing was sent, and there is nothing to report.
               if (caught instanceof ReplaceCancelled) return undefined;
               throw caught;

@@ -1125,6 +1125,8 @@ export interface Replaced {
   rewritten: number;
   /** Items named held: not in the signed manifest, so not taken as accepted. */
   held: number;
+  /** Listed items that didn't open here, named held because the person said to set them aside. */
+  setAside?: number;
   /** The signed list of what was written isn't stored yet: it is tried again while the page is open. */
   unpublished?: boolean;
 }
@@ -1247,7 +1249,9 @@ async function resealReportData(deps: SpaceDeps, spaceId: string): Promise<void>
  * ids) said to go on. Both go in one request, so the new versions and the
  * items under them land together: once they are in the chain nobody can open an item left under an
  * old version. When that can't be (the request is too large, an item the manifest lists doesn't
- * open here, the space has no manifest) nothing is sent and `ReplaceBlocked` says why. The items
+ * open here, the space has no manifest) nothing is sent and `ReplaceBlocked` says why. An item that
+ * doesn't open is named held instead when `confirmUnreadable` (given the ids) says so: otherwise one
+ * such item would keep a marked key in use for good, since no write is taken under it. The items
  * and the names are read again if the head moved and the records are made again. `progress` says
  * how far it is.
  */
@@ -1256,6 +1260,7 @@ export async function replaceKeys(
   detail: SpaceDetail,
   progress: (p: ReplaceProgress) => void = () => undefined,
   confirmHeld?: (ids: string[]) => Promise<boolean>,
+  confirmUnreadable?: (ids: string[]) => Promise<boolean>,
 ): Promise<Replaced> {
   if (!isChained(detail) || !keysAwaitReplacement(detail)) return { rewritten: 0, held: 0 };
   const spaceId = detail.view.space.id;
@@ -1263,6 +1268,8 @@ export async function replaceKeys(
   let counts: Replaced = { rewritten: 0, held: 0 };
   /** The items the person agreed to have held: a retry after a conflict doesn't ask again. */
   const agreed = new Set<string>();
+  /** As `agreed`, for the listed items that don't open. */
+  const setAside = new Set<string>();
   const sent = await appendBuilt(deps, detail, async () => {
     // Everything this depends on is read now, so a retry after a conflict builds on the new state.
     const trust = await checkSpaceChain(deps, spaceId, detail.view.me.user);
@@ -1294,20 +1301,28 @@ export async function replaceKeys(
       replacement: { items: accepted, names },
     });
     // An item the manifest lists that this unlock can't open can't be named held: it is the
-    // member's own, and held it would be lost.
-    if (built.ok && (built.held?.length ?? 0) > 0) {
-      throw new ReplaceBlocked('unreadable', built.held?.length ?? 0);
+    // member's own, and held it would be lost. Only the person may say to set it aside; what is
+    // named is what the worker couldn't open in this very attempt.
+    const unreadable = built.ok ? (built.held ?? []) : [];
+    if (unreadable.some((id) => !setAside.has(id))) {
+      if (!confirmUnreadable) throw new ReplaceBlocked('unreadable', unreadable.length);
+      if (!(await confirmUnreadable(unreadable))) throw new ReplaceCancelled();
+      for (const id of unreadable) setAside.add(id);
     }
     // Only items of a collection the record replaces can be named held; the worker leaves a key
     // alone that it doesn't hold or can't edit, and the items of it stay as they are.
     const replaced = new Set(built.ok ? (built.rotated ?? []) : []);
     const unlisted = rest.filter((item) => replaced.has(`collection:${item.collection}`));
-    counts = { rewritten: built.ok ? (built.writes?.length ?? 0) : 0, held: unlisted.length };
+    counts = {
+      rewritten: built.ok ? (built.writes?.length ?? 0) : 0,
+      held: unlisted.length,
+      ...(unreadable.length > 0 ? { setAside: unreadable.length } : {}),
+    };
     if (confirmHeld && unlisted.some((item) => !agreed.has(item.id))) {
       if (!(await confirmHeld(unlisted.map((item) => item.id)))) throw new ReplaceCancelled();
       for (const item of unlisted) agreed.add(item.id);
     }
-    return { built, held: unlisted.map((item) => item.id) };
+    return { built, held: [...unlisted.map((item) => item.id), ...unreadable] };
   });
   if (!sent.appended) return { rewritten: 0, held: 0 };
   progress({ phase: 'sending', done: counts.rewritten, total: counts.rewritten });
