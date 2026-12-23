@@ -227,7 +227,15 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
         Ok(grant)
     }
 
-    /// The grantor says yes before the wait ends.
+    /// What [`approve`](Self::approve) would refuse, said before anything one-time is spent on the
+    /// grantor's fresh proof.
+    pub async fn check_approve(&self, actor: &Actor, id: GrantId) -> Result<(), AppError> {
+        let mut grant = self.owned(actor, id).await?;
+        grant.approve_early(self.env.now()).map_err(grant_error)
+    }
+
+    /// The grantor says yes before the wait ends. It releases the root key at once, so the caller
+    /// takes a fresh proof of the grantor first: a session alone is not enough.
     pub async fn approve(&self, actor: &Actor, id: GrantId) -> Result<EmergencyGrant, AppError> {
         let mut grant = self.owned(actor, id).await?;
         let from = grant.state;

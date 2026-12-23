@@ -7,10 +7,13 @@
 //! `GET /kem/v1/emergency/grants/{id}/files/{fileId}` (the file routes, which have the blob
 //! store).
 
+use super::guard;
+use super::two_step::{ProofRequest, require_proof_via_api};
 use crate::dto::decode;
 use crate::extract::{Authed, Body};
 use crate::openapi::ProblemDoc;
 use crate::problem::{Problem, rate_limited};
+use crate::ratelimit::ip_key;
 use crate::state::{Api, Crypto, Store};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
@@ -380,15 +383,23 @@ impl<S: Store + EmergencyRepo, P: Crypto, K: TokenSigner + Clone + 'static> Api<
     }
 
     /// `POST /kem/v1/emergency/grants/{id}/approve`: the grantor says yes before the wait ends.
+    /// It hands the root key over at once, so it takes the fresh proof replacing the Recovery Kit
+    /// takes: a session alone can't skip the wait.
     pub(crate) async fn handle_emergency_approve(
         State(api): State<Self>,
         authed: Authed,
         Path(id): Path<String>,
+        body: Body,
     ) -> Result<Json<EmergencyGrantDto>, Problem> {
-        let grant = api
-            .emergency_access()
-            .approve(&authed.actor, grant_id(&id)?)
+        guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
+        let id = grant_id(&id)?;
+        let request: ProofRequest = body.json()?;
+        // What can be known to be wrong is said before the proof is spent.
+        api.emergency_access()
+            .check_approve(&authed.actor, id)
             .await?;
+        require_proof_via_api(&api, &authed, authed.actor.user, &request.proof, true).await?;
+        let grant = api.emergency_access().approve(&authed.actor, id).await?;
         Ok(Json(EmergencyGrantDto::from_grant(&grant)))
     }
 
@@ -576,7 +587,11 @@ fn doc_initiate() {}
     post, path = "/kem/v1/emergency/grants/{id}/approve", tag = "emergency-access",
     security(("dpop" = [])),
     params(("id" = String, Path, description = "The grant id")),
-    responses((status = 200, description = "Approved before the wait ended", body = EmergencyGrantDto))
+    request_body = ProofRequest,
+    responses(
+        (status = 200, description = "Approved before the wait ended", body = EmergencyGrantDto),
+        (status = 400, description = "No fresh proof, or a wrong one", body = ProblemDoc, content_type = "application/problem+json"),
+    )
 )]
 #[allow(dead_code)]
 fn doc_approve() {}
@@ -658,6 +673,7 @@ fn doc_file() {}
         GrantViewDto,
         OverviewResponse,
         KeyReleaseResponse,
+        ProofRequest,
         EmergencyItemDto,
         EmergencyItemsResponse
     ))

@@ -88,6 +88,17 @@ impl Scene {
         self.kim_session = Session::from_tokens(&kim.json()["tokens"]);
     }
 
+    /// The grantor approves early, proving the password again.
+    async fn approve(&self, id: &str) -> Reply {
+        let proof = password_proof(&self.sam, GRANTOR).await;
+        self.sam(
+            "POST",
+            &format!("/kem/v1/emergency/grants/{id}/approve"),
+            Some(json!({ "proof": proof })),
+        )
+        .await
+    }
+
     /// Runs the timer the way the server's job would.
     async fn run_timer(&self) -> u64 {
         ApproveDue {
@@ -297,13 +308,7 @@ async fn the_grantor_can_approve_early() {
     )
     .await;
 
-    let approved = s
-        .sam(
-            "POST",
-            &format!("/kem/v1/emergency/grants/{id}/approve"),
-            None,
-        )
-        .await;
+    let approved = s.approve(&id).await;
     assert_eq!(approved.status, StatusCode::OK, "{:?}", approved.json());
 
     let key = s
@@ -311,6 +316,38 @@ async fn the_grantor_can_approve_early() {
         .await;
     assert_eq!(key.status, StatusCode::OK);
     assert_eq!(key.json()["sealedKey"], sealed_box());
+}
+
+#[tokio::test]
+async fn a_session_alone_cannot_skip_the_wait() {
+    let s = scene().await;
+    let id = s.confirmed("view", 30).await;
+    s.kim(
+        "POST",
+        &format!("/kem/v1/emergency/grants/{id}/initiate"),
+        None,
+    )
+    .await;
+    let approve = format!("/kem/v1/emergency/grants/{id}/approve");
+
+    let bare = s.sam("POST", &approve, None).await;
+    assert!(bare.status.is_client_error(), "no proof: {:?}", bare.status);
+    let guess = s
+        .sam("POST", &approve, Some(json!({"proof": "123456"})))
+        .await;
+    assert_eq!(guess.status, StatusCode::BAD_REQUEST, "{:?}", guess.json());
+    // The contact's own password proves nothing about the grantor.
+    let proof = password_proof(&s.kim, CONTACT).await;
+    let other = s
+        .kim("POST", &approve, Some(json!({ "proof": proof })))
+        .await;
+    assert_eq!(other.status, StatusCode::NOT_FOUND);
+
+    let key = s
+        .kim("GET", &format!("/kem/v1/emergency/grants/{id}/key"), None)
+        .await;
+    assert_eq!(key.status, StatusCode::FORBIDDEN);
+    assert_eq!(s.approve(&id).await.status, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -323,12 +360,7 @@ async fn the_grantor_never_gets_the_contacts_box_and_a_stranger_gets_nothing() {
         None,
     )
     .await;
-    s.sam(
-        "POST",
-        &format!("/kem/v1/emergency/grants/{id}/approve"),
-        None,
-    )
-    .await;
+    s.approve(&id).await;
 
     let grantor = s
         .sam("GET", &format!("/kem/v1/emergency/grants/{id}/key"), None)
@@ -772,13 +804,7 @@ async fn the_contact_reads_the_grantors_vault_only_while_the_key_is_released() {
         )
         .await;
     }
-    let approved = s
-        .sam(
-            "POST",
-            &format!("/kem/v1/emergency/grants/{id}/approve"),
-            None,
-        )
-        .await;
+    let approved = s.approve(&id).await;
     assert_eq!(approved.status, StatusCode::OK, "{:?}", approved.json());
 
     // One item a page, each once.
