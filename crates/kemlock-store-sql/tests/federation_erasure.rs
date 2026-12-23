@@ -737,3 +737,32 @@ async fn forgetting_the_old_home_keeps_a_vault_another_server_took_over() {
             .is_empty()
     );
 }
+
+/// A copy that can't be stored whole leaves nothing behind: an account without its marker would be
+/// taken for one of this server's own and refused for good.
+#[tokio::test]
+async fn an_account_copy_that_fails_leaves_no_half_account() {
+    let store = memory().await;
+    let home = ServerId::random();
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    let good = copy_of(id, &unique_email("ada"));
+    let mut bad = good.clone();
+    bad.key_version = 2;
+    bad.past_bundles = vec![kemlock_federation::members::PastBundle {
+        key_version: 1,
+        public_bundle: vec![1; 10],
+        bundle_signature: vec![2; 10],
+        superseded_at: i64::MAX,
+    }];
+    assert!(store.apply_member_account(vault, home, &bad).await.is_err());
+    assert_eq!(UserRepo::by_id(&store, id).await, Ok(None));
+    assert_eq!(
+        store.apply_member_account(vault, home, &good).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(
+        store.account_standing(id).await,
+        Ok(AccountStanding::Copy(home))
+    );
+}

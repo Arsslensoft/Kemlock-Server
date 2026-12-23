@@ -4,6 +4,7 @@
 //! replica's deletion of its copy, and the lease a replication job runs under.
 
 use super::privacy::erase_replica_vault;
+use super::users::{insert_in, update_in};
 use crate::convert::corrupt;
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
@@ -34,7 +35,10 @@ use kemlock_federation::members::{MemberAccount, MemberDevice};
 use kemlock_federation::ports::VaultRepo;
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, OnConflict};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    TransactionTrait,
+};
 use std::collections::HashSet;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -280,6 +284,52 @@ impl FedAdminRepo for SqlStore {
     }
 }
 
+/// When each past bundle of a copied account began, with when the current one did: a version began
+/// when the one before it ended (the first, when the account was made).
+fn past_bundle_starts(account: &MemberAccount) -> Result<Vec<OffsetDateTime>, StoreError> {
+    let mut began = account.created_at;
+    let mut starts = Vec::with_capacity(account.past_bundles.len() + 1);
+    for past in &account.past_bundles {
+        starts.push(from_secs(began, "a past bundle's start")?);
+        began = past.superseded_at;
+    }
+    if !account.past_bundles.is_empty() {
+        starts.push(from_secs(began, "a bundle's start")?);
+    }
+    Ok(starts)
+}
+
+/// What the account signed under its earlier keys is checked against these, and not after the home
+/// says it replaced them: each is kept as of when it began (`starts`, from
+/// [`past_bundle_starts`]), and the current one too.
+async fn record_past_bundles<C: ConnectionTrait>(
+    conn: &C,
+    account: &MemberAccount,
+    starts: Vec<OffsetDateTime>,
+) -> Result<(), StoreError> {
+    for (past, start) in account.past_bundles.iter().zip(&starts) {
+        crate::tables::account_bundles::record(
+            conn,
+            account.id.0,
+            i64::from(past.key_version),
+            &past.public_bundle,
+            &past.bundle_signature,
+            *start,
+        )
+        .await?;
+    }
+    if let Some(start) = starts.get(account.past_bundles.len()) {
+        crate::tables::account_bundles::set_recorded_at(
+            conn,
+            account.id.0,
+            i64::from(account.key_version),
+            *start,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// The user an account copy describes, given the account it replaces (if any).
 fn user_of(account: &MemberAccount, existing: Option<&User>) -> Result<User, StoreError> {
     Ok(User {
@@ -511,50 +561,35 @@ impl MemberStore for SqlStore {
         {
             return Ok(MemberApply::Refused);
         }
+        // Every time is read before anything is written: a record that can't be stored whole is
+        // refused whole.
+        let past = past_bundle_starts(account)?;
+        for registration in &account.devices {
+            from_secs(registration.created_at, "a copied device's creation time")?;
+        }
         let mut changed = false;
+        // The account and the marker that says it is a copy are written together: an account left
+        // without its marker would be taken for one of this server's own, and never updated again.
+        let txn = self.writer().begin().await.store()?;
         match &existing {
             None => {
-                UserRepo::insert(self, &user).await?;
+                insert_in(&txn, &user).await?;
                 changed = true;
             }
             Some(current) if *current != user => {
-                UserRepo::update(self, &user).await?;
+                update_in(&txn, &user).await?;
                 changed = true;
             }
             Some(_) => {}
         }
-        // What the account signed under its earlier keys is checked against these, and not after the
-        // home says it replaced them: a version began when the one before it ended, so each is kept
-        // as of then (the first, when the account was made), and the current one too.
-        let mut began = account.created_at;
-        for past in &account.past_bundles {
-            crate::tables::account_bundles::record(
-                self.writer(),
-                account.id.0,
-                i64::from(past.key_version),
-                &past.public_bundle,
-                &past.bundle_signature,
-                from_secs(began, "a past bundle's start")?,
-            )
-            .await?;
-            began = past.superseded_at;
-        }
-        if !account.past_bundles.is_empty() {
-            crate::tables::account_bundles::set_recorded_at(
-                self.writer(),
-                account.id.0,
-                i64::from(account.key_version),
-                from_secs(began, "a bundle's start")?,
-            )
-            .await?;
-        }
+        record_past_bundles(&txn, account, past).await?;
         if !replicated {
             replicated_accounts::Entity::insert(replicated_accounts::ActiveModel {
                 user_id: Set(account.id.0),
                 home: Set(home.0),
                 synced_at: Set(now_secs()),
             })
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         } else {
@@ -565,10 +600,11 @@ impl MemberStore for SqlStore {
                     Expr::value(now_secs()),
                 )
                 .filter(replicated_accounts::Column::UserId.eq(account.id.0))
-                .exec(self.writer())
+                .exec(&txn)
                 .await
                 .store()?;
         }
+        txn.commit().await.store()?;
 
         // The registrations: the home's list is the list.
         let current = DeviceRepo::list(self, account.id).await?;
