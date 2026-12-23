@@ -307,6 +307,8 @@
 
   "unlock.title": "Open your vault",
   "unlock.lede": "You're signed in as {email}. This browser still needs your vault key, and only your master password makes it.",
+  "unlock.lede.noPassword": "You're signed in as {email}. This browser still needs your vault key.",
+  "unlock.noPassword": "This account has no master password. Sign in again to open the vault, or use another way below.",
   "unlock.password": "Master password",
   "unlock.submit": "Open the vault",
   "unlock.other": "Or open it another way",
