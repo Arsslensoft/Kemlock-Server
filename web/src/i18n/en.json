@@ -310,6 +310,7 @@
   "sso.noAccount": "There is no account for you on this server, and it does not make one from single sign-on. Ask your administrator for an invitation.",
   "signIn.create": "Create an account",
   "signUp.lede": "Your keys are made here, in this browser: the master password never leaves it.",
+  "signUp.signedIn": "This tab is signed in as {email}, and that account stays as it is. To make another account, sign out first, or open this page in a private window.",
   "signUp.refused": "This server didn't take that address for a new account. Ask your administrator for an invitation.",
   "signIn.footer": "Your master password unlocks your vault in this browser. The server never receives it.",
   "signIn.opening": "Opening your vault",

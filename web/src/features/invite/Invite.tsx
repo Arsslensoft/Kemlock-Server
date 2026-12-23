@@ -237,7 +237,7 @@ function MakeAccount({ open }: { open: boolean }) {
     body = (
       <>
         <Notice tone="warn">
-          <p>{t('invite.signedIn', { email: signedInAs })}</p>
+          <p>{t(open ? 'signUp.signedIn' : 'invite.signedIn', { email: signedInAs })}</p>
         </Notice>
         <Link to="/vault" className={buttonClass({ variant: 'primary', size: 'large' })}>
           {t('invite.ready.vault')}

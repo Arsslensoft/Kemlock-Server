@@ -133,3 +133,19 @@ describe('the new item route', () => {
     expect(at.search['kind']).toBeUndefined();
   });
 });
+
+describe('the sign-up page', () => {
+  async function arrive(signupsAllowed: boolean) {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(['config'], { setup: 'complete', signupsAllowed });
+    const history = createMemoryHistory({ initialEntries: ['/sign-up'] });
+    const router = createAppRouter({ queryClient, session: createSession() }, history);
+    await router.load();
+    return router.state.location.pathname;
+  }
+
+  it('is there only while the server takes sign-ups', async () => {
+    expect(await arrive(false)).toBe('/sign-in');
+    expect(await arrive(true)).toBe('/sign-up');
+  });
+});
