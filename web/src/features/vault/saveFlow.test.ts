@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/errors';
 import { fileKeyText, kma1Length } from '@/lib/kma1';
 import { type AttachmentEntry, copiedEntries, entryBody, readAttachments, storedEntries } from './attachments';
 import { type FormResult, UploadError, saveWithExtras } from './saveFlow';
@@ -107,6 +108,22 @@ describe('saving an item', () => {
     expect(w.inputs[0]).toMatchObject({ kind: 'login', owner: 'space:s', collectionId: 'col-1', entry: true, fields: { name: 'GitHub' } });
     expect(outcome).toMatchObject({ linkFailures: [] });
     expect(w.files.start).not.toHaveBeenCalled();
+  });
+
+  it('does not make a second item when the answer to the first try was lost', async () => {
+    const w = world();
+    // The server holds the form's id already: the first try stored it.
+    const stored = item(C, 'login', { name: 'GitHub' });
+    const save = vi.fn(async (input: SaveInput) => {
+      if (!input.existing) throw new ApiError(412, { type: 'urn:kemlock:problem:stale-revision', title: 'taken' } as never);
+      return w.save(input);
+    });
+    const deps = { ...w.deps, save, refresh: async () => (w.items.set(C, stored), true) };
+    const outcome = await saveWithExtras(deps, { ...request({ result: result() }), id: C });
+    expect(save.mock.calls[0]?.[0].id).toBe(C);
+    expect(save.mock.calls[1]?.[0].existing).toBe(stored);
+    expect(outcome.item.id).toBe(C);
+    expect(w.items.size).toBe(1);
   });
 
   it('edits the item it is given', async () => {

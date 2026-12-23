@@ -14,7 +14,7 @@
 // Links. A link is two-way, so each item the form links to is written to name this one, and each
 // item it no longer links to is written to drop it. An end that is right already is left alone, so
 // a retry only does what is left. A failed end doesn't undo the save: it is reported by name.
-import { mayHaveLanded } from '@/api/errors';
+import { isApiError, mayHaveLanded } from '@/api/errors';
 import type { FilesApi } from '@/api/files';
 import type { ItemFiles } from '@/api/itemFiles';
 import { readBytes } from '@/lib/files';
@@ -57,6 +57,8 @@ export interface SaveRequest {
   filesBefore?: string[];
   /** Files an earlier try already sent (an `UploadError` carried them): they are not sent again. */
   uploaded?: AttachmentEntry[];
+  /** The id a new item is made under, chosen once by the form: every try of one form makes one item. */
+  id?: string | undefined;
 }
 
 export interface SaveDeps {
@@ -188,6 +190,22 @@ async function rollBack(
   }
 }
 
+/**
+ * Makes the new item under the form's id. The answer to an earlier try may have been lost after the
+ * server stored it: the server then says the id is taken, and what it stored is updated instead.
+ */
+async function create(deps: SaveDeps, input: SaveInput, id: string): Promise<VaultItem> {
+  try {
+    return await deps.save({ ...input, id });
+  } catch (error) {
+    const taken = isApiError(error, 'stale-revision') || isApiError(error, 'already-exists');
+    if (!taken || !deps.refresh || !(await deps.refresh())) throw error;
+    const made = deps.lookup(id);
+    // Taken and not in the vault: deleted since, so this one is a new item.
+    return deps.save(made ? { ...input, existing: made } : input);
+  }
+}
+
 export async function saveWithExtras(deps: SaveDeps, request: SaveRequest): Promise<SaveOutcome> {
   const { result } = request;
   const base = { kind: request.kind, owner: request.owner, collectionId: request.collectionId, entry: result.entry };
@@ -200,11 +218,12 @@ export async function saveWithExtras(deps: SaveDeps, request: SaveRequest): Prom
   const already = result.uploads.map((entry) => held.get(entry.id)).filter((e): e is AttachmentEntry => e !== undefined);
   const todo = result.uploads.filter((entry) => !held.has(entry.id));
 
-  let item = await deps.save({
+  const input: SaveInput = {
     ...base,
     existing: request.existing,
     fields: already.length > 0 ? { ...result.fields, ...result.withUploaded(already) } : result.fields,
-  });
+  };
+  let item = await (request.existing || request.id === undefined ? deps.save(input) : create(deps, input, request.id));
   const sent: AttachmentEntry[] = [];
   let named = already;
 

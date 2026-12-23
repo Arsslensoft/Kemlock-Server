@@ -101,6 +101,8 @@ export default function NewItem() {
       : undefined;
   const where = picked ?? (sourceHome ? `${sourceHome.spaceId}/${sourceHome.collectionId}` : '');
   const env = useItemFormEnv(existing?.id);
+  /** The id this form's new item is made under, the same for every try. */
+  const formId = useRef<string | undefined>(undefined);
   // What the item had when the form opened: what it links to now is compared with the links, and the
   // files it keeps with the files, so an end or a file that failed once is dealt with by the next Save.
   const opened = useRef<{ links: string[]; files: string[] } | undefined>(undefined);
@@ -182,6 +184,7 @@ export default function NewItem() {
   }
 
   async function submit(result: FormResult) {
+    formId.current ??= globalThis.crypto.randomUUID();
     if (busyRef.current) return;
     busyRef.current = true;
     setPending(true);
@@ -205,6 +208,7 @@ export default function NewItem() {
           linksBefore: opened.current?.links ?? [],
           filesBefore: opened.current?.files ?? [],
           uploaded,
+          id: formId.current,
         },
       );
       if (outcome.linkFailures.length > 0) {
@@ -220,6 +224,8 @@ export default function NewItem() {
       if (caught instanceof UploadError) {
         setSavedItem(caught.saved);
         setUploaded(caught.uploaded);
+        // Rolled back: its id is spent.
+        if (!caught.saved) formId.current = undefined;
         if (isApiError(caught.reason, 'stale-revision')) setStaleConflict(true);
         setError(describeError(caught.reason));
       } else {
