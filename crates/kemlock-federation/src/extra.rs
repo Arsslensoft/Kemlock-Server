@@ -623,8 +623,8 @@ pub trait VaultErasure: Send + Sync {
     }
 
     /// `home` says it erased `vault`, which this server holds nothing of. An account erased here
-    /// that could still return (an admin erased the copy) stays erased from now on, when it
-    /// followed `home` or `home` offered its vault. A store that keeps no such mark does nothing.
+    /// that could still return (an admin erased the copy) stays erased from now on, when that
+    /// copy followed `home`. A store that keeps no such mark does nothing.
     fn keep_erased(&self, _vault: Owner, _home: ServerId) -> impl Future<Output = R<()>> + Send {
         ready(Ok(()))
     }

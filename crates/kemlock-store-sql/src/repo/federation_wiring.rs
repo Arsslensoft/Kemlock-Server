@@ -1454,12 +1454,9 @@ impl VaultErasure for SqlStore {
         let Owner::User(user) = vault else {
             return Ok(());
         };
-        // Only the word of a server the account is known to be of.
-        let followed = self.copy_home(user).await? == Some(home);
-        let offered = FedAdminRepo::offer(self, vault)
-            .await?
-            .is_some_and(|offer| offer.home == home);
-        if followed || offered {
+        // Only the word of the server the copy followed, whose marker outlives the erasure. Any
+        // paired server can offer any id, so an offer says nothing.
+        if self.copy_home(user).await? == Some(home) {
             erased_accounts::Entity::update_many()
                 .col_expr(erased_accounts::Column::Returnable, Expr::value(false))
                 .filter(erased_accounts::Column::UserId.eq(user.0))
