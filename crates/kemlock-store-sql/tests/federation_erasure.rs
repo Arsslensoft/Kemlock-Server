@@ -1370,3 +1370,213 @@ async fn a_promoted_copy_keeps_the_devices_its_home_had_listed() {
         1
     );
 }
+
+/// What the console warns about before a vault is made home here: an account nobody could then
+/// sign in to.
+#[tokio::test]
+async fn an_account_with_no_way_in_here_is_told_apart() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let former = ServerId::random();
+    assert_eq!(store.no_way_in(UserId::random()).await, Ok(true), "not here");
+
+    // It began here: the password lets it in.
+    let account = user(&unique_email("ada"));
+    UserRepo::insert(&store, &account).await.expect("account");
+    let kept = DeviceId::random();
+    signed_in(&store, &account, kept, "kept-jkt").await;
+    assert_eq!(store.no_way_in(account.id).await, Ok(false));
+
+    // Handed over, the password changed there: the device that registered here still lets it in.
+    let vault = Owner::User(account.id);
+    let (handed, _) = handed_and_back(&account, me, former);
+    store.put_vault(&handed).await.expect("handed over");
+    let mut record = copy_of(account.id, account.email.as_str());
+    record.updated_at = account.updated_at.unix_timestamp() + 10;
+    record.wrapped_root_key = vec![0x77; 100];
+    record.devices = vec![registration(kept, "kept")];
+    assert_eq!(
+        store.apply_member_account(vault, former, &record).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(store.no_way_in(account.id).await, Ok(false));
+
+    // That device replaced by one that registered there only.
+    record.updated_at += 10;
+    record.devices = vec![registration(DeviceId::random(), "new")];
+    assert_eq!(
+        store.apply_member_account(vault, former, &record).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(store.no_way_in(account.id).await, Ok(true));
+
+    // A copy has no password here, and the devices its home lists let it in once it is promoted.
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    store
+        .put_vault(&VaultFederation::federated(vault, former, vec![me]))
+        .await
+        .expect("settings");
+    let mut copy = copy_of(id, &unique_email("kim"));
+    assert_eq!(
+        store.apply_member_account(vault, former, &copy).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(store.no_way_in(id).await, Ok(true));
+    copy.updated_at += 10;
+    copy.devices = vec![registration(DeviceId::random(), "listed")];
+    assert_eq!(
+        store.apply_member_account(vault, former, &copy).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(store.no_way_in(id).await, Ok(false));
+}
+
+/// The rows that were there before registrations were recorded: a vault promoted away before its
+/// homes were remembered has no history, and its devices are not taken for this server's own.
+#[tokio::test]
+async fn a_vault_that_moved_before_its_history_was_kept_leaves_its_devices_unmarked() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let url = common::file_url(&dir.path().join("db.sqlite3"));
+    let store = SqlStore::connect(&url).await.expect("a new database");
+    let me = ServerInfo::server_id(&store);
+    let other = ServerId::random();
+
+    let mut accounts = Vec::new();
+    for (name, home, epoch) in [
+        ("stayed", me, 1),
+        ("away", other, 1),
+        ("back", me, 3),
+    ] {
+        let account = user(&unique_email(name));
+        UserRepo::insert(&store, &account).await.expect("account");
+        let device = DeviceId::random();
+        signed_in(&store, &account, device, name).await;
+        let replica = if home == me { other } else { me };
+        let mut settings =
+            VaultFederation::federated(Owner::User(account.id), home, vec![replica]);
+        settings.epoch = epoch;
+        store.put_vault(&settings).await.expect("settings");
+        accounts.push((account.id, device, name));
+    }
+    store.close().await.expect("closed");
+
+    let db = sea_orm::Database::connect(url.clone())
+        .await
+        .expect("a raw connection");
+    for sql in [
+        "UPDATE devices SET registered_jkt = NULL",
+        "DELETE FROM seaql_migrations WHERE version = 'm20261222_040003_s4_device_registered_jkt'",
+    ] {
+        sea_orm::ConnectionTrait::execute_unprepared(&db, sql)
+            .await
+            .expect("the old state is put back");
+    }
+    db.close().await.expect("closed");
+
+    let store = SqlStore::connect(&url).await.expect("the migration runs");
+    for (user, device, name) in accounts {
+        assert_eq!(
+            store.may_sign_in_by_key(user, device, name).await,
+            Ok(name == "stayed"),
+            "{name}"
+        );
+    }
+}
+
+/// Has the next write lock move every vault homed at `from` to `to`, as a promotion committed just
+/// before the lock was taken would. The writers of a home take that lock too, so what was read
+/// before it may be out of date, and what is read under it is not.
+async fn moved_as_the_lock_is_taken(url: &str, from: ServerId, to: ServerId) {
+    let db = sea_orm::Database::connect(url)
+        .await
+        .expect("a raw connection");
+    let sql = format!(
+        "CREATE TRIGGER promoted AFTER UPDATE ON server_meta BEGIN \
+         UPDATE vault_federation SET home = x'{}' WHERE home = x'{}'; END",
+        to.0.simple(),
+        from.0.simple()
+    );
+    sea_orm::ConnectionTrait::execute_unprepared(&db, &sql)
+        .await
+        .expect("the trigger is made");
+    db.close().await.expect("closed");
+}
+
+#[tokio::test]
+async fn unpairing_keeps_what_was_promoted_before_the_erasing_lock() {
+    use kemlock_federation::forget::Forgetting;
+
+    for space in [false, true] {
+        let (store, dir) = common::file().await;
+        let url = common::file_url(&dir.path().join("kemlock.db"));
+        let me = ServerInfo::server_id(&store);
+        let (peer, third) = (ServerId::random(), ServerId::random());
+        let id = UserId::random();
+        let vault = if space {
+            Owner::Space(SpaceId::random())
+        } else {
+            Owner::User(id)
+        };
+        store
+            .put_vault(&VaultFederation::federated(vault, peer, vec![me]))
+            .await
+            .expect("settings");
+        if !space {
+            assert_eq!(
+                store
+                    .apply_member_account(vault, peer, &copy_of(id, &unique_email("ada")))
+                    .await,
+                Ok(MemberApply::Applied)
+            );
+        }
+        let item = ItemId::random();
+        put(&store, draft(item, vault, None, 1)).await;
+        moved_as_the_lock_is_taken(&url, peer, third).await;
+
+        let forgotten = store.forget_peer(peer).await.expect("forgotten");
+
+        let home = store.get_vault(vault).await.expect("read").map(|v| v.home);
+        assert_eq!(home, Some(third), "the promotion landed");
+        assert_eq!((forgotten.accounts, forgotten.vaults), (0, 0), "{vault:?}");
+        assert!(ItemStore::get(&store, item).await.expect("read").is_some());
+        if !space {
+            assert!(UserRepo::by_id(&store, id).await.expect("read").is_some());
+        }
+    }
+}
+
+/// Registering decides under the lock whether this server speaks for the account, so a promotion
+/// that lands as the lock is taken leaves the device unmarked.
+#[tokio::test]
+async fn a_device_registered_as_the_vault_moves_away_is_not_marked() {
+    let (store, dir) = common::file().await;
+    let url = common::file_url(&dir.path().join("kemlock.db"));
+    let me = ServerInfo::server_id(&store);
+    let (replica, third) = (ServerId::random(), ServerId::random());
+    let ada = user(&unique_email("ada"));
+    UserRepo::insert(&store, &ada).await.expect("account");
+    store
+        .put_vault(&VaultFederation::federated(
+            Owner::User(ada.id),
+            me,
+            vec![replica],
+        ))
+        .await
+        .expect("settings");
+    moved_as_the_lock_is_taken(&url, me, third).await;
+
+    signed_in(&store, &ada, DeviceId::random(), "jkt").await;
+
+    let home = store
+        .get_vault(Owner::User(ada.id))
+        .await
+        .expect("read")
+        .map(|v| v.home);
+    assert_eq!(home, Some(third), "the promotion landed");
+    assert_eq!(rows_in(&url, "devices").await, 1);
+    assert_eq!(
+        rows_in(&url, "devices WHERE registered_jkt IS NOT NULL").await,
+        0
+    );
+}

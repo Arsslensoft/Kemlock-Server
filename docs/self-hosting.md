@@ -139,6 +139,24 @@ name or a link that opens anything without signing in.
 A bad value stops the start and names the setting. The admin console shows whether mail is set up.
 The Kemlock API mails from a task of its own, so a slow SMTP server does not hold up a sign-in.
 
+### Open sign-ups tell whether an address has an account (`KEMLOCK_SIGNUPS_ALLOWED`)
+
+While anyone may sign up, anyone can find out whether an address has an account: making one for an
+address that is taken is answered `already-exists`. Signing in and prelogin do not tell, and
+verifying the email of a new account (below) does not change this answer. What limits it:
+
+- `KEMLOCK_SIGNUPS_ALLOWED=false` closes it: a sign-up is refused before the address is looked up.
+  An invitation answers only for the address it was sent to.
+- `KEMLOCK_SIGNUPS_DOMAINS_WHITELIST` narrows it to the listed domains, which stay open to sign-ups
+  even with `KEMLOCK_SIGNUPS_ALLOWED=false`.
+- One client address (an IPv4 address or an IPv6 /56) gets 10 sign-ups an hour
+  (`KEMLOCK_RATE_REGISTER_PER_HOUR`), counted by each replica. Someone with many addresses gets that
+  many times more, so this slows the question and does not stop it. Behind a reverse proxy it needs
+  the real client address (see "Reverse proxies").
+- Asking about a free address makes the account, so it can't be done without leaving a trace.
+
+If who has an account is private, keep sign-ups closed and invite people.
+
 ### Verifying the email of a new account (`KEMLOCK_SIGNUPS_VERIFY`)
 
 Off by default. When it is on and the server can send mail (`KEMLOCK_SMTP_HOST` is set), an account made on

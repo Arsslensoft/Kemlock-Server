@@ -493,7 +493,7 @@ where
         settings: store.clone(),
         log: store.clone(),
         env: api.crypto.clone(),
-        notices: api.hub.notices(),
+        notices: api.background_notices(),
     };
     let account_routes = kemlock_api_kem::account_router(api.clone(), store.clone(), erasure_files);
     let gate: Arc<dyn AdminGate> = Arc::new(ApiGate::new(api.clone()));
@@ -586,7 +586,10 @@ where
                 api.crypto.clone(),
             ))
             // "Delete user" takes the whole erasure: Sends, files, the sign-in log, federated peers.
-            .with_account_erasure(Arc::new(admin_erasure))
+            .with_account_erasure(Arc::new(crate::privacy::ToItsEnd {
+                erasure: Arc::new(admin_erasure),
+                api: api.clone(),
+            }))
             .on_settings_saved({
                 let settings = settings.clone();
                 move || settings.nudge()

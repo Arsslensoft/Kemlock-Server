@@ -358,6 +358,73 @@ async fn the_only_owner_of_a_space_with_others_must_hand_it_over_first() {
 }
 
 #[tokio::test]
+async fn a_refused_or_cancelled_erasure_mails_nobody() {
+    let world = World::new();
+    let user = account("ada@example.org");
+    world.store.put_user(user.clone());
+    let privacy = FakePrivacy::new(&world.store);
+    let sent = Sent::default();
+    let eraser = EraseAccount {
+        notices: Notices::with_outbox(Arc::new(sent.clone())),
+        ..erase(&world, &privacy)
+    };
+
+    privacy.lock().blocking = vec![SpaceId::random()];
+    assert!(eraser.execute(user.id, Requester::Account).await.is_err());
+    privacy.lock().blocking = Vec::new();
+    // Refused by the erasing transaction itself.
+    privacy.lock().last_admin = true;
+    assert!(
+        eraser
+            .execute(user.id, Requester::Admin(UserId::random()))
+            .await
+            .is_err()
+    );
+    privacy.lock().last_admin = false;
+    // Scheduled, then cancelled before it was carried out.
+    privacy.lock().retention.deleted_account_grace_days = 14;
+    eraser
+        .execute(user.id, Requester::Account)
+        .await
+        .expect("scheduled");
+    world.env.clock.advance(Duration::days(15));
+    privacy.cancel_erasure(user.id).await.expect("an admin");
+    assert_eq!(eraser.erase_due(user.id).await, Ok(None));
+
+    assert!(sent.0.lock().expect("lock").is_empty());
+}
+
+#[tokio::test]
+async fn an_address_nobody_confirmed_is_not_told() {
+    let world = World::new();
+    let user = account("ada@example.org");
+    world.store.put_user(user.clone());
+    world
+        .store
+        .hold_unconfirmed(
+            user.id,
+            [7; 32],
+            world.env.now(),
+            world.env.now() + Duration::days(1),
+        )
+        .await
+        .expect("held");
+    let privacy = FakePrivacy::new(&world.store);
+    let sent = Sent::default();
+
+    let outcome = EraseAccount {
+        notices: Notices::with_outbox(Arc::new(sent.clone())),
+        ..erase(&world, &privacy)
+    }
+    .execute(user.id, Requester::Admin(UserId::random()))
+    .await
+    .expect("the erasure works");
+
+    assert!(matches!(outcome, Erasure::Erased(_)));
+    assert!(sent.0.lock().expect("lock").is_empty());
+}
+
+#[tokio::test]
 async fn erasing_an_unknown_account_is_not_found() {
     let world = World::new();
     let privacy = FakePrivacy::new(&world.store);

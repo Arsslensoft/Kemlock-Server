@@ -21,8 +21,9 @@ use kemlock_app::ports::{StoreError, UserRepo};
 use kemlock_app::profile::ProfileRepo;
 use kemlock_app::register::WRAPPED_ROOT_KEY_LEN;
 use kemlock_crypto::bundle::Bundle;
+use kemlock_crypto::first_password::{self, FirstPassword};
 use kemlock_crypto::sig::SignerKey;
-use kemlock_crypto::{first_password, kx1, sig1};
+use kemlock_crypto::{kx1, sig1};
 use kemlock_domain::{DeviceId, ItemId, Owner, User, UserId, UserResilience};
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -1530,7 +1531,19 @@ async fn an_account_with_nothing_to_prove_takes_a_first_password_with_its_keys()
     let ticket = unb64(started.json()["ticket"].as_str().expect("a ticket"));
     let wrapped = [2u8; WRAPPED_ROOT_KEY_LEN];
     let signed_by = |signer: &sig1::SigningKey| {
-        let message = first_password::message(&ticket, &upload, &wrapped);
+        // What `kdf()` sends, and the versions of an account that has neither Secret Key nor
+        // `opaque2`, which the request leaves out.
+        let message = first_password::message(&FirstPassword {
+            ticket: &ticket,
+            upload: &upload,
+            wrapped_root_key: &wrapped,
+            salt: &[8; 16],
+            memory_kib: 65536,
+            iterations: 3,
+            parallelism: 4,
+            secret_key_version: 0,
+            auth_protocol_version: 1,
+        });
         let signature = signer
             .sign_sig(sig1::context::FIRST_PASSWORD, &message)
             .expect("signs");
@@ -1557,6 +1570,64 @@ async fn an_account_with_nothing_to_prove_takes_a_first_password_with_its_keys()
         "{:?}",
         refused.json()
     );
+
+    // Nothing of what is stored can be changed under the signature.
+    let flipped = |bytes: &[u8]| {
+        let mut bytes = bytes.to_vec();
+        bytes[0] ^= 1;
+        json!(b64(&bytes))
+    };
+    let changes = [
+        ("ticket", None, flipped(&ticket)),
+        ("upload", None, flipped(&upload)),
+        ("wrappedRootKey", None, flipped(&wrapped)),
+        ("kdf", Some("salt"), flipped(&[8; 16])),
+        ("kdf", Some("memoryKib"), json!(65537)),
+        ("kdf", Some("iterations"), json!(4)),
+        ("kdf", Some("parallelism"), json!(5)),
+        ("secretKeyVersion", None, json!(1)),
+        ("authProtocolVersion", None, json!(2)),
+    ];
+    for (field, inner, value) in changes {
+        let mut body = signed_by(&key);
+        match inner {
+            Some(inner) => body[field][inner] = value,
+            None => body[field] = value,
+        }
+        let refused = sam.call("POST", first, Some(body)).await;
+        let problem = refused.json();
+        assert!(
+            problem["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains("key proof does not verify")),
+            "{field} {inner:?}: {problem}"
+        );
+    }
+    // A version left out is signed as what the account has: one that came back with a Secret Key
+    // keeps it, so the same signature no longer says what would be stored.
+    rig.app
+        .store
+        .set_resilience(
+            sam.id,
+            UserResilience {
+                secret_key_version: 1,
+                ..UserResilience::default()
+            },
+        )
+        .await
+        .expect("a Secret Key");
+    let refused = sam.call("POST", first, Some(signed_by(&key))).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.json()
+    );
+    rig.app
+        .store
+        .set_resilience(sam.id, UserResilience::default())
+        .await
+        .expect("none again");
 
     let set = sam.call("POST", first, Some(signed_by(&key))).await;
     assert_eq!(set.status, StatusCode::NO_CONTENT, "{:?}", set.json());

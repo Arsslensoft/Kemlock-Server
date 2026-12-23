@@ -4,7 +4,8 @@
 //!
 //! The rows already here are marked only for accounts that are not copies and whose vault never
 //! had another home: every one of those registered here. Of the others nothing says where a row
-//! came from, so they stay unmarked.
+//! came from, so they stay unmarked. `home_history` only remembers what moved since it was added,
+//! so a vault at a later epoch, or homed elsewhere now, counts as moved too.
 
 use sea_orm_migration::prelude::*;
 
@@ -30,8 +31,8 @@ impl MigrationTrait for Migration {
                 )
                 .await?;
         }
-        // `owner_type = 1` is a user's personal vault (`Owner::TYPE_USER`), and `home_history` is
-        // set from a vault's first promotion on. Running it again writes the same values.
+        // `owner_type = 1` is a user's personal vault (`Owner::TYPE_USER`); `server_meta` holds
+        // this server's id. Running it again writes the same values.
         manager
             .get_connection()
             .execute_unprepared(
@@ -39,7 +40,8 @@ impl MigrationTrait for Migration {
                  WHERE user_id NOT IN (SELECT user_id FROM replicated_accounts) \
                  AND user_id NOT IN \
                  (SELECT owner_id FROM vault_federation \
-                  WHERE owner_type = 1 AND home_history IS NOT NULL)",
+                  WHERE owner_type = 1 AND (home_history IS NOT NULL OR epoch > 1 \
+                  OR home NOT IN (SELECT server_id FROM server_meta)))",
             )
             .await?;
         Ok(())

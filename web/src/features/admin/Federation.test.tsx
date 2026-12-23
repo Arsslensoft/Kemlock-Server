@@ -97,6 +97,21 @@ describe('FederationView', () => {
     expect(onPromote).toHaveBeenCalledWith(expect.objectContaining({ id: 'v1' }), true);
   });
 
+  it('warns before a promotion after which nobody could sign in', async () => {
+    const held = OVERVIEW.vaults[0]!;
+    view({ ...OVERVIEW, vaults: [{ ...held, noWayIn: true }] });
+    expect(screen.queryByRole('alert')).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Promote to home: this server for Family' }));
+    const region = screen.getByRole('region', { name: 'Make VPS the home of Family?' });
+    expect(within(region).getByRole('alert')).toHaveTextContent(/Nobody can sign in to this account on VPS/);
+  });
+
+  it('gives no such warning when there is a way in', async () => {
+    view();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Promote to home: this server for Family' }));
+    expect(screen.queryByText(/Nobody can sign in/)).toBeNull();
+  });
+
   it('does not offer a promotion for a vault already homed here', () => {
     view();
     expect(screen.queryByRole('button', { name: 'Promote to home: this server for Side projects' })).not.toBeInTheDocument();

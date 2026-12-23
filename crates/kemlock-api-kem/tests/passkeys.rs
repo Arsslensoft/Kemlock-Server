@@ -500,11 +500,13 @@ async fn a_challenge_that_is_not_ours_or_is_old_is_refused() {
     body["challenge"] = json!(b64(&[1, 2, 3]));
     let forged = pk.verify(&client, body).await;
     assert_eq!(forged.status, StatusCode::BAD_REQUEST);
+    assert_eq!(forged.problem(), "invalid-request");
 
     let body = pk.passkey_answer(&client, &mut authenticator).await;
     pk.app.clock.advance(Duration::minutes(6));
     let late = pk.verify(&client, body).await;
     assert_eq!(late.status, StatusCode::BAD_REQUEST, "{:?}", late.json());
+    assert_eq!(late.problem(), "challenge-expired", "{:?}", late.json());
 
     // Not an object, and a member that isn't ours.
     let mut body = pk.passkey_answer(&client, &mut authenticator).await;

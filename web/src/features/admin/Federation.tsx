@@ -520,6 +520,11 @@ export function FederationView({
                             >
                               {t('admin.fed.decline')}
                             </Button>
+                            {rehomeFor === vault.id && onAcceptRehome && vault.noWayIn ? (
+                              <div className="adm-banner bad" role="alert">
+                                <p>{t('admin.fed.noWayIn', { self: self.name })}</p>
+                              </div>
+                            ) : null}
                             {rehomeFor === vault.id && onAcceptRehome ? (
                               <Button
                                 size="small"
@@ -564,6 +569,11 @@ export function FederationView({
               })}
             </p>
             <p>{t('admin.fed.promote.apps')}</p>
+            {promoted.noWayIn ? (
+              <div className="adm-banner bad" role="alert">
+                <p>{t('admin.fed.noWayIn', { self: self.name })}</p>
+              </div>
+            ) : null}
             <CheckBox
               label={t('admin.fed.promote.down', { old: nameOf(promoted.homeId) })}
               hint={t('admin.fed.promote.downHint')}

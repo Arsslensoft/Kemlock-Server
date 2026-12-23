@@ -9,6 +9,7 @@ use crate::replay::{Full, TimedSet};
 use kemlock_app::admin::{InviteGate, InviteTicket, Live};
 use kemlock_app::dedup::TagStore;
 use kemlock_app::devices::{DeviceUseRepo, RecordDeviceUse, USE_GRANULARITY};
+use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::ports::{
     DeviceRepo, EventLog, ItemStore, PasswordAuth, SecretSeal, ServerInfo, TokenRepo, TokenSigner,
     Totp, TwoFactorRepo, UserRepo,
@@ -84,6 +85,26 @@ impl<T> Store for T where
 pub trait Crypto: PasswordAuth + SecretSeal + Totp + Platform + Clone + 'static {}
 
 impl<T> Crypto for T where T: PasswordAuth + SecretSeal + Totp + Platform + Clone + 'static {}
+
+/// [`Api::background_notices`]'s outbox.
+struct Behind<S, P, K> {
+    api: Api<S, P, K>,
+    notices: Notices,
+}
+
+impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Outbox for Behind<S, P, K> {
+    fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
+        let notices = self.notices.clone();
+        self.api
+            .background
+            .spawn(async move { notices.send(notice).await });
+        Box::pin(async {})
+    }
+
+    fn sends_mail(&self) -> bool {
+        self.notices.mails()
+    }
+}
 
 /// The most spent login states remembered at once, like the DPoP proof ids.
 const MAX_USED_STATES: usize = 100_000;
@@ -179,8 +200,9 @@ pub struct Limits {
     pub setup: Limiter,
     /// Registration: 10 an hour.
     pub register: Limiter,
-    /// Second-step challenges made per account: 10 in 5 minutes (as long as a challenge lives),
-    /// so someone who holds the password can't pile up open challenges to guess codes on.
+    /// Second-step challenges made per account: 10 in 5 minutes, so someone who holds the password
+    /// can't pile up open challenges to guess codes on (one that lists mailed codes lives as long
+    /// as the code; the guesses are counted per account whatever the number open).
     pub challenges: Limiter,
     /// Authenticated requests per device: 240 a minute, then a refusal until the minute ends
     /// (flat; counted once the session is found good, see `Authed`). Anyone who can
@@ -415,6 +437,16 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             assertions: std::sync::OnceLock::new(),
             two_step_settings: std::sync::OnceLock::new(),
         })))
+    }
+
+    /// The server's notices, sent behind whatever asks for one: nothing waits for the mail
+    /// server, and a request that is dropped doesn't take its mail with it. For a mail nobody's
+    /// answer depends on.
+    pub fn background_notices(&self) -> Notices {
+        Notices::with_outbox(Arc::new(Behind {
+            api: self.clone(),
+            notices: self.hub.notices(),
+        }))
     }
 
     /// Tells the sign-in use cases what this server can answer as a second step, so the methods

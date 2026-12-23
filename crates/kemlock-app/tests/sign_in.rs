@@ -977,7 +977,7 @@ async fn a_second_step_started_before_the_stamp_changed_is_refused() {
             .sign_in()
             .check_second_step_allowed(&step.challenge)
             .await,
-        Err(AppError::Invalid("the challenge has expired"))
+        Err(AppError::ChallengeExpired)
     );
     world.env.clock.advance(Duration::seconds(31));
     let code = totp_code(&world, user);
@@ -991,7 +991,7 @@ async fn a_second_step_started_before_the_stamp_changed_is_refused() {
                 jkt: "jkt-1".to_owned(),
             })
             .await,
-        Err(AppError::Invalid("the challenge has expired"))
+        Err(AppError::ChallengeExpired)
     );
     assert!(world.store.refresh_tokens().is_empty());
 }

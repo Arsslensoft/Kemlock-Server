@@ -12,6 +12,11 @@ pub enum AppError {
     /// Wrong credentials, code or token. Deliberately says nothing more.
     #[error("unauthorized")]
     Unauthorized,
+    /// A genuine sign-in challenge that is too old, or whose account has ended its sessions since
+    /// the first step: the sign-in starts again from there. A challenge this server did not seal is
+    /// [`AppError::Invalid`].
+    #[error("the sign-in challenge has expired")]
+    ChallengeExpired,
     /// A session ended for a reason the device should show: `"refresh-token-reuse"`,
     /// `"device-key-changed"`, `"expired"`, `"account-disabled"`, `"account-being-deleted"` or
     /// `"security-stamp-changed"` or `"signed-out"`.

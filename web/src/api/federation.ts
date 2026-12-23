@@ -155,6 +155,8 @@ export interface WireVault {
   heldDemotion?: { newHome: string; epoch: number; issuedAt: number; split?: boolean } | null;
   /** Every promotion that waits, one for each server that would become the home. */
   heldPromotions?: Array<{ newHome: string; epoch: number; issuedAt: number; split?: boolean }>;
+  /** Nobody could sign in to the account here, were this server its home (absent from older servers). */
+  noWayIn?: boolean;
 }
 
 export interface WireOffer {
@@ -394,6 +396,7 @@ function vaultOf(vault: WireVault): FedVault {
         }
       : null,
     heldPromotions: (vault.heldPromotions ?? []).map((p) => ({ newHomeId: p.newHome, epoch: p.epoch, at: p.issuedAt, split: p.split })),
+    noWayIn: vault.noWayIn ?? false,
   };
 }
 
