@@ -124,6 +124,8 @@ export interface KeeperDeps {
 export const VERIFY_EVERY_MS = 5 * 60_000;
 /** How long after a write the next manifest is signed, so a burst of writes is one manifest. */
 export const PUBLISH_AFTER_MS = 2_000;
+/** The longest wait before another try at storing a manifest. */
+const RETRY_MAX_MS = 60_000;
 
 function defaultSchedule(run: () => void, ms: number): () => void {
   const timer = setTimeout(run, ms);
@@ -210,6 +212,8 @@ export function createManifestKeeper(deps: KeeperDeps) {
   let epoch = 0;
   let warning: ManifestWarning = NO_WARNING;
   let cancelTimer: (() => void) | undefined;
+  /** Flushes in a row that left something unstored: the wait before the next try grows with it. */
+  let misses = 0;
   let queue: Promise<void> = Promise.resolve();
   /** Ledger updates, in the order the server served them; hashing runs ahead of it, in parallel. */
   let ledgerTail: Promise<void> = Promise.resolve();
@@ -448,11 +452,20 @@ export function createManifestKeeper(deps: KeeperDeps) {
       restored.delete(checked.key);
       return;
     }
+    // Other devices wrote first every time.
+    throw new Error('contended');
   }
 
-  function planPublish(): void {
+  function planPublish(delay = PUBLISH_AFTER_MS): void {
     cancelTimer?.();
-    cancelTimer = schedule(() => void flush(), PUBLISH_AFTER_MS);
+    cancelTimer = schedule(() => void flush(), delay);
+  }
+
+  /** A random wait that grows with each miss, so that devices that collided don't again. */
+  function retryDelay(): number {
+    misses += 1;
+    const ceiling = Math.min(RETRY_MAX_MS, PUBLISH_AFTER_MS * 2 ** Math.min(misses, 6));
+    return Math.round(ceiling * (0.5 + Math.random() / 2));
   }
 
   /**
@@ -469,6 +482,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
     if (!account || owners.length === 0) return queue.then(() => failed.size === 0);
     const mine = epoch;
     let stored = true;
+    let again = false;
     return serially(async () => {
       for (const owner of owners) {
         try {
@@ -477,14 +491,23 @@ export function createManifestKeeper(deps: KeeperDeps) {
         } catch (error) {
           // Not allowed to write a space's manifest is no failure. Anything else (too big, a
           // counter it would not go above, no network) is shown, and the next write tries again.
-          if (!(isApiError(error) && (error.status === 403 || error.status === 404))) failed.add(owner);
           stored = false;
+          if (!(isApiError(error) && (error.status === 403 || error.status === 404))) {
+            failed.add(owner);
+            // Still to be listed. A refused list waits for the person, not for a timer.
+            if (mine === epoch) {
+              pending.add(owner);
+              if (!(error instanceof ManifestHeld)) again = true;
+            }
+          }
         }
         if (mine !== epoch) {
           stored = false;
           return;
         }
       }
+      if (again) planPublish(retryDelay());
+      else if (stored) misses = 0;
       publishWarning();
     }).then(() => stored);
   }
@@ -500,6 +523,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
       pending.clear();
       refused.clear();
       failed.clear();
+      misses = 0;
       cancelTimer?.();
       cancelTimer = undefined;
       complete = false;

@@ -798,6 +798,38 @@ describe('signing the next manifest after this browser writes', () => {
     expect(run.keeper.getWarning()).toBe(NO_WARNING);
   });
 
+  it('keeps an owner it lost the counter race for, and tries again later', async () => {
+    const run = setup();
+    await run.sync([]);
+    let conflicts = 0;
+    run.api.put.mockImplementation(async () => {
+      conflicts += 1;
+      throw new ApiError(409, {
+        type: 'urn:kemlock:problem:stale-manifest',
+        title: 'stale',
+        status: 409,
+        currentCounter: conflicts,
+      });
+    });
+    await run.keeper.wrote([item(A, 1)]);
+    expect(await run.keeper.flush()).toBe(false);
+    expect(run.api.put).toHaveBeenCalledTimes(3);
+    expect(run.keeper.getWarning().publishFailed).toBe(true);
+    expect(run.timers).toHaveLength(2);
+
+    run.api.put.mockImplementation(async (owner) => ({
+      owner,
+      counter: 4,
+      manifest: '',
+      signature: '',
+      signer: ACCOUNT,
+      storedAt: '',
+    }));
+    expect(await run.keeper.flush()).toBe(true);
+    expect(run.api.put).toHaveBeenCalledTimes(4);
+    expect(run.keeper.getWarning()).toBe(NO_WARNING);
+  });
+
   it("shows a manifest too big for the server, and sends nothing", async () => {
     const run = setup({ maxBytes: 100 });
     await run.sync([]);
