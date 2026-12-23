@@ -255,6 +255,12 @@ export function acceptRestored(owners: string[]): Promise<RestoreResult> {
   return withoutRepairs(() => thenRepublish(owners, () => restore(restoreEnv(), owners)));
 }
 
+/** What a restore has still to send from this browser, read now. */
+export async function unsentRestore(): Promise<ReadonlyArray<{ owner: string }>> {
+  const account = session.getState().userId;
+  return account ? ((await outbox.load(account))?.items ?? []) : [];
+}
+
 /** What a restore has still to send, and what the person can do about it. */
 export function useKept() {
   const vault = useQuery(vaultQuery);

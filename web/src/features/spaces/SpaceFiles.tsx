@@ -5,10 +5,11 @@ import { useState, useSyncExternalStore } from 'react';
 import { api } from '@/app/services';
 import { createFilesApi, listSpaceFiles } from '@/api/files';
 import { itemName, vaultStore } from '@/features/vault/vault';
-import { readBack, useCanWrite, useVault } from '@/features/vault/hooks';
+import { readBack, unsentRestore, useCanWrite, useKept, useVault } from '@/features/vault/hooks';
 import { useFormatSize } from '@/features/vault/details/useFormatSize';
 import { useT } from '@/i18n';
 import { manifestKeeper } from '@/manifest/instance';
+import { spaceWritesHeld } from '@/spaces/holds';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
@@ -24,34 +25,40 @@ export function SpaceFiles({ spaceId }: { spaceId: string }) {
   const vault = useVault();
   const warning = useSyncExternalStore(manifestKeeper.subscribe, manifestKeeper.getWarning, manifestKeeper.getWarning);
   const canWrite = useCanWrite();
+  const kept = useKept();
   const { run, pending, error, clearError } = useRun(describeAccountError);
   const [asking, setAsking] = useState<{ fileId: string; item: string; size: string }>();
   const [refused, setRefused] = useState<'unread' | 'kept'>();
 
-  const copy = (synced: boolean): SpaceCopy => ({
+  const copy = (synced: boolean, unsent: SpaceCopy['unsent']): SpaceCopy => ({
     synced: synced && vaultStore.cursor !== undefined,
     store: vaultStore,
     warning: manifestKeeper.getWarning(),
+    unsent,
+    writesHeld: spaceWritesHeld(spaceId),
   });
   // A server without the list, or nothing to remove: no card.
   const left = unnamedFiles(
     spaceId,
     query.data ?? [],
-    { ...copy(!vault.isLoading && !vault.error), warning },
+    { ...copy(!vault.isLoading && !vault.error, kept.items), warning },
     Date.now(),
   );
   if (left.length === 0 && !refused && !asking) return null;
 
+  // Read again before a delete: the hook's list may not have arrived yet.
+  let unsent: SpaceCopy['unsent'] = [];
   const deps: RemoveDeps = {
     async readAgain() {
       if (!(await readBack())) return false;
       await manifestKeeper.verify(true);
       // `verify` keeps its last answer when the server can't be reached: this one throws.
       await manifestKeeper.acceptedManifest(`space:${spaceId}`);
+      unsent = await unsentRestore();
       return true;
     },
     listFiles: () => listSpaceFiles(api, spaceId),
-    copy: () => copy(true),
+    copy: () => copy(true, unsent),
     remove: (itemId, fileId) => createFilesApi(api).remove(itemId, fileId),
     now: () => Date.now(),
   };

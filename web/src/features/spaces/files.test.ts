@@ -24,6 +24,8 @@ function copy(items: VaultItem[] = [item('note', { attachments: [{ id: 'a', keml
       beforeFullSync: new Map<string, VaultItem>(),
     },
     warning: { manifests: [], items: [] },
+    unsent: [],
+    writesHeld: false,
   };
 }
 
@@ -50,6 +52,8 @@ describe('unnamedFiles', () => {
   it('offers nothing while the copy of the space may be behind', () => {
     expect(left(ONE, copy())).toEqual(['left']);
     expect(left(ONE, { ...copy(), synced: false })).toEqual([]);
+    expect(left(ONE, { ...copy(), writesHeld: true })).toEqual([]);
+    expect(left(ONE, { ...copy(), unsent: [{ owner: 'space:s' }] })).toEqual([]);
 
     const held = copy();
     held.store.held.set('note', { dto: { id: 'note', owner: 'space:s' } as ItemDto, verdict: 'former' });

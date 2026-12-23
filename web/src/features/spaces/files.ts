@@ -18,6 +18,10 @@ export interface SpaceCopy {
   synced: boolean;
   store: Pick<VaultStore, 'items' | 'held' | 'unopened' | 'beforeFullSync'>;
   warning: Pick<ManifestWarning, 'manifests' | 'items'>;
+  /** What a restore of the server has still to send back from this browser (vault/restore.ts). */
+  unsent: ReadonlyArray<{ owner: string }>;
+  /** A restore of the space brought a removed member back, and that is not settled. */
+  writesHeld: boolean;
 }
 
 /**
@@ -27,7 +31,8 @@ export interface SpaceCopy {
 export function isWholeCopy(spaceId: string, copy: SpaceCopy): boolean {
   const { store, warning } = copy;
   const owner = `space:${spaceId}`;
-  if (!copy.synced) return false;
+  if (!copy.synced || copy.writesHeld) return false;
+  if (copy.unsent.some((item) => item.owner === owner)) return false;
   if ([...store.held.values()].some(({ dto }) => dto.owner === owner)) return false;
   if ([...store.unopened.values()].some((dto) => dto.owner === owner)) return false;
   for (const item of store.items.values()) if (item.owner === owner && !item.data) return false;
