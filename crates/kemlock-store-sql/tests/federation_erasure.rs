@@ -1483,3 +1483,100 @@ async fn a_vault_that_moved_before_its_history_was_kept_leaves_its_devices_unmar
         );
     }
 }
+
+/// Has the next write lock move every vault homed at `from` to `to`, as a promotion committed just
+/// before the lock was taken would. The writers of a home take that lock too, so what was read
+/// before it may be out of date, and what is read under it is not.
+async fn moved_as_the_lock_is_taken(url: &str, from: ServerId, to: ServerId) {
+    let db = sea_orm::Database::connect(url)
+        .await
+        .expect("a raw connection");
+    let sql = format!(
+        "CREATE TRIGGER promoted AFTER UPDATE ON server_meta BEGIN \
+         UPDATE vault_federation SET home = x'{}' WHERE home = x'{}'; END",
+        to.0.simple(),
+        from.0.simple()
+    );
+    sea_orm::ConnectionTrait::execute_unprepared(&db, &sql)
+        .await
+        .expect("the trigger is made");
+    db.close().await.expect("closed");
+}
+
+#[tokio::test]
+async fn unpairing_keeps_what_was_promoted_before_the_erasing_lock() {
+    use kemlock_federation::forget::Forgetting;
+
+    for space in [false, true] {
+        let (store, dir) = common::file().await;
+        let url = common::file_url(&dir.path().join("kemlock.db"));
+        let me = ServerInfo::server_id(&store);
+        let (peer, third) = (ServerId::random(), ServerId::random());
+        let id = UserId::random();
+        let vault = if space {
+            Owner::Space(SpaceId::random())
+        } else {
+            Owner::User(id)
+        };
+        store
+            .put_vault(&VaultFederation::federated(vault, peer, vec![me]))
+            .await
+            .expect("settings");
+        if !space {
+            assert_eq!(
+                store
+                    .apply_member_account(vault, peer, &copy_of(id, &unique_email("ada")))
+                    .await,
+                Ok(MemberApply::Applied)
+            );
+        }
+        let item = ItemId::random();
+        put(&store, draft(item, vault, None, 1)).await;
+        moved_as_the_lock_is_taken(&url, peer, third).await;
+
+        let forgotten = store.forget_peer(peer).await.expect("forgotten");
+
+        let home = store.get_vault(vault).await.expect("read").map(|v| v.home);
+        assert_eq!(home, Some(third), "the promotion landed");
+        assert_eq!((forgotten.accounts, forgotten.vaults), (0, 0), "{vault:?}");
+        assert!(ItemStore::get(&store, item).await.expect("read").is_some());
+        if !space {
+            assert!(UserRepo::by_id(&store, id).await.expect("read").is_some());
+        }
+    }
+}
+
+/// Registering decides under the lock whether this server speaks for the account, so a promotion
+/// that lands as the lock is taken leaves the device unmarked.
+#[tokio::test]
+async fn a_device_registered_as_the_vault_moves_away_is_not_marked() {
+    let (store, dir) = common::file().await;
+    let url = common::file_url(&dir.path().join("kemlock.db"));
+    let me = ServerInfo::server_id(&store);
+    let (replica, third) = (ServerId::random(), ServerId::random());
+    let ada = user(&unique_email("ada"));
+    UserRepo::insert(&store, &ada).await.expect("account");
+    store
+        .put_vault(&VaultFederation::federated(
+            Owner::User(ada.id),
+            me,
+            vec![replica],
+        ))
+        .await
+        .expect("settings");
+    moved_as_the_lock_is_taken(&url, me, third).await;
+
+    signed_in(&store, &ada, DeviceId::random(), "jkt").await;
+
+    let home = store
+        .get_vault(Owner::User(ada.id))
+        .await
+        .expect("read")
+        .map(|v| v.home);
+    assert_eq!(home, Some(third), "the promotion landed");
+    assert_eq!(rows_in(&url, "devices").await, 1);
+    assert_eq!(
+        rows_in(&url, "devices WHERE registered_jkt IS NOT NULL").await,
+        0
+    );
+}
