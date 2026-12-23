@@ -618,13 +618,10 @@ retention job erases the account. An erasure also deletes the account's Sends an
 
 ## Backups and restore
 
-Back up `/data`, and keep `server.key` apart from the backups: a restore needs it to unseal the
-server's secrets, and it is never inside a backup archive. The backup and restore guide
-(`kemlock-cli backup`, `kemlock-cli restore --check`, the age recipient, S3 targets and the
-restore drill) is `docs/backups.md`. The image carries only the server; the CLI is in
-the `tools` build target (`docker build --target tools`), run with `--entrypoint /usr/local/bin/kemlock-cli`
-and `/data` mounted, and in the release archives. Until `kemlock-cli backup` ships, stop the container and
-copy the data folder (cold), or use the database's own dump for PostgreSQL and MySQL.
+Keep `server.key` apart from the backups: a restore needs it to unseal the server's secrets, and
+it is never inside a backup archive. [backups.md](backups.md) says how to turn scheduled backups
+on, take one, check that it restores and restore it. The image carries only the server; the
+command-line tool is in the release archives.
 
 A backup archive is age-encrypted to a public recipient, so the encryption says nobody else can read
 it, not who wrote it: anyone who can write to the backup destination can plant an archive. Each
