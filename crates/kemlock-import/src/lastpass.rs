@@ -376,6 +376,20 @@ pub fn parse(bytes: &[u8], ctx: &Context<'_>) -> Result<ImportBatch> {
     b.finish()
 }
 
+/// Keeps, as it was written, a value of a typed note that didn't read as the date it should be.
+fn keep_unparsed(fields: &mut Vec<CustomField>, m: &Mapped, key: &str, parsed: bool) {
+    if let Some(value) = m.get(key)
+        && !parsed
+        && value.trim() != ","
+    {
+        fields.push(CustomField {
+            name: key.to_string(),
+            value,
+            kind: FieldKind::Text,
+        });
+    }
+}
+
 fn read_note(b: &mut Builder<'_>, name: String, extra: &str, meta: Meta) {
     let lines = split_newlines(extra);
     let kind: Option<&str> = lines.first().and_then(|first| {
@@ -411,6 +425,8 @@ fn read_note(b: &mut Builder<'_>, name: String, extra: &str, meta: Meta) {
                 card.exp_month = month_from_name(month);
                 card.exp_year = parse_year(year);
             }
+            let read = card.exp_month.is_some() && card.exp_year.is_some();
+            keep_unparsed(&mut card.fields, &m, "Expiration Date", read);
             b.card(card);
         }
         Some("Address") => {
@@ -504,6 +520,24 @@ fn read_note(b: &mut Builder<'_>, name: String, extra: &str, meta: Meta) {
                     });
                 }
             }
+            keep_unparsed(
+                &mut fields,
+                &m,
+                "Date of Birth",
+                m.get("Date of Birth").and_then(|d| parse_full_date(&d)).is_some(),
+            );
+            keep_unparsed(
+                &mut fields,
+                &m,
+                "Issued Date",
+                m.get("Issued Date").and_then(|d| parse_full_date(&d)).is_some(),
+            );
+            keep_unparsed(
+                &mut fields,
+                &m,
+                "Expiration Date",
+                m.get("Expiration Date").and_then(|d| parse_full_date(&d)).is_some(),
+            );
             b.identity(Identity {
                 name,
                 given_name: given,
@@ -549,6 +583,18 @@ fn read_note(b: &mut Builder<'_>, name: String, extra: &str, meta: Meta) {
                     kind: FieldKind::Text,
                 });
             }
+            keep_unparsed(
+                &mut fields,
+                &m,
+                "Date of Birth",
+                m.get("Date of Birth").and_then(|d| parse_full_date(&d)).is_some(),
+            );
+            keep_unparsed(
+                &mut fields,
+                &m,
+                "Expiration Date",
+                m.get("Expiration Date").and_then(|d| parse_full_date(&d)).is_some(),
+            );
             b.identity(Identity {
                 name,
                 given_name: given,
@@ -753,6 +799,20 @@ mod tests {
         assert_eq!(
             fields,
             [("gender", "f"), ("ccname", "Ada L"), ("ccexp", "soon")]
+        );
+    }
+
+    #[test]
+    fn a_date_that_does_not_read_is_kept_as_written() {
+        let text = "url,extra,name,grouping\n\
+                    http://sn,\"NoteType:Passport\nNumber:P1\nExpiration Date:next spring\",P,\n";
+        let batch = read(text).expect("batch");
+        let fields = &batch.identities[0].fields;
+        assert!(
+            fields
+                .iter()
+                .any(|f| f.name == "Expiration Date" && f.value == "next spring"),
+            "{fields:?}"
         );
     }
 
