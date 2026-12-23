@@ -99,6 +99,11 @@ describe('findShownItem', () => {
     expect(findShownItem([login, settings], 'a')).toBe(login);
     expect(findShownItem([login, settings], 's')).toBeUndefined();
     expect(findShownItem([login, settings], 'missing')).toBeUndefined();
+    // The apps' other internal items are not shown either, so nobody deletes them.
+    for (const kind of ['space-anchors', 'space-bridge', 'space-bridge-closed']) {
+      expect(findShownItem([vaultItem(kind, {}, { id: kind })], kind)).toBeUndefined();
+    }
+    expect([kindLabel('key'), kindLabel('key-otp')]).toEqual(['kind.key', 'kind.keyOtp']);
     expect(findShownItem(undefined, 'a')).toBeUndefined();
     expect(findShownItem([login], undefined)).toBeUndefined();
   });

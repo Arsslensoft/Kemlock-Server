@@ -510,6 +510,54 @@ function PasskeyDetail({ data }: { data: ItemData | null }) {
   );
 }
 
+/** A key of another use than SSH or PGP (signing, exchange, or one Kemlock doesn't know): read-only here. */
+function KeyDetail({ data }: { data: ItemData | null }) {
+  const t = useT();
+  const algorithm = text(data, 'algorithm');
+  const bits = typeof data?.['bits'] === 'number' ? data['bits'] : undefined;
+  const pub = text(data, 'public');
+  const priv = text(data, 'private');
+  return (
+    <Card id="h-key" title={t('detail.key.title')}>
+      {algorithm ? (
+        <Row label={t('detail.ssh.algorithm')}>
+          <div>{displayKeyAlgorithm(algorithm, bits)}</div>
+        </Row>
+      ) : null}
+      {pub ? (
+        <Row label={t('detail.ssh.public')} copy={pub}>
+          <div className="mono wrap">{pub}</div>
+        </Row>
+      ) : null}
+      {priv ? <SecretRow label={t('detail.ssh.private')} value={priv} /> : null}
+    </Card>
+  );
+}
+
+/** A code whose secret is on a security key: only an app can ask the key for it. */
+function KeyOtpDetail({ data }: { data: ItemData | null }) {
+  const t = useT();
+  const rows: [MessageId, string][] = [
+    ['newItem.otp.issuer', text(data, 'issuer')],
+    ['detail.otp.account', text(data, 'label')],
+    ['detail.keyOtp.key', text(data, 'keyName') || text(data, 'device')],
+  ];
+  return (
+    <Card id="h-key-otp" title={t('detail.keyOtp.title')}>
+      {rows
+        .filter(([, value]) => value !== '')
+        .map(([id, value]) => (
+          <Row key={id} label={t(id)} copy={value}>
+            <div className="wrap">{value}</div>
+          </Row>
+        ))}
+      <div className="row">
+        <p className="grow muted">{t('detail.keyOtp.note')}</p>
+      </div>
+    </Card>
+  );
+}
+
 /** Whether two fingerprints are the same key's, ignoring spaces, colons and case. */
 export function sameFingerprint(a: string, b: string): boolean {
   const clean = (value: string) => value.replace(/[\s:]/g, '').toLowerCase();
@@ -637,6 +685,10 @@ function detailOf(
       return <IdentityDetail data={data} />;
     case 'passkey':
       return <PasskeyDetail data={data} />;
+    case 'key':
+      return <KeyDetail data={data} />;
+    case 'key-otp':
+      return <KeyOtpDetail data={data} />;
     case 'ssh-key':
       return <SshDetail data={data} />;
     case 'pgp-key':

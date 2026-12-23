@@ -367,6 +367,8 @@
   "kind.certificate": "Certificate",
   "kind.contact": "Contact",
   "kind.other": "Item",
+  "kind.key": "Key",
+  "kind.keyOtp": "Security key code",
   "kind.plural.login": "Logins",
   "kind.plural.note": "Notes",
   "kind.plural.file": "Files",
