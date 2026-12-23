@@ -20,6 +20,7 @@ import { lockVault, signOut } from './actions';
 import { session } from './services';
 import { initials, isKindActive, withQuery } from './shellNav';
 import { useSessionState } from './session';
+import { PendingScreen } from './states';
 import { useAccountName } from './useAccountName';
 
 /** The icon, label and optional count inside a nav link. */
@@ -67,6 +68,8 @@ export function VaultShell() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { total, byKind, trashed } = useKindCounts();
   const name = state.name?.trim() || state.email || '';
+  // Locked, and still waiting for a last write: nothing of the vault stays on screen.
+  if (state.status === 'locked') return <PendingScreen />;
   return (
     <div className="shell">
       <a className="sr" href="#main">
