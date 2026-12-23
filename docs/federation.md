@@ -802,7 +802,7 @@ the replica (same id or email: refused and logged). A record is applied only for
 belongs to its vault: the owner of a personal vault, or a confirmed member of a space as the
 replica already knows it (so the home publishes a space's own records before its members'
 accounts), and a copy follows the one server it came from: another home's record for it is
-refused. A member whose account record came before the member's own record is not lost: when the
+refused (a space that changed homes has its own records, below). A member whose account record came before the member's own record is not lost: when the
 replica applies the member record it applies that account record again, and a space's home makes
 an account record once more for a member whose latest one is older than the member's first record
 (homes made them in that order before). The home of an account's personal vault speaks for the
@@ -813,6 +813,18 @@ refused. A stale-epoch record is quarantined like any home-only write.
 
 A copy carries at most 64 device registrations: where a server allows an account more, those used
 last go.
+
+**Members of a space that changed homes.** A space's new home holds the members of a former home as
+copies that it does not speak for. For each confirmed member whose copy follows a former home of the
+space (or the server such a record named), it publishes a `member-heir` record: `{0: 1, 1: user id,
+2: the server the copy came from, 3: the account as a member-account payload}`. A replica applies it
+as it applies a member's account, except that it only makes a copy where there is none or updates one
+that follows this home: never an account that began there, a copy that follows another server, or
+one whose personal vault it federates. A copy made this way remembers where the account came from,
+takes that server's own record when one arrives, and follows it from then on. This carries members
+on to a replica added after a promotion, and through the next one.
+
+A server that predates this kind ignores it.
 
 **Which server speaks for an account.** A copy follows the home of its personal vault, or else the
 server it came from. A promotion that makes this server that home makes the account this server's

@@ -31,11 +31,14 @@
 
 use crate::cbor::Value;
 use crate::error::{FedError, Result};
-use kemlock_domain::{DeviceId, DeviceKind, KdfParams, UserId};
+use kemlock_domain::{DeviceId, DeviceKind, KdfParams, ServerId, UserId};
 use uuid::Uuid;
 
 /// The home-record kind that carries one member account.
 pub const KIND: &str = "member-account";
+/// The kind a space's new home carries an account under when a former home spoke for it
+/// ([`Inherited`]). A server that predates it ignores it.
+pub const HEIR_KIND: &str = "member-heir";
 /// The payload format version.
 pub const VERSION: u64 = 1;
 /// The most device registrations one account copy carries.
@@ -280,6 +283,43 @@ impl MemberAccount {
             return Err(FedError::Invalid("the member account is not canonical"));
         }
         Ok(account)
+    }
+}
+
+/// A [`HEIR_KIND`] record: `{0: 1, 1: user id, 2: the server the copy came from, 3: the payload of
+/// its member account}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inherited {
+    pub origin: ServerId,
+    pub account: MemberAccount,
+}
+
+impl Inherited {
+    pub fn to_payload(&self) -> Vec<u8> {
+        Value::map(vec![
+            (0, Value::Uint(VERSION)),
+            (1, Value::bytes(self.account.id.as_bytes())),
+            (2, Value::bytes(self.origin.as_bytes())),
+            (3, Value::bytes(&self.account.to_payload())),
+        ])
+        .encode()
+    }
+
+    pub fn from_payload(payload: &[u8]) -> Result<Inherited> {
+        let value = Value::decode(payload)?;
+        let f = value.as_fields()?;
+        f.only(&[0, 1, 2, 3])?;
+        if f.uint(0)? != VERSION {
+            return Err(FedError::Malformed("an unknown inherited account version"));
+        }
+        let account = MemberAccount::from_payload(f.bytes(3)?)?;
+        if f.fixed::<16>(1)? != *account.id.as_bytes() {
+            return Err(FedError::Malformed("an inherited account of another user"));
+        }
+        Ok(Inherited {
+            origin: ServerId(uuid16(f.fixed::<16>(2)?)),
+            account,
+        })
     }
 }
 

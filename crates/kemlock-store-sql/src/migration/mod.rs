@@ -100,6 +100,7 @@ mod m20261222_040003_s4_device_registered_jkt;
 mod m20261222_s2_000001_blob_deletions;
 mod m20261222_s2_000002_erased_owners;
 mod m20261222_s2_000003_emergency_request_told;
+mod m20261223_040001_s4_account_copy_origin;
 
 use sea_orm_migration::prelude::*;
 
@@ -205,6 +206,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261222_010003_s1_refresh_token_successor::Migration),
             Box::new(m20261222_040002_s4_account_copy_home::Migration),
             Box::new(m20261222_040003_s4_device_registered_jkt::Migration),
+            Box::new(m20261223_040001_s4_account_copy_origin::Migration),
         ]
     }
 }

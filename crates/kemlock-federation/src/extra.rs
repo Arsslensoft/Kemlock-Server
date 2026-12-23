@@ -373,6 +373,31 @@ pub trait MemberStore: Send + Sync {
         ready(Ok(None))
     }
 
+    /// The account of a copy another server still speaks for, when that server is one of
+    /// `speakers` (former homes of a space): what the space's new home publishes, with the server
+    /// the copy came from. `None` otherwise.
+    fn inherited_account(
+        &self,
+        _user: UserId,
+        _speakers: &[ServerId],
+    ) -> impl Future<Output = R<Option<(ServerId, MemberAccount)>>> + Send {
+        ready(Ok(None))
+    }
+
+    /// [`apply_member_account`](Self::apply_member_account) for an account `home` publishes in
+    /// the place of `origin`, which spoke for it before `home` took the space over. It makes a
+    /// copy where there is none and updates one that follows `home`, and nothing else; the copy it
+    /// makes takes `origin`'s own record later.
+    fn apply_inherited_account(
+        &self,
+        _vault: Owner,
+        _home: ServerId,
+        _origin: ServerId,
+        _account: &MemberAccount,
+    ) -> impl Future<Output = R<MemberApply>> + Send {
+        ready(Ok(MemberApply::Unchanged))
+    }
+
     /// Stores a copy of an account, published by `home` as the home of `vault`, replacing an
     /// earlier copy. The home of the account's own personal vault may replace a copy that came
     /// in through a space; the home of a space may not (and creates one only while this server

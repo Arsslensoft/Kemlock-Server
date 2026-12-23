@@ -873,7 +873,9 @@ impl<S: FedStore> Replica<S> {
         let latest = records
             .into_iter()
             .filter(|r| r.status == crate::ports::HomeStatus::Applied)
-            .filter(|r| r.record.kind == crate::members::KIND)
+            .filter(|r| {
+                [crate::members::KIND, crate::members::HEIR_KIND].contains(&r.record.kind.as_str())
+            })
             .filter(|r| {
                 crate::publish::entity_key(&r.record.payload).as_deref() == Some(key.as_slice())
             })

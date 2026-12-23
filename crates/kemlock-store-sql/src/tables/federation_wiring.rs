@@ -140,6 +140,9 @@ pub(crate) mod replicated_accounts {
         pub user_id: Uuid,
         pub home: Uuid,
         pub synced_at: i64,
+        /// The server a space's new home said this copy came from, when it published it in that
+        /// server's place (`home` then names the new home).
+        pub origin: Option<Uuid>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

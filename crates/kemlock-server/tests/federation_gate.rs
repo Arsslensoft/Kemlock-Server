@@ -1607,6 +1607,97 @@ async fn after_a_failover_the_old_homes_own_members_keep_their_space() {
     );
 }
 
+/// A space member whose own vault isn't federated is carried on by each new home of the space,
+/// to a replica added after a promotion and through a second promotion.
+#[tokio::test]
+async fn a_promoted_space_home_carries_its_members_on() {
+    let fabric = Arc::new(Fabric::default());
+    let a = Node::new("heir-a", &fabric).await;
+    let b = Node::new("heir-b", &fabric).await;
+    let c = Node::new("heir-c", &fabric).await;
+    let d = Node::new("heir-d", &fabric).await;
+    for (one, other) in [(&a, &b), (&a, &c), (&a, &d), (&b, &c), (&b, &d), (&c, &d)] {
+        pair(one, other).await;
+    }
+
+    // The member lives at A, with a phone; only the space is federated.
+    let owner = new_user("owner@example.org");
+    let member = new_user("member@example.org");
+    for user in [&owner, &member] {
+        UserRepo::insert(a.store(), user).await.expect("an account");
+    }
+    let phone_key = Arc::new(DpopSigner::es256());
+    let phone = Device {
+        id: DeviceId::random(),
+        user: member.id,
+        name: "A device".to_owned(),
+        kind: DeviceKind::KemlockAndroid,
+        dpop_jkt: Some(phone_key.thumbprint()),
+        created_at: OffsetDateTime::now_utc(),
+        last_seen_at: OffsetDateTime::now_utc(),
+    };
+    DeviceRepo::upsert(a.store(), &phone)
+        .await
+        .expect("a device");
+    let (space, _) = make_space(&a, &[&owner, &member], false).await;
+    let vault = Owner::Space(space);
+    a.facade
+        .set_policy(vault, Policy::Federated, vec![b.id, d.id])
+        .await
+        .expect("the home federates the space");
+    for replica in [&b, &d] {
+        a.visit(replica).await;
+        replica
+            .facade
+            .accept_offer(vault)
+            .await
+            .expect("the replica accepts");
+        a.visit(replica).await;
+        replica.visit(&a).await;
+    }
+
+    // A is lost. B takes the space over and then adds C as a replica.
+    fabric.set_down(a.id, true);
+    b.facade.promote(vault, unix_now()).await.expect("promoted");
+    b.visit(&d).await;
+    d.facade
+        .accept_demotion(vault)
+        .await
+        .expect("D's admin accepts");
+    b.facade
+        .set_policy(vault, Policy::Federated, vec![c.id, d.id, a.id])
+        .await
+        .expect("a new replica");
+    b.visit(&d).await;
+    d.facade
+        .accept_offer(vault)
+        .await
+        .expect("D accepts the new server");
+    b.visit(&d).await;
+    b.visit(&c).await;
+    c.facade.accept_offer(vault).await.expect("C accepts");
+    b.visit(&c).await;
+    c.visit(&b).await;
+    b.visit(&c).await;
+    assert!(
+        UserRepo::by_id(c.store(), member.id)
+            .await
+            .expect("a read")
+            .is_some(),
+        "the new replica holds the member's account"
+    );
+
+    // B is lost too and C takes over: the member signs in there.
+    fabric.set_down(b.id, true);
+    c.facade.promote(vault, unix_now()).await.expect("promoted");
+    c.visit(&d).await;
+    d.facade
+        .accept_demotion(vault)
+        .await
+        .expect("D's admin accepts C");
+    Phone::new(&c, &phone_key).sign_in(phone.id).await;
+}
+
 // ---- the event logs: only when the sender's Send and the receiver's Pull are both on ----
 
 #[tokio::test]

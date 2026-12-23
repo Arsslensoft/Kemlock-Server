@@ -823,60 +823,30 @@ impl MemberStore for SqlStore {
     }
 
     async fn member_account(&self, user: UserId) -> Result<Option<MemberAccount>, StoreError> {
-        let Some(account) = UserRepo::by_id(self, user).await? else {
-            return Ok(None);
-        };
         if self.is_foreign_copy(user).await? {
             return Ok(None);
         }
-        // A copy carries only so many, and a server may allow an account more: the ones used
-        // last go.
-        let mut registered = DeviceRepo::list(self, user).await?;
-        registered.sort_by_key(|d| std::cmp::Reverse((d.last_seen_at, d.id)));
-        registered.truncate(members::MAX_DEVICES);
-        let devices = registered
-            .into_iter()
-            .map(|d| MemberDevice {
-                id: d.id,
-                name: d.name,
-                kind: d.kind,
-                dpop_jkt: d.dpop_jkt,
-                created_at: d.created_at.unix_timestamp(),
-            })
-            .collect();
-        // The bundles before the current one go with the copy, so a replica can check a write the
-        // account signed before it replaced its keys.
-        let mut past_bundles = Vec::new();
-        for b in UserRepo::bundles_of(self, user).await? {
-            if b.key_version >= account.key_version {
-                continue;
-            }
-            // When the account replaced it: what is signed under it after that isn't the account's.
-            let superseded_at = UserRepo::bundle_retired_at(self, user, b.key_version)
-                .await?
-                .unwrap_or_else(|| account.updated_at.unix_timestamp());
-            past_bundles.push(kemlock_federation::members::PastBundle {
-                key_version: b.key_version,
-                public_bundle: b.public_bundle,
-                bundle_signature: b.bundle_signature,
-                superseded_at,
-            });
+        self.account_as_published(user).await
+    }
+
+    async fn inherited_account(
+        &self,
+        user: UserId,
+        speakers: &[ServerId],
+    ) -> Result<Option<(ServerId, MemberAccount)>, StoreError> {
+        let me = ReplicaStore::server_id(self);
+        let Some(copy) = self.copy_row(user).await? else {
+            return Ok(None);
+        };
+        if copy.home == me.0 || !speakers.contains(&ServerId(copy.home)) {
+            return Ok(None);
         }
-        Ok(Some(MemberAccount {
-            id: account.id,
-            email: account.email.as_str().to_owned(),
-            name: account.name,
-            kdf: account.kdf,
-            wrapped_root_key: account.wrapped_root_key,
-            public_bundle: account.public_bundle,
-            bundle_signature: account.bundle_signature,
-            sealed_private_keys: account.sealed_private_keys,
-            key_version: account.key_version,
-            created_at: account.created_at.unix_timestamp(),
-            updated_at: account.updated_at.unix_timestamp(),
-            devices,
-            past_bundles,
-        }))
+        // The marker of a copy whose personal vault is federated here names that vault's home.
+        let origin = ServerId(copy.origin.unwrap_or(copy.home));
+        Ok(self
+            .account_as_published(user)
+            .await?
+            .map(|account| (origin, account)))
     }
 
     async fn apply_member_account(
@@ -885,141 +855,17 @@ impl MemberStore for SqlStore {
         home: ServerId,
         account: &MemberAccount,
     ) -> Result<MemberApply, StoreError> {
-        let existing = UserRepo::by_id(self, account.id).await?;
-        let copy = replicated_accounts::Entity::find_by_id(account.id.0)
-            .one(self.writer())
-            .await
-            .store()?;
-        let replicated = copy.is_some();
-        if let Some(current) = &existing
-            && !replicated
-        {
-            // An account that began here: a copy never replaces it. Only the new home of its own
-            // vault, once this server's admin handed it over, is followed.
-            return match vault {
-                Owner::User(owner)
-                    if owner == account.id && self.handed_over(owner, home).await? =>
-                {
-                    self.follow_home(current.clone(), account).await
-                }
-                _ => Ok(MemberApply::Refused),
-            };
-        }
-        if copy
-            .as_ref()
-            .is_some_and(|c| c.home == ReplicaStore::server_id(self).0)
-        {
-            // This server became the account's home: it is the one that speaks for it.
-            return Ok(MemberApply::Refused);
-        }
-        match vault {
-            // The home of the account's own personal vault is its authority, and replaces a copy
-            // that came in some other way (through a space).
-            Owner::User(_) => {}
-            Owner::Space(_) => {
-                // A space's home may not speak for an account whose personal vault this server
-                // federates: that vault's home does. Where it doesn't, a copy follows the
-                // server it came from, and no other: the home of one vault must not take over
-                // the copy of an account that belongs to another.
-                let personal = VaultRepo::get_vault(self, Owner::User(account.id)).await?;
-                if personal.is_some_and(|v| v.policy == Policy::Federated)
-                    || copy.is_some_and(|c| c.home != home.0)
-                {
-                    return Ok(MemberApply::Refused);
-                }
-            }
-        }
-        let user = user_of(account, existing.as_ref())?;
-        if let Some(other) = UserRepo::by_email(self, &user.email).await?
-            && other.id != user.id
-        {
-            return Ok(MemberApply::Refused);
-        }
-        // Every time is read before anything is written: a record that can't be stored whole is
-        // refused whole.
-        let past = past_bundle_starts(account)?;
-        for registration in &account.devices {
-            from_secs(registration.created_at, "a copied device's creation time")?;
-        }
-        let mut changed = false;
-        // The account and the marker that says it is a copy are written together: an account left
-        // without its marker would be taken for one of this server's own, and never updated again.
-        let txn = self.writer().begin().await.store()?;
-        match &existing {
-            None => {
-                insert_account(&txn, &user).await?;
-                changed = true;
-            }
-            Some(current) if *current != user => {
-                update_in(&txn, &user).await?;
-                changed = true;
-            }
-            Some(_) => {}
-        }
-        record_past_bundles(&txn, account, past).await?;
-        if !replicated {
-            replicated_accounts::Entity::insert(replicated_accounts::ActiveModel {
-                user_id: Set(account.id.0),
-                home: Set(home.0),
-                synced_at: Set(now_secs()),
-            })
-            .exec(&txn)
-            .await
-            .store()?;
-        } else {
-            replicated_accounts::Entity::update_many()
-                .col_expr(replicated_accounts::Column::Home, Expr::value(home.0))
-                .col_expr(
-                    replicated_accounts::Column::SyncedAt,
-                    Expr::value(now_secs()),
-                )
-                .filter(replicated_accounts::Column::UserId.eq(account.id.0))
-                .exec(&txn)
-                .await
-                .store()?;
-        }
-        txn.commit().await.store()?;
+        self.apply_account(vault, home, None, account).await
+    }
 
-        // The registrations: the home's list is the list.
-        let current = DeviceRepo::list(self, account.id).await?;
-        let wanted: HashSet<DeviceId> = account.devices.iter().map(|d| d.id).collect();
-        for device in &current {
-            if !wanted.contains(&device.id) {
-                DeviceRepo::remove(self, device.id).await?;
-                changed = true;
-            }
-        }
-        for registration in &account.devices {
-            let created_at = from_secs(registration.created_at, "a copied device's creation time")?;
-            let previous = current.iter().find(|d| d.id == registration.id);
-            if previous.is_none()
-                && let Some(other) = DeviceRepo::get(self, registration.id).await?
-                && other.user != account.id
-            {
-                // A device id is global, and the upsert would move that device, with the key it
-                // registered, to this account: a home can't take another account's device.
-                tracing::warn!(user = %account.id, "a copied account listed a device of another account: skipped");
-                continue;
-            }
-            let device = Device {
-                id: registration.id,
-                user: account.id,
-                name: registration.name.clone(),
-                kind: registration.kind,
-                dpop_jkt: registration.dpop_jkt.clone(),
-                created_at,
-                last_seen_at: previous.map_or(created_at, |d| d.last_seen_at),
-            };
-            if previous != Some(&device) {
-                DeviceRepo::upsert(self, &device).await?;
-                changed = true;
-            }
-        }
-        Ok(if changed {
-            MemberApply::Applied
-        } else {
-            MemberApply::Unchanged
-        })
+    async fn apply_inherited_account(
+        &self,
+        vault: Owner,
+        home: ServerId,
+        origin: ServerId,
+        account: &MemberAccount,
+    ) -> Result<MemberApply, StoreError> {
+        self.apply_account(vault, home, Some(origin), account).await
     }
 
     async fn is_replica_account(&self, user: UserId) -> Result<bool, StoreError> {
@@ -1081,6 +927,238 @@ impl MemberStore for SqlStore {
         } else {
             AccountStanding::Unknown
         })
+    }
+}
+
+impl SqlStore {
+    /// The marker of the copy `user`, `None` for an account that began here.
+    async fn copy_row(
+        &self,
+        user: UserId,
+    ) -> Result<Option<replicated_accounts::Model>, StoreError> {
+        replicated_accounts::Entity::find_by_id(user.0)
+            .one(self.writer())
+            .await
+            .store()
+    }
+
+    /// Stores the copy a record of `home` describes. `origin` is set for a record published in
+    /// another server's place: it says nothing of an account that began here or of a copy that
+    /// follows another server, and is no cause to warn where it doesn't apply.
+    async fn apply_account(
+        &self,
+        vault: Owner,
+        home: ServerId,
+        origin: Option<ServerId>,
+        account: &MemberAccount,
+    ) -> Result<MemberApply, StoreError> {
+        let refused = if origin.is_some() {
+            MemberApply::Unchanged
+        } else {
+            MemberApply::Refused
+        };
+        let existing = UserRepo::by_id(self, account.id).await?;
+        let copy = replicated_accounts::Entity::find_by_id(account.id.0)
+            .one(self.writer())
+            .await
+            .store()?;
+        let replicated = copy.is_some();
+        if let Some(current) = &existing
+            && !replicated
+        {
+            // An account that began here: a copy never replaces it. Only the new home of its own
+            // vault, once this server's admin handed it over, is followed.
+            return match vault {
+                Owner::User(owner)
+                    if owner == account.id && self.handed_over(owner, home).await? =>
+                {
+                    self.follow_home(current.clone(), account).await
+                }
+                _ => Ok(refused),
+            };
+        }
+        if copy
+            .as_ref()
+            .is_some_and(|c| c.home == ReplicaStore::server_id(self).0)
+        {
+            // This server became the account's home: it is the one that speaks for it.
+            return Ok(refused);
+        }
+        match vault {
+            // The home of the account's own personal vault is its authority, and replaces a copy
+            // that came in some other way (through a space).
+            Owner::User(_) => {}
+            Owner::Space(_) => {
+                // A space's home may not speak for an account whose personal vault this server
+                // federates: that vault's home does. Where it doesn't, a copy follows the
+                // server it came from, and no other: the home of one vault must not take over
+                // the copy of an account that belongs to another. The one exception gives the
+                // copy back: one published in a server's place takes that server's own record.
+                let personal = VaultRepo::get_vault(self, Owner::User(account.id)).await?;
+                if personal.is_some_and(|v| v.policy == Policy::Federated)
+                    || copy.is_some_and(|c| {
+                        c.home != home.0 && (origin.is_some() || c.origin != Some(home.0))
+                    })
+                {
+                    return Ok(refused);
+                }
+            }
+        }
+        let user = user_of(account, existing.as_ref())?;
+        if let Some(other) = UserRepo::by_email(self, &user.email).await?
+            && other.id != user.id
+        {
+            return Ok(MemberApply::Refused);
+        }
+        // Every time is read before anything is written: a record that can't be stored whole is
+        // refused whole.
+        let past = past_bundle_starts(account)?;
+        for registration in &account.devices {
+            from_secs(registration.created_at, "a copied device's creation time")?;
+        }
+        let said_origin = origin.filter(|o| *o != home).map(|o| o.0);
+        let mut changed = false;
+        // The account and the marker that says it is a copy are written together: an account left
+        // without its marker would be taken for one of this server's own, and never updated again.
+        let txn = self.writer().begin().await.store()?;
+        match &existing {
+            None => {
+                insert_account(&txn, &user).await?;
+                changed = true;
+            }
+            Some(current) if *current != user => {
+                update_in(&txn, &user).await?;
+                changed = true;
+            }
+            Some(_) => {}
+        }
+        record_past_bundles(&txn, account, past).await?;
+        if !replicated {
+            replicated_accounts::Entity::insert(replicated_accounts::ActiveModel {
+                user_id: Set(account.id.0),
+                home: Set(home.0),
+                synced_at: Set(now_secs()),
+                origin: Set(said_origin),
+            })
+            .exec(&txn)
+            .await
+            .store()?;
+        } else {
+            replicated_accounts::Entity::update_many()
+                .col_expr(replicated_accounts::Column::Home, Expr::value(home.0))
+                .col_expr(
+                    replicated_accounts::Column::Origin,
+                    Expr::value(said_origin),
+                )
+                .col_expr(
+                    replicated_accounts::Column::SyncedAt,
+                    Expr::value(now_secs()),
+                )
+                .filter(replicated_accounts::Column::UserId.eq(account.id.0))
+                .exec(&txn)
+                .await
+                .store()?;
+        }
+        txn.commit().await.store()?;
+
+        // The registrations: the home's list is the list.
+        let current = DeviceRepo::list(self, account.id).await?;
+        let wanted: HashSet<DeviceId> = account.devices.iter().map(|d| d.id).collect();
+        for device in &current {
+            if !wanted.contains(&device.id) {
+                DeviceRepo::remove(self, device.id).await?;
+                changed = true;
+            }
+        }
+        for registration in &account.devices {
+            let created_at = from_secs(registration.created_at, "a copied device's creation time")?;
+            let previous = current.iter().find(|d| d.id == registration.id);
+            if previous.is_none()
+                && let Some(other) = DeviceRepo::get(self, registration.id).await?
+                && other.user != account.id
+            {
+                // A device id is global, and the upsert would move that device, with the key it
+                // registered, to this account: a home can't take another account's device.
+                tracing::warn!(user = %account.id, "a copied account listed a device of another account: skipped");
+                continue;
+            }
+            let device = Device {
+                id: registration.id,
+                user: account.id,
+                name: registration.name.clone(),
+                kind: registration.kind,
+                dpop_jkt: registration.dpop_jkt.clone(),
+                created_at,
+                last_seen_at: previous.map_or(created_at, |d| d.last_seen_at),
+            };
+            if previous != Some(&device) {
+                DeviceRepo::upsert(self, &device).await?;
+                changed = true;
+            }
+        }
+        Ok(if changed {
+            MemberApply::Applied
+        } else {
+            MemberApply::Unchanged
+        })
+    }
+
+    /// The account `user` as a member record carries it, whoever speaks for it.
+    async fn account_as_published(
+        &self,
+        user: UserId,
+    ) -> Result<Option<MemberAccount>, StoreError> {
+        let Some(account) = UserRepo::by_id(self, user).await? else {
+            return Ok(None);
+        };
+        // A copy carries only so many, and a server may allow an account more: the ones used
+        // last go.
+        let mut registered = DeviceRepo::list(self, user).await?;
+        registered.sort_by_key(|d| std::cmp::Reverse((d.last_seen_at, d.id)));
+        registered.truncate(members::MAX_DEVICES);
+        let devices = registered
+            .into_iter()
+            .map(|d| MemberDevice {
+                id: d.id,
+                name: d.name,
+                kind: d.kind,
+                dpop_jkt: d.dpop_jkt,
+                created_at: d.created_at.unix_timestamp(),
+            })
+            .collect();
+        // The bundles before the current one go with the copy, so a replica can check a write the
+        // account signed before it replaced its keys.
+        let mut past_bundles = Vec::new();
+        for b in UserRepo::bundles_of(self, user).await? {
+            if b.key_version >= account.key_version {
+                continue;
+            }
+            // When the account replaced it: what is signed under it after that isn't the account's.
+            let superseded_at = UserRepo::bundle_retired_at(self, user, b.key_version)
+                .await?
+                .unwrap_or_else(|| account.updated_at.unix_timestamp());
+            past_bundles.push(kemlock_federation::members::PastBundle {
+                key_version: b.key_version,
+                public_bundle: b.public_bundle,
+                bundle_signature: b.bundle_signature,
+                superseded_at,
+            });
+        }
+        Ok(Some(MemberAccount {
+            id: account.id,
+            email: account.email.as_str().to_owned(),
+            name: account.name,
+            kdf: account.kdf,
+            wrapped_root_key: account.wrapped_root_key,
+            public_bundle: account.public_bundle,
+            bundle_signature: account.bundle_signature,
+            sealed_private_keys: account.sealed_private_keys,
+            key_version: account.key_version,
+            created_at: account.created_at.unix_timestamp(),
+            updated_at: account.updated_at.unix_timestamp(),
+            devices,
+            past_bundles,
+        }))
     }
 }
 

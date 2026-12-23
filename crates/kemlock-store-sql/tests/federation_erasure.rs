@@ -816,6 +816,65 @@ fn registration(id: DeviceId, name: &str) -> MemberDevice {
     }
 }
 
+/// An account a space's new home publishes in a former home's place makes a copy where there is
+/// none, gives it back to that former home's own record, and touches no other account.
+#[tokio::test]
+async fn an_inherited_account_makes_a_copy_that_its_own_server_can_take_back() {
+    let store = memory().await;
+    let old_home = ServerId::random();
+    let new_home = ServerId::random();
+    let space = Owner::Space(SpaceId::random());
+    let id = UserId::random();
+    let email = unique_email("ada");
+    let mut copy = copy_of(id, &email);
+
+    assert_eq!(
+        store
+            .apply_inherited_account(space, new_home, old_home, &copy)
+            .await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(
+        store.account_standing(id).await,
+        Ok(AccountStanding::Copy(new_home))
+    );
+
+    // The server the account came from speaks again, and the copy follows it from then on.
+    copy.name = Some("Ada L".to_owned());
+    assert_eq!(
+        store.apply_member_account(space, old_home, &copy).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(
+        store.account_standing(id).await,
+        Ok(AccountStanding::Copy(old_home))
+    );
+    copy.name = Some("Someone else".to_owned());
+    assert_eq!(
+        store
+            .apply_inherited_account(space, new_home, old_home, &copy)
+            .await,
+        Ok(MemberApply::Unchanged)
+    );
+    assert_eq!(
+        store.apply_member_account(space, new_home, &copy).await,
+        Ok(MemberApply::Refused)
+    );
+    let held = UserRepo::by_id(&store, id).await.expect("read");
+    assert_eq!(held.expect("the copy").name.as_deref(), Some("Ada L"));
+
+    // An account that began here is never a copy.
+    let local = user(&unique_email("mo"));
+    UserRepo::insert(&store, &local).await.expect("account");
+    assert_eq!(
+        store
+            .apply_inherited_account(space, new_home, old_home, &copy_of(local.id, "x@example.org"))
+            .await,
+        Ok(MemberApply::Unchanged)
+    );
+    assert_eq!(store.is_replica_account(local.id).await, Ok(false));
+}
+
 /// A server that became the home of a copied account speaks for it: its changes go to the others.
 #[tokio::test]
 async fn a_promoted_copy_is_an_account_of_the_new_home() {

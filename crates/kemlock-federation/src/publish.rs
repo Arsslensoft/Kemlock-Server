@@ -110,6 +110,23 @@ pub(crate) struct Publisher {
 }
 
 impl Publisher {
+    /// The servers that were the vault's home before this one.
+    pub(crate) fn former_homes(&self) -> Vec<ServerId> {
+        self.settings
+            .home_history
+            .iter()
+            .map(|(_, home)| *home)
+            .filter(|home| *home != self.settings.home)
+            .collect()
+    }
+
+    /// The last payload held of `kind` for the entity `key`, of whatever epoch.
+    pub(crate) fn last(&self, kind: &str, key: &[u8]) -> Option<&[u8]> {
+        self.latest
+            .get(&(kind.to_owned(), key.to_vec()))
+            .map(|(payload, _)| payload.as_slice())
+    }
+
     /// The entities of `kind` that have a live (not gone) record.
     pub(crate) fn live_keys(&self, kind: &str) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
