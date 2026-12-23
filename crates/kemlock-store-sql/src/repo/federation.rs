@@ -26,9 +26,7 @@ use crate::tables::federation_wiring::{
 };
 use crate::tables::items::{self, owner_parts};
 use crate::tables::space_tables::item_collections;
-use crate::tables::{
-    auth_requests, changes, devices, email_changes, refresh_tokens, server_meta,
-};
+use crate::tables::{auth_requests, changes, devices, email_changes, refresh_tokens, server_meta};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{Item, ItemId, Owner, Revision, ServerId, UserId, VersionVector};
 use kemlock_federation::FedError;
@@ -207,8 +205,8 @@ pub(super) async fn write_vault(
         .store()?
         .map(|meta| meta.server_id);
     // Another server was the home until this write, and this one is from it on.
-    let came_back = me == Some(vault.home.0)
-        && held.as_ref().is_some_and(|held| held.home != vault.home.0);
+    let came_back =
+        me == Some(vault.home.0) && held.as_ref().is_some_and(|held| held.home != vault.home.0);
     if let Some(held) = held {
         let mut earlier = unpack_held(held.promotion_chain.as_deref())
             .map_err(|_| corrupt("earlier promotions"))?;

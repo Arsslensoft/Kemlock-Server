@@ -164,7 +164,10 @@ impl DeviceRepo for SqlStore {
                 .one(&txn)
                 .await
                 .store()?;
-            if held.as_ref().is_some_and(|row| row.user_id != device.user.0) {
+            if held
+                .as_ref()
+                .is_some_and(|row| row.user_id != device.user.0)
+            {
                 return Err(StoreError::Duplicate);
             }
             let mut row = devices::active(device);

@@ -7,9 +7,7 @@ mod common;
 use common::{MADE_AT, draft, memory, put, unique_email, user};
 use kemlock_app::dedup::TagStore;
 use kemlock_app::devices::ApprovalRepo;
-use kemlock_app::ports::{
-    DeviceRepo, ItemStore, RefreshToken, ServerInfo, TokenRepo, UserRepo,
-};
+use kemlock_app::ports::{DeviceRepo, ItemStore, RefreshToken, ServerInfo, TokenRepo, UserRepo};
 use kemlock_app::privacy::{AccountEraser, PrivacyLog};
 use kemlock_app::profile::ProfileRepo;
 use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
@@ -1367,5 +1365,8 @@ async fn a_promoted_copy_keeps_the_devices_its_home_had_listed() {
         store.apply_member_account(vault, old_home, &copy).await,
         Ok(MemberApply::Refused)
     );
-    assert_eq!(DeviceRepo::list(&store, id).await.expect("devices").len(), 1);
+    assert_eq!(
+        DeviceRepo::list(&store, id).await.expect("devices").len(),
+        1
+    );
 }
