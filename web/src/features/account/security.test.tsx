@@ -523,6 +523,13 @@ describe('EmergencyCard', () => {
     expect(props.emergency.actions.getKey).toHaveBeenCalledWith('g3');
   });
 
+  it('lets a refused contact ask again', async () => {
+    const refused = { ...viewOf({ state: 'rejected' }), grantorEmail: 'ana@example.co' };
+    const props = security({}, { grantors: [refused] });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Ask ana@example.co for access' }));
+    expect(props.emergency.actions.initiate).toHaveBeenCalledWith('g1');
+  });
+
   it('shows the released vault, and tells an old take-over grant it only views', () => {
     security({}, { released: { grantor: 'lee@example.co', kind: 'takeover' }, releasedVault: <p>their items</p> });
     expect(screen.getByText("lee@example.co's vault")).toBeInTheDocument();

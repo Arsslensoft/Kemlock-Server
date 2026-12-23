@@ -246,7 +246,8 @@ export function EmergencyCard({
                     {t('emergency.accept')}
                   </Button>
                 ) : null}
-                {grant.state === 'confirmed' ? (
+                {/* A refused request may be made again: the server takes it from either state. */}
+                {grant.state === 'confirmed' || grant.state === 'rejected' ? (
                   <Button
                     size="small"
                     isDisabled={busy}
