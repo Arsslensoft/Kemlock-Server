@@ -12,6 +12,7 @@ import { duplicatesViewStore } from '@/features/duplicates/viewState';
 import { requestsAfterSave, requestsAfterSync } from '@/features/reports/requestsAfterSave';
 import { manifestKeeper, writeChecker } from '@/manifest/instance';
 import { onForget } from '@/app/forget';
+import { repairImportedItems } from '@/import/repairImported';
 import { signedApi } from '@/api/signedWrites';
 import { trackedApi } from '@/manifest/tracked';
 import { forgetKeyFacts } from './keyFacts';
@@ -125,6 +126,13 @@ const syncCoordinator = createVaultSyncCoordinator({
     // The ledger now holds all the server serves: check it against the manifests, without waiting.
     manifestKeeper.markComplete();
     void manifestKeeper.verify();
+    // Items an earlier import wrote under names nothing reads are written again, once.
+    const account = session.getState().userId;
+    if (account) {
+      void repairImportedItems(deps, vaultStore, `user:${account}`).then((changed) => {
+        if (changed) publish();
+      });
+    }
   },
 });
 
