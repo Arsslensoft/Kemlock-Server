@@ -161,7 +161,12 @@ pub trait FedAdminRepo: Send + Sync {
         Self: crate::ports::VaultRepo,
     {
         async move {
-            if self.offer(read.vault).await?.as_ref() != Some(read) {
+            if self.offer(read.vault).await?.as_ref() != Some(read)
+                || self
+                    .get_vault(read.vault)
+                    .await?
+                    .is_some_and(|held| held.supersedes(vault))
+            {
                 return Ok(false);
             }
             self.put_vault(vault).await?;

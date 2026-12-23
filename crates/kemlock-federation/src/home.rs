@@ -80,6 +80,13 @@ pub struct VaultFederation {
 }
 
 impl VaultFederation {
+    /// Whether this is a later state of the vault's home than `other`: a higher epoch, or another
+    /// home under the same one. Nothing but a promotion may move a vault off such a state.
+    pub fn supersedes(&self, other: &VaultFederation) -> bool {
+        self.policy == Policy::Federated
+            && (self.epoch > other.epoch || (self.epoch == other.epoch && self.home != other.home))
+    }
+
     /// A vault that never leaves its server.
     pub fn local(owner: Owner, home: ServerId) -> VaultFederation {
         VaultFederation {

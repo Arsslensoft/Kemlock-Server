@@ -11,7 +11,7 @@ use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
 use crate::tables::attachments::{self, READY};
 use crate::tables::events;
-use crate::tables::federation::{item_siblings, peers};
+use crate::tables::federation::{item_siblings, peers, vault_federation};
 use crate::tables::federation_keys::peer_trusted_addresses;
 use crate::tables::federation_wiring::{
     federation_erasures, peer_acknowledgements, peer_blob_cursors, replicated_accounts,
@@ -411,6 +411,16 @@ impl FedAdminRepo for SqlStore {
             .map(vault_offers::Model::into_domain)
             .transpose()?;
         if held.as_ref() != Some(read) {
+            return Ok(false);
+        }
+        let now = vault_federation::Entity::find_by_id(owner_parts(read.vault))
+            .lock_exclusive()
+            .one(&txn)
+            .await
+            .store()?
+            .map(vault_federation::Model::into_domain)
+            .transpose()?;
+        if now.is_some_and(|now| now.supersedes(vault)) {
             return Ok(false);
         }
         write_vault(&txn, vault).await?;

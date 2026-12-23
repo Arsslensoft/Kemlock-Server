@@ -686,7 +686,8 @@ the account then follows the offering server, so one acceptance of what looks li
 hand a peer an account another peer owns. While an offer waits for the admin, another server's
 offer of the same vault is not kept in its place (declining the first makes way). Accepting names
 what the admin read, `{home, epoch, replicas}` as `GET .../offers` gave them: the answer is 409 when
-the stored offer says something else by then.
+the stored offer says something else by then. A promotion settles the vault's offer, and an offer from an
+earlier epoch, or from another home of the same one, is never accepted over the vault as it is now.
 
 **Files.** `Blobs` pages through the ready attachments of a vault in attachment id order; a replica
 adds a row for each it lacks and, for a file of at most 50 MiB, fetches it with `Blob` requests of

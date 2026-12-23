@@ -649,6 +649,7 @@ impl<S: FedStore> Replica<S> {
                 }
                 next.promotion = Some(record.clone());
                 self.store.put_vault(&next).await?;
+                self.retire_offer(&next).await?;
                 Ok(answer(Response::Ack))
             }
             Request::Bye => Ok(answer(Response::Ack)),
@@ -1316,6 +1317,7 @@ impl<S: FedStore> Replica<S> {
         let mut next = home::apply_promotion(&current, &record)?;
         next.promotion = Some(signed.clone());
         self.store.put_vault(&next).await?;
+        self.retire_offer(&next).await?;
         Ok(signed)
     }
 
@@ -1345,6 +1347,7 @@ impl<S: FedStore> Replica<S> {
         let mut next = home::apply_promotion(&current, &promotion)?;
         next.promotion = Some(record);
         self.store.put_vault(&next).await?;
+        self.retire_offer(&next).await?;
         Ok(next)
     }
 

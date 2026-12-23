@@ -261,6 +261,24 @@ impl<S: FedStore> Replica<S> {
         Ok(())
     }
 
+    /// Settles the vault's offer once a promotion has moved its home: whatever an earlier home
+    /// asked is not asked any more.
+    pub(crate) async fn retire_offer(&self, next: &VaultFederation) -> Result<()> {
+        let Some(offer) = self.store.offer(next.owner).await? else {
+            return Ok(());
+        };
+        self.store
+            .put_offer(&StoredOffer {
+                home: next.home,
+                epoch: next.epoch,
+                replicas: next.replicas.clone(),
+                state: OfferState::Accepted,
+                ..offer
+            })
+            .await?;
+        Ok(())
+    }
+
     /// The admin accepts the offered vault: this server now holds it as a replica. An account that
     /// already lives here as a copy from another server is not taken over this way: see
     /// [`accept_offer_rehoming`](Self::accept_offer_rehoming).
@@ -319,7 +337,19 @@ impl<S: FedStore> Replica<S> {
         {
             return Err(FedError::CopyFromAnotherServer);
         }
-        let held = self.store.get_vault(vault).await?.filter(|v| {
+        let current = self.store.get_vault(vault).await?;
+        // A request left over from before a change of home must not put the old one back.
+        if current.as_ref().is_some_and(|held| {
+            held.supersedes(&VaultFederation {
+                epoch: offer.epoch,
+                ..VaultFederation::federated(vault, offer.home, Vec::new())
+            })
+        }) {
+            return Err(FedError::Refused(
+                "the vault has had another home since this was asked",
+            ));
+        }
+        let held = current.filter(|v| {
             v.policy == Policy::Federated && v.home == offer.home && v.epoch == offer.epoch
         });
         let federation = match held {
@@ -1125,6 +1155,39 @@ mod tests {
             .await
             .expect("accepted as read");
         assert_eq!(held.home, home);
+    }
+
+    #[tokio::test]
+    async fn a_request_left_over_from_before_a_promotion_does_not_restore_the_old_home() {
+        use crate::ports::VaultRepo as _;
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let (home, me) = (ia.server, ib.server);
+        let other = identity(3, NOW, &Suite::IMPLEMENTED).server;
+        let replica = Replica::new(MemoryStore::new(me), Arc::new(ib));
+        let vault = Owner::User(UserId::random());
+        replica.store.set_owned(vault, false);
+        replica
+            .receive_offer(home, vault, home, 1, &[me, other], NOW)
+            .await
+            .expect("offered");
+        // The vault has moved to another home under the next epoch since.
+        let moved = VaultFederation {
+            epoch: 2,
+            ..VaultFederation::federated(vault, other, vec![me, home])
+        };
+        replica.store.put_vault(&moved).await.expect("moved");
+        assert!(matches!(
+            replica.accept_offer(vault).await,
+            Err(FedError::Refused(_))
+        ));
+        assert_eq!(replica.store.get_vault(vault).await, Ok(Some(moved.clone())));
+        replica.retire_offer(&moved).await.expect("settled");
+        let offer = replica.store.offer(vault).await.expect("read");
+        assert_eq!(
+            offer.map(|o| (o.home, o.state)),
+            Some((other, OfferState::Accepted))
+        );
     }
 
     #[tokio::test]
