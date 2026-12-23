@@ -25,7 +25,8 @@ import {
 import { manifestKeeper } from '@/manifest/instance';
 import { download, exportFilename, exportItemsOf, toCsv } from '@/import/exporter';
 import { importItems } from '@/import/importItems';
-import { type Conversion, batchToItems } from '@/import/toItems';
+import { readSshKeys } from '@/import/sshKey';
+import { type Conversion, type LeftOut, batchToItems } from '@/import/toItems';
 
 export type SourceId = 'auto' | ImportFormat;
 
@@ -70,6 +71,30 @@ export function importErrorId(error: unknown): MessageId {
   return describeError(error).id;
 }
 
+/** How many names the list of what is left out shows. */
+const LEFT_SHOWN = 50;
+
+/** What the warnings count, by name, so it can be found in the old app and set up again. */
+function LeftList({ left }: { left: LeftOut[] }) {
+  const t = useT();
+  return (
+    <details className="hint">
+      <summary>{t('ie.left.title')}</summary>
+      <ul>
+        {left.slice(0, LEFT_SHOWN).map((entry, at) => (
+          <li key={at}>
+            {t('ie.left.item', {
+              name: entry.name || t('ie.left.unnamed'),
+              reason: t(`ie.left.${entry.reason}` as MessageId),
+            })}
+          </li>
+        ))}
+      </ul>
+      {left.length > LEFT_SHOWN ? <p>{t('ie.left.more', { count: left.length - LEFT_SHOWN })}</p> : null}
+    </details>
+  );
+}
+
 /** A place items can be imported into or exported from. */
 export interface Scope {
   /** `me` or a space id. */
@@ -86,7 +111,7 @@ export interface ImportState {
   fileName?: string | undefined;
   detected?: DetectResult | undefined;
   /** The batch's counts, once the file is read. */
-  preview?: { count: number; warnings: Conversion['warnings'] } | undefined;
+  preview?: { count: number; warnings: Conversion['warnings']; left?: LeftOut[] | undefined } | undefined;
   busy?: 'detecting' | 'reading' | 'importing' | undefined;
   progress?: { done: number; total: number } | undefined;
   imported?: number | undefined;
@@ -223,6 +248,7 @@ export function ImportExportView({
                     <p>{t(`ie.warning.${warning.code}` as MessageId, { count: warning.count })}</p>
                   </Notice>
                 ))}
+                {preview.left ? <LeftList left={preview.left} /> : null}
                 <div className="field">
                   <label htmlFor="i-to">{t('ie.into')}</label>
                   <select id="i-to" value={target} onChange={(e) => setTarget(e.target.value)}>
@@ -417,9 +443,10 @@ export function ImportExportScreen({ deps }: { deps: ImportFlowDeps }) {
         format: options.source === 'auto' ? file.detected.format : options.source,
         ...(options.password === '' ? {} : { password: options.password }),
       });
-      const made = batchToItems(batch);
+      const made = batchToItems(batch, undefined, undefined, await readSshKeys(batch));
       setConversion(made);
-      setState((s) => ({ ...s, busy: undefined, preview: { count: made.items.length, warnings: made.warnings } }));
+      const preview = { count: made.items.length, warnings: made.warnings, left: made.left };
+      setState((s) => ({ ...s, busy: undefined, preview }));
     } catch (error) {
       setState((s) => ({ ...s, busy: undefined, error: importErrorId(error) }));
     }
