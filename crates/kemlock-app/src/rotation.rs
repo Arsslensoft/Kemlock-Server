@@ -479,6 +479,14 @@ pub fn check_install(
         }
         _ => {}
     }
+    // An account with no password keeps a kit or a passkey that opens its vault.
+    if request.wrapped_root_key.is_none()
+        && (holdings.kit.is_some() || !holdings.passkeys.is_empty())
+        && request.kit.is_none()
+        && request.passkeys.is_empty()
+    {
+        return Err(AppError::LastWayIn.into());
+    }
 
     if holdings
         .live_items
@@ -1133,12 +1141,20 @@ mod tests {
             ..Holdings::default()
         };
         let mut r = request();
+        r.wrapped_root_key = Some(vec![0; 92]);
         assert!(matches!(
             check_install(&install(r.clone()), &holdings, &[]),
             Err(RotationError::Incomplete(_))
         ));
         r.drop_kit = true;
         assert_eq!(check_install(&install(r.clone()), &holdings, &[]), Ok(()));
+        // With no password, the kit can't be dropped unless a passkey opens the new key.
+        let mut passwordless = r.clone();
+        passwordless.wrapped_root_key = None;
+        assert_eq!(
+            check_install(&install(passwordless), &holdings, &[]),
+            Err(RotationError::App(AppError::LastWayIn))
+        );
         r.kit = Some(("ABCDEFGH".to_owned(), vec![0; 92]));
         assert!(matches!(
             check_install(&install(r), &holdings, &[]),

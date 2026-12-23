@@ -482,6 +482,43 @@ async fn last_way_in_protection(store: &SqlStore) {
     );
 }
 
+/// An account with no password keeps a Recovery Kit or a passkey with a current copy of the root
+/// key, whatever else it can still sign in with.
+async fn a_passwordless_vault_keeps_something_that_opens_it(store: &SqlStore) {
+    let mut pwless = user(&unique_email("shut-out"));
+    pwless.opaque_record = None;
+    pwless.wrapped_root_key = Vec::new();
+    UserRepo::insert(store, &pwless).await.expect("insert");
+    let opener = passkey(pwless.id, "Laptop", T0);
+    let other = passkey(pwless.id, "Phone", T0 + Duration::minutes(1));
+    for key in [&opener, &other] {
+        PasskeyRepo::insert_passkey(store, key)
+            .await
+            .expect("insert");
+    }
+    let wrap = PrfWrap {
+        wrapped_key: vec![7; 92],
+        key_version: pwless.key_version,
+    };
+    PasskeyRepo::set_passkey_wrap(store, pwless.id, opener.id, Some(&wrap))
+        .await
+        .expect("a copy");
+
+    // The only copy of the root key stays, though the other passkey would still sign in.
+    assert_eq!(
+        PasskeyRepo::delete_passkey(store, pwless.id, opener.id).await,
+        Err(StoreError::LastWayIn)
+    );
+    assert_eq!(
+        PasskeyRepo::set_passkey_wrap(store, pwless.id, opener.id, None).await,
+        Err(StoreError::LastWayIn)
+    );
+    // The passkey that opens nothing can go.
+    PasskeyRepo::delete_passkey(store, pwless.id, other.id)
+        .await
+        .expect("removed");
+}
+
 async fn concurrent_remove_password_and_delete_passkey(store: &SqlStore) {
     for i in 0..8 {
         let acct = user(&unique_email(&format!("race-last-way-{i}")));
@@ -559,6 +596,7 @@ async fn run_all(store: &SqlStore) {
     passkeys(store).await;
     challenges(store).await;
     last_way_in_protection(store).await;
+    a_passwordless_vault_keeps_something_that_opens_it(store).await;
     concurrent_remove_password_and_delete_passkey(store).await;
 }
 

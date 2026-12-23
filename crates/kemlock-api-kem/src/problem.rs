@@ -201,7 +201,7 @@ impl From<AppError> for Problem {
             AppError::LastWayIn => Problem::new(
                 StatusCode::CONFLICT,
                 "last-way-in",
-                "Cannot remove the account's last way to sign in",
+                "Cannot remove the account's last way to sign in or to open its vault",
             ),
             AppError::FullSyncRequired => Problem::new(
                 StatusCode::GONE,

@@ -354,6 +354,10 @@ PRF wrap, or another device's approval, and `GET /kem/v1/account/keys` answers w
 empty `wrappedRootKey`, since there is no password wrap. Adding a password later is a separate
 change.
 
+While an account with no password has a current Recovery Kit or a passkey with a current PRF wrap,
+it keeps one: removing the last of them, the kit or a passkey's wrap, is refused (`409
+last-way-in`), and so is a rotation that would install neither.
+
 ### Rotating the root key
 
 The root key never changes by itself, so every copy ever made of it keeps opening the account's

@@ -334,6 +334,7 @@ fn doc_replace() {}
         (status = 204, description = "The kit is gone"),
         (status = 400, description = "The proof is wrong or spent", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 404, description = "The account has no kit", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 409, description = "`last-way-in`: the account has no password, and no passkey of it would open the vault", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
