@@ -931,8 +931,12 @@ not revoked but **contested** (peer state `contested`): no session is accepted f
 it, so nothing syncs either way, nothing it sent or holds is deleted, and the console shows it in a
 card of its own. Its admin settles it: unpair it and pair again with a new code, or, knowing the
 rotation was honest, trust it again (`DELETE /admin/v1/federation/peers/{id}/contest`, with a
-step-up token). A revocation signed by the key the receiver holds still revokes outright. A revocation of any other key (one never held, or replaced longer
-ago) does nothing, and so does the same record twice. The history of a peer's keys goes when the
+step-up token). A revocation signed by the key the receiver holds still revokes outright. So does
+a revocation of the key a waiting rotation would pin: the rotations held for the server are dropped,
+and a rotation from or to a revoked key is refused. A revocation of a key replaced longer ago does
+nothing, and so does the same record twice. One of a key the receiver doesn't know is refused, not
+taken as known, so the sender offers it again once the rotation that brings the key has arrived;
+a server delivers its rotations before its revocations. The history of a peer's keys goes when the
 peer is unpaired.
 
 Records are posted to `POST /fed/v1/keys` (204, or a bare 400), not sent over a session, because

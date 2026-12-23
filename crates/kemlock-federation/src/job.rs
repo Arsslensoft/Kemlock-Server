@@ -713,13 +713,15 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
     /// Gives `peer` the key records this server holds (its own, and those it was given to pass on)
     /// that it hasn't had. A failure is tried again at the next run.
     async fn deliver_key_records(&self, peer: &Peer) {
-        let records = match self.replica.store().key_records().await {
+        let mut records = match self.replica.store().key_records().await {
             Ok(records) => records,
             Err(e) => {
                 tracing::debug!(error = %e, "couldn't read the key records to deliver");
                 return;
             }
         };
+        // Rotations first: a revocation of a key a rotation brought means nothing before it.
+        records.sort_by_key(|r| (r.server.0, r.kind == "revocation"));
         for record in records {
             if record.server == peer.id {
                 continue;

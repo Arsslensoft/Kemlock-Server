@@ -562,6 +562,14 @@ impl<S: FedStore> Replica<S> {
                     };
                 }
                 signed.verify(&public_key(&held)?, ROTATION_CONTEXT)?;
+                let revoked = self.revoked_keys(server).await?;
+                if revoked.iter().any(|key| {
+                    *key == held || key.as_slice() == new.descriptor.identity_key.as_bytes()
+                }) {
+                    return Err(FedError::Refused(
+                        "a rotation of a key that has been revoked",
+                    ));
+                }
                 if new.descriptor.server != server {
                     return Err(FedError::Refused(
                         "the new descriptor is for another server",
@@ -653,12 +661,45 @@ impl<S: FedStore> Replica<S> {
                 } else {
                     None
                 };
-                let Some(revoker) = revoker else {
-                    return Ok(KeyRecordOutcome::Known);
+                let paired = peer.as_ref().is_some_and(|p| p.state == PeerState::Paired);
+                let (revoker, waiting) = match revoker {
+                    Some(revoker) => (revoker, false),
+                    None => {
+                        let replaced = peer.is_some()
+                            && self
+                                .store
+                                .past_keys(server)
+                                .await?
+                                .iter()
+                                .any(|past| past.key == *key);
+                        if replaced || self.revoked_keys(server).await?.contains(key) {
+                            return Ok(KeyRecordOutcome::Known);
+                        }
+                        // A key a rotation waiting here would pin: it may be stolen already. Any
+                        // other key is refused rather than taken as known, so the sender offers
+                        // the record again, after the rotation that brings the key.
+                        if !self.held_new_keys(server).await?.contains(key) {
+                            return Err(FedError::Refused(
+                                "a revocation of a key this server does not hold",
+                            ));
+                        }
+                        (key.clone(), true)
+                    }
                 };
                 signed.verify(&public_key(&revoker)?, REVOCATION_CONTEXT)?;
-                let paired = peer.as_ref().is_some_and(|p| p.state == PeerState::Paired);
-                if paired && *key == held {
+                if waiting {
+                    self.store.drop_held_rotations(server).await?;
+                    if paired {
+                        self.store
+                            .set_peer_state(server, PeerState::Revoked)
+                            .await?;
+                        self.store.clear_pending_addresses(server).await?;
+                    } else if !learned.is_empty() {
+                        self.store.remove_learned_key(server, &held).await?;
+                    }
+                    tracing::warn!(%server, "a server revoked the key a waiting rotation would pin");
+                    KeyRecordOutcome::Applied
+                } else if paired && *key == held {
                     self.store
                         .set_peer_state(server, PeerState::Revoked)
                         .await?;
@@ -694,6 +735,41 @@ impl<S: FedStore> Replica<S> {
             })
             .await?;
         Ok(outcome)
+    }
+
+    /// The keys of `server` whose revocation this server holds.
+    async fn revoked_keys(&self, server: ServerId) -> Result<Vec<Vec<u8>>> {
+        Ok(self
+            .store
+            .key_records()
+            .await?
+            .into_iter()
+            .filter(|r| r.server == server)
+            .filter_map(|r| Signed::decode(&r.envelope).ok())
+            .filter_map(|signed| match KeyRecord::from_body(&signed.body) {
+                Ok(KeyRecord::Revocation { key, .. }) => Some(key),
+                _ => None,
+            })
+            .collect())
+    }
+
+    /// The new keys of the rotations of `server` that wait for the admin.
+    async fn held_new_keys(&self, server: ServerId) -> Result<Vec<Vec<u8>>> {
+        Ok(self
+            .store
+            .held_rotations()
+            .await?
+            .into_iter()
+            .filter(|held| held.server == server)
+            .filter_map(|held| Signed::decode(&held.envelope).ok())
+            .filter_map(|signed| match KeyRecord::from_body(&signed.body) {
+                Ok(KeyRecord::Rotation { new_descriptor, .. }) => {
+                    SignedDescriptor::parse(&new_descriptor).ok()
+                }
+                _ => None,
+            })
+            .map(|new| new.descriptor.identity_key.as_bytes().to_vec())
+            .collect())
     }
 
     /// The rotations that wait for the admin to confirm.
@@ -1347,11 +1423,46 @@ mod tests {
         .sign(&stranger.signing)
         .expect("sign")
         .encode();
-        assert_eq!(
+        // Not taken as known either: the sender keeps offering it.
+        assert!(matches!(
             p.b.accept_key_record(&about_it, NOW).await,
-            Ok(KeyRecordOutcome::Known)
-        );
+            Err(FedError::Refused(_))
+        ));
         assert_eq!(peer_of(&p).await.state, PeerState::Paired);
+    }
+
+    #[tokio::test]
+    async fn a_revocation_of_the_key_a_waiting_rotation_brings_is_kept() {
+        let p = pair_that_holds().await;
+        let new = next(&p.old, 5);
+        let (_, rotation) = rotation_record(&p.old, &new, NOW).expect("a record");
+        let (_, revocation) = revocation_record(&new, NOW + 1).expect("a record");
+        // Before the rotation that brings the key, the sender has to come back.
+        assert!(
+            p.b.accept_key_record(&revocation.encode(), NOW + 1)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            p.b.accept_key_record(&rotation.encode(), NOW + 1).await,
+            Ok(KeyRecordOutcome::Held)
+        );
+        assert_eq!(
+            p.b.accept_key_record(&revocation.encode(), NOW + 2).await,
+            Ok(KeyRecordOutcome::Applied)
+        );
+        assert!(p.b.held_rotations().await.expect("list").is_empty());
+        assert_eq!(peer_of(&p).await.state, PeerState::Revoked);
+        // The stolen key can't be brought back.
+        assert!(
+            p.b.accept_key_record(&rotation.encode(), NOW + 3)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            peer_of(&p).await.identity_key,
+            p.old.public.as_bytes().to_vec()
+        );
     }
 
     #[tokio::test]
