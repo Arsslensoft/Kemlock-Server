@@ -20,6 +20,7 @@
 pub mod delete;
 pub mod download;
 pub mod finish_upload;
+pub mod list;
 pub mod ports;
 pub mod purge;
 pub mod start_upload;
@@ -28,6 +29,7 @@ pub mod upload_bytes;
 pub use delete::DeleteFile;
 pub use download::{Download, Downloaded};
 pub use finish_upload::FinishUpload;
+pub use list::space_files;
 pub use ports::{
     AttachmentRepo, BlobError, BlobRead, BlobStore, BlobUpload, BodyError, BodySource, ByteStream,
     PresignedUrl, range_of,

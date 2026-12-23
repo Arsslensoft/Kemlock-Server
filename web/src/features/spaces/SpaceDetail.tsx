@@ -49,6 +49,7 @@ import {
   setGroupMembers,
 } from './model';
 import { type ConfirmState, SpaceDetailView } from './SpaceDetailView';
+import { SpaceFiles } from './SpaceFiles';
 import { MemberNotVerified } from './verify';
 
 /** A member whose keys weren't sealed to gets words of their own; everything else the account screens'. */
@@ -364,6 +365,9 @@ export default function SpaceDetail() {
         },
       }}
     />
+    {detail && (detail.view.me.role === 'owner' || detail.view.me.role === 'admin') ? (
+      <SpaceFiles spaceId={spaceId} />
+    ) : null}
     </>
   );
 }
