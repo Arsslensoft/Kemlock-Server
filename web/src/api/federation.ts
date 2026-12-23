@@ -401,7 +401,8 @@ function vaultsOf(wire: WireOverview): FedVault[] {
   };
   for (const offer of wire.offers) {
     if (offer.state !== 'pending') continue;
-    const request = { by: homeName(offer.home), at: offer.receivedAt };
+    const terms = { home: offer.home, epoch: offer.epoch, replicas: offer.replicas };
+    const request = { by: homeName(offer.home), at: offer.receivedAt, terms };
     const existing = vaults.find((vault) => vault.id === offer.vault);
     if (existing) {
       existing.request = request;
