@@ -34,12 +34,13 @@ fn rf_fields_v1<'a>(
         } else {
             parts[0]
         };
+        // A value may hold colons of its own.
         let value = if parts.len() == 4 && parts[2] == "rck" {
-            parts[1]
+            parts[1].to_string()
         } else {
-            parts[2]
+            parts[2..].join(":")
         };
-        kvp(fields, notes, key, value, FieldKind::Text);
+        kvp(fields, notes, key, &value, FieldKind::Text);
     }
 }
 
@@ -53,7 +54,8 @@ fn rf_fields_v2<'a>(
     let mut user_ids = 1;
     let mut passwords = 1;
     for cell in cells {
-        let parts: Vec<&str> = cell.split(',').collect();
+        // The value is last, and may hold commas of its own.
+        let parts: Vec<&str> = cell.splitn(5, ',').collect();
         if parts.len() < 5 {
             continue;
         }
@@ -215,6 +217,21 @@ mod tests {
             .map(|f| (f.name.as_str(), f.value.as_str()))
             .collect();
         assert_eq!(fields, [("Field1", "value1"), ("", "anon"), ("Ck", "val")]);
+    }
+
+    #[test]
+    fn a_value_keeps_its_commas_and_colons() {
+        let text = "Name,Url,Login,Pwd,Rf_fields\nSite,https://s.example,u,p,Field1:txt:a:b\n";
+        let batch = read(text).expect("batch");
+        assert_eq!(batch.logins[0].fields[0].value, "a:b");
+        let text = "Name,Url,Login,Pwd,RfFieldsV2\nSite,https://s.example,u,\"a,b\",\"Colours,,,txt,red, white\",\"Password$,,,pwd,a,b\"\n";
+        let batch = read(text).expect("batch");
+        let fields: Vec<(&str, &str)> = batch.logins[0]
+            .fields
+            .iter()
+            .map(|f| (f.name.as_str(), f.value.as_str()))
+            .collect();
+        assert_eq!(fields, [("Colours", "red, white")]);
     }
 
     #[test]

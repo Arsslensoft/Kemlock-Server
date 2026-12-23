@@ -20,15 +20,16 @@ use crate::model::{
     SkipReason,
 };
 use crate::util::{
-    card_brand, card_number, clean_notes, full_name, jstr, kvp, make_uris, nonblank, or_default,
-    set_card_expiration,
+    append_note, card_brand, card_number, clean_notes, full_name, jstr, kvp, make_uris, nonblank,
+    or_default, set_card_expiration,
 };
 
 /// `custom_fields`: a JSON array of `{label, type, value}`; `hidden` ones are hidden. A cell that
-/// isn't that JSON gives no fields (Bitwarden's importer fails the whole file on it).
+/// isn't that JSON is kept in the note (Bitwarden's importer fails the whole file on it).
 fn custom_fields(cell: &str, notes: &mut Option<String>) -> Vec<CustomField> {
     let mut fields = Vec::new();
     let Ok(Value::Array(list)) = serde_json::from_str::<Value>(cell) else {
+        append_note(notes, "custom_fields", cell);
         return fields;
     };
     for field in &list {
@@ -114,8 +115,10 @@ fn read_record(b: &mut Builder<'_>, record: &Record<'_>) {
                 meta,
                 ..Card::default()
             };
-            if let Some(expiry) = record.get("expirydate") {
-                set_card_expiration(&mut card, expiry);
+            if let Some(expiry) = record.get("expirydate").filter(|e| !e.trim().is_empty())
+                && !set_card_expiration(&mut card, expiry)
+            {
+                append_note(&mut card.notes, "expirydate", expiry);
             }
             b.card(card);
         }
@@ -198,6 +201,16 @@ mod tests {
     fn read(text: &str) -> Result<ImportBatch> {
         let limits = Limits::default();
         parse(text.as_bytes(), &Context::new(&limits))
+    }
+
+    #[test]
+    fn what_does_not_parse_is_kept_in_the_note() {
+        let text = "name,type,custom_fields,cardnumber,expirydate\n\
+                    Card,credit_card,not json,4111111111111111,next year\n";
+        let batch = read(text).expect("batch");
+        let notes = batch.cards[0].notes.as_deref().expect("notes");
+        assert!(notes.contains("custom_fields: not json"), "{notes}");
+        assert!(notes.contains("expirydate: next year"), "{notes}");
     }
 
     #[test]

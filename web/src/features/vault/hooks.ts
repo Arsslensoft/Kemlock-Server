@@ -12,6 +12,7 @@ import { duplicatesViewStore } from '@/features/duplicates/viewState';
 import { requestsAfterSave, requestsAfterSync } from '@/features/reports/requestsAfterSave';
 import { manifestKeeper, writeChecker } from '@/manifest/instance';
 import { onForget } from '@/app/forget';
+import { repairImportedItems } from '@/import/repairImported';
 import { signedApi } from '@/api/signedWrites';
 import { trackedApi } from '@/manifest/tracked';
 import { forgetKeyFacts } from './keyFacts';
@@ -45,7 +46,9 @@ const spaceKeys = createSpaceKeyLoader(spaceDeps);
 // and the signature of every item the server serves is checked before the item is taken in. The API
 // the vault reads and writes through is also watched by the manifest keeper (src/manifest): what
 // the server serves is checked against the signed manifest, and this browser's writes are signed in.
-const deps: VaultDeps = {
+// Anything that writes to the vault uses these, the import too: a write made through the bare API
+// is unsigned and unlisted, and is refused after the next sync.
+export const deps: VaultDeps = {
   api: trackedApi(signedApi(api, vaultCrypto), manifestKeeper),
   crypto: vaultCrypto,
   ensureSpaceKeys: spaceKeys.ensure,
@@ -123,6 +126,13 @@ const syncCoordinator = createVaultSyncCoordinator({
     // The ledger now holds all the server serves: check it against the manifests, without waiting.
     manifestKeeper.markComplete();
     void manifestKeeper.verify();
+    // Items an earlier import wrote under names nothing reads are written again, once.
+    const account = session.getState().userId;
+    if (account) {
+      void repairImportedItems(deps, vaultStore, `user:${account}`).then((changed) => {
+        if (changed) publish();
+      });
+    }
   },
 });
 

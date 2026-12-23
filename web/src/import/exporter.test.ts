@@ -11,9 +11,26 @@ describe('toCsv', () => {
     expect(rows[0]).toBe(CSV_COLUMNS.join(','));
     expect(written).toBe(2);
     expect(left).toBe(0);
-    expect(rows[1]).toBe('Work,1,login,GitHub,,,0,"https://github.com\ngist.github.com",sam,"p""w,1",');
+    expect(rows[1]).toBe('Work,1,login,GitHub,,,0,"https://github.com,gist.github.com",sam,"p""w,1",');
     expect(rows[2]).toBe(',,note,Wi-Fi,"line1\nline2",,0,,,,');
     expect(csv.endsWith('\r\n')).toBe(true);
+  });
+
+  it('writes custom fields, the note and a pin under the names the items hold', () => {
+    const a = login('Mail', 'sam', 'pw', ['https://mail.example', 'https://a.example/x,y'], {
+      note: 'kept',
+      pinned: true,
+      fields: [
+        { name: 'PIN', value: '1234', kind: 'hidden' },
+        { name: 'Empty', value: '', kind: 'text' },
+        { name: 'Since', value: '2020', kind: 'text' },
+      ],
+    });
+    const note = vaultItem('note', { title: 'Titled', text: 'body' });
+    const rows = toCsv([a, note]).csv.split('\r\n');
+    const addresses = '"https://mail.example,""https://a.example/x,y""' + '"';
+    expect(rows[1]).toBe(`,1,login,Mail,kept,"PIN: 1234\nSince: 2020",0,${addresses},sam,pw,`);
+    expect(rows[2]).toBe(',,note,Titled,body,,0,,,,');
   });
 
   it('leaves a password as it is, even one a spreadsheet would read as a formula', () => {

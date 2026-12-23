@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use crate::error::{ImportError, Result};
 use crate::limits::Limits;
 use crate::model::{
-    Card, Code, Format, Identity, ImportBatch, ImportFile, ItemKind, ItemRef, Login, Note,
-    SharedKind, SharedVault, SkipReason, Skipped, SshKey,
+    Card, Code, Format, Identity, ImportBatch, ImportFile, ItemKind, ItemRef, KemlockItem, Login,
+    Note, SharedKind, SharedVault, SkipReason, Skipped, SshKey,
 };
 
 /// Collects what a parser reads.
@@ -124,6 +124,13 @@ impl<'a> Builder<'a> {
             kind: ItemKind::Identity,
             index: self.batch.identities.len() - 1,
         })
+    }
+
+    /// Adds an item of a Kemlock export; dropped and counted when the batch is full.
+    pub fn kemlock_item(&mut self, item: KemlockItem) {
+        if self.room() {
+            self.batch.kemlock.push(item);
+        }
     }
 
     /// Adds an SSH key; `None` when the batch is full.

@@ -3093,17 +3093,22 @@ One JSON object, two-space indented, members in this order:
 - `folders` and `items` are Bitwarden's individual-vault JSON, each item's members in the order
   Bitwarden's exporters print them, so a Bitwarden client reads it unchanged. A Kemlock item maps to
   Bitwarden `type` 1 (login), 2 (secure note), 3 (card), 4 (identity) or 5 (SSH key); an item
-  kind Bitwarden has no type for becomes a secure note, and a one-time-password item linked to a
-  login that has no code of its own becomes that login's `totp` (the first one only), as Bitwarden
-  has no item that is only a code. A folder is one entry per path, named by the path, with the id
+  kind Bitwarden has no type for becomes a secure note, and a member Bitwarden has no place for
+  becomes a custom field. A one-time-password item of a login that has no code of its own becomes
+  that login's `totp` (one only: the login's `accountId`, else a `linkedLoginId`, else a two-way
+  link), and passkey items linked to a login become its `fido2Credentials`, as Bitwarden has no
+  item that is only a code or a passkey. A code whose settings are not the usual ones is written
+  as an `otpauth://` or `steam://` link. A folder is one entry per path, named by the path, with the id
   `uuid4form(SHA-256("kemlock/v1/export-folder" ‖ path)[0..16])`, where `uuid4form` sets the version
   nibble to 4 and the variant bits as RFC 9562 does, so the same vault always names its folders the
   same.
 - `kemlock` is present in the `kemlock-json` variant only, and Bitwarden ignores it. `version` is 1;
   `items` lists every item of the export, of every kind and in the vault's order, each as
   `{ "id", "kind", "data" }` with `data` the item's plaintext JSON object exactly as Kemlock stores
-  it. Kemlock's own reader (`kemlock-import`) imports from `folders` and `items`, the Bitwarden
-  part, and doesn't read this member; it is there for a reader that wants every field.
+  it. Kemlock's own reader (`kemlock-import`) reads this member when `version` is 1 and `items`
+  holds anything, and then nothing of the Bitwarden part: restoring an export gives every item back
+  as it was, under new ids. The export holds no file bytes, so attachments and File items' files
+  are not restored.
 
 ## Duplicate tags
 

@@ -24,7 +24,7 @@
 //! ES256. An entry with nothing to sign in with but notes is a note. Groups are folders, nested as
 //! in the file, the top group being no folder; the recycle bin's entries are skipped.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use keepass::db::{DatabaseOpenError, Entry, EntryRef, GroupId, GroupRef};
@@ -316,9 +316,12 @@ pub fn parse(bytes: &[u8], ctx: &Context<'_>) -> Result<ImportBatch> {
             ));
         }
     };
+    let mut sources = Sources::new();
+    collect_sources(&db.root(), &mut sources, 0);
     let mut walk = Walk {
         b: Builder::new(Format::Kdbx, ctx.limits),
         trash: db.recycle_bin().map(|group| group.id()),
+        sources,
     };
     walk.group(&db.root(), &mut Vec::new(), 0, false);
     walk.b.finish()
@@ -328,6 +331,92 @@ pub fn parse(bytes: &[u8], ctx: &Context<'_>) -> Result<ImportBatch> {
 struct Walk<'a> {
     b: Builder<'a>,
     trash: Option<GroupId>,
+    sources: Sources,
+}
+
+/// The title, user name, password, address and notes of every entry, by its id in hex: what a
+/// `{REF:…}` in another entry reads.
+type Sources = HashMap<String, [String; 5]>;
+
+const REFERENCED: [&str; 5] = ["Title", "UserName", "Password", "URL", "Notes"];
+
+/// The most references followed for one value, and the longest value they may make. A database can
+/// make references that multiply.
+const MAX_REFERENCES: usize = 32;
+const MAX_REFERENCED: usize = 64 * 1024;
+
+fn collect_sources(group: &GroupRef<'_>, sources: &mut Sources, depth: usize) {
+    for entry in group.entries() {
+        let id = entry.id().uuid().simple().to_string();
+        let e: &Entry = &entry;
+        let values = REFERENCED.map(|key| e.get(key).unwrap_or("").to_string());
+        sources.insert(id, values);
+    }
+    if depth < MAX_DEPTH {
+        for child in group.groups() {
+            collect_sources(&child, sources, depth + 1);
+        }
+    }
+}
+
+/// The value a reference names, `P@I:<id>` being the password of the entry with that id. Only
+/// references by id are followed.
+fn referenced<'a>(sources: &'a Sources, reference: &str) -> Option<&'a str> {
+    let (how, id) = reference.split_once(':')?;
+    let (wanted, search) = how.split_once('@')?;
+    if !search.eq_ignore_ascii_case("I") {
+        return None;
+    }
+    let at = ["T", "U", "P", "A", "N"]
+        .iter()
+        .position(|letter| wanted.eq_ignore_ascii_case(letter))?;
+    let values = sources.get(&id.replace('-', "").to_ascii_lowercase())?;
+    values.get(at).map(String::as_str)
+}
+
+/// `value` with each `{REF:…}` replaced by what it names. One that can't be followed is left as it
+/// is and sets `unresolved`.
+fn resolve(
+    sources: &Sources,
+    value: &str,
+    depth: usize,
+    budget: &mut usize,
+    unresolved: &mut bool,
+) -> String {
+    const OPEN: &[u8] = b"{REF:";
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(at) = rest
+        .as_bytes()
+        .windows(OPEN.len())
+        .position(|window| window.eq_ignore_ascii_case(OPEN))
+    {
+        let (before, tail) = rest.split_at(at);
+        out.push_str(before);
+        let Some(end) = tail.find('}') else {
+            rest = tail;
+            break;
+        };
+        let (reference, after) = tail.split_at(end + 1);
+        let target = reference
+            .get(OPEN.len()..end)
+            .and_then(|spec| referenced(sources, spec))
+            .filter(|_| depth < 8 && *budget > 0);
+        let text = target.map(|target| {
+            *budget -= 1;
+            resolve(sources, target, depth + 1, budget, unresolved)
+        });
+        match text.filter(|text| out.len() + text.len() <= MAX_REFERENCED) {
+            Some(text) => out.push_str(&text),
+            None => {
+                *unresolved = true;
+                out.push_str(reference);
+            }
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// What a passkey in the entry's fields came to.
@@ -364,7 +453,20 @@ impl Walk<'_> {
 
     fn entry(&mut self, entry: &EntryRef<'_>, path: &[String], trashed: bool) {
         let e: &Entry = entry;
-        let title = e.get("Title").unwrap_or("");
+        // KeePass lets a value point at another entry's; the value it shows is the one kept.
+        let sources = &self.sources;
+        let mut unresolved = false;
+        let mut read = |value: &str| {
+            resolve(
+                sources,
+                value,
+                0,
+                &mut MAX_REFERENCES.clone(),
+                &mut unresolved,
+            )
+        };
+        let title = read(e.get("Title").unwrap_or(""));
+        let title = title.as_str();
         if trashed {
             self.b.skip(Some(title), SkipReason::Trashed, None);
             return;
@@ -388,19 +490,19 @@ impl Walk<'_> {
         keys.sort();
 
         // Websites: `URL` first, then the other URL-like fields in name order.
-        let mut urls: Vec<&str> = Vec::new();
+        let mut urls: Vec<String> = Vec::new();
         if let Some(url) = e.get("URL") {
-            urls.push(url);
+            urls.push(read(url));
         }
         for key in &keys {
             if key.as_str() != "URL"
                 && is_url_key(key)
                 && let Some(url) = e.get(key)
             {
-                urls.push(url);
+                urls.push(read(url));
             }
         }
-        let mut uris = make_uris(urls.iter().copied());
+        let mut uris = make_uris(urls.iter().map(String::as_str));
         let mut seen: Vec<String> = Vec::new();
         uris.retain(|u| {
             if seen.contains(&u.uri) {
@@ -424,7 +526,7 @@ impl Walk<'_> {
                 } else {
                     FieldKind::Text
                 };
-                kvp(&mut fields, &mut spill, key, value.get(), kind);
+                kvp(&mut fields, &mut spill, key, &read(value.get()), kind);
             }
         }
 
@@ -444,7 +546,7 @@ impl Walk<'_> {
             ),
         }
 
-        let password = nonblank(e.get("Password"));
+        let password = nonblank(e.get("Password").map(&mut read).as_deref());
         let history: Vec<(Option<i64>, Option<String>)> = e
             .history
             .as_ref()
@@ -454,7 +556,7 @@ impl Walk<'_> {
                     .map(|version| {
                         (
                             modified_ms(version),
-                            version.get("Password").map(str::to_string),
+                            version.get("Password").map(&mut read),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -465,15 +567,23 @@ impl Walk<'_> {
         let login = Login {
             name: clean_name(Some(title)),
             uris,
-            username: nonblank(e.get("UserName")),
+            username: nonblank(e.get("UserName").map(&mut read).as_deref()),
             password,
             totp: totp_of(e, title),
-            notes: join_notes(nonblank(e.get("Notes")), spill),
+            notes: join_notes(
+                nonblank(e.get("Notes").map(&mut read).as_deref()),
+                spill,
+            ),
             fields,
             previous_passwords,
             passkeys,
             meta,
         };
+
+        if unresolved {
+            self.b
+                .skip(Some(title), SkipReason::UnresolvedReference, None);
+        }
 
         // Attachments, in name order.
         let mut attachments: BTreeMap<String, Vec<u8>> = BTreeMap::new();
@@ -548,7 +658,8 @@ fn join_notes(note: Option<String>, spill: Option<String>) -> Option<String> {
     clean_notes(joined.map(|text| text.trim_end().to_string()))
 }
 
-fn percent_encode(text: &str) -> String {
+/// `text` with everything but RFC 3986's unreserved characters percent-encoded.
+pub(crate) fn percent_encode(text: &str) -> String {
     let mut out = String::new();
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
@@ -1039,6 +1150,35 @@ mod tests {
 
     fn sample_file() -> Vec<u8> {
         save(&sample_db(), password_key("pw"))
+    }
+
+    #[test]
+    fn a_reference_to_another_entry_is_followed() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let mut sources = Sources::new();
+        let entry = |password: &str| {
+            ["Mail", "ada", password, "", ""].map(str::to_string)
+        };
+        sources.insert(id.to_string(), entry("s3cret"));
+        sources.insert(
+            "f".repeat(32),
+            entry(&format!("{{REF:P@I:{}}}", "f".repeat(32))),
+        );
+        let read = |value: &str| {
+            let mut unresolved = false;
+            let text = resolve(&sources, value, 0, &mut 32, &mut unresolved);
+            (text, unresolved)
+        };
+        assert_eq!(
+            read(&format!("{{ref:p@i:{}}}!", id.to_uppercase())),
+            ("s3cret!".to_string(), false)
+        );
+        assert_eq!(read("{REF:U@I:00}"), ("{REF:U@I:00}".to_string(), true));
+        assert_eq!(read("{REF:P@T:Mail}"), ("{REF:P@T:Mail}".to_string(), true));
+        // One that names itself ends.
+        let own = format!("{{REF:P@I:{}}}", "f".repeat(32));
+        assert_eq!(read(&own), (own.clone(), true));
+        assert_eq!(read("{REF:open"), ("{REF:open".to_string(), false));
     }
 
     #[test]

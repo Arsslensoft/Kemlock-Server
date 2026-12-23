@@ -29,7 +29,7 @@ use crate::context::Context;
 use crate::error::{ImportError, Result};
 use crate::model::{
     Address, COSE_ES256, Card, CustomField, DocumentKind, FieldKind, Format, IdDocument, Identity,
-    ImportBatch, Login, Meta, Note, Passkey, PreviousPassword, SharedKind, SkipReason, SshKey,
+    ImportBatch, KemlockItem, Login, Meta, Note, Passkey, PreviousPassword, SharedKind, SkipReason, SshKey,
     UriMatch, UriRule,
 };
 use crate::passkey::{cose_algorithm_of_pkcs8, decode_base64_any, encode_base64, encode_base64url};
@@ -46,7 +46,7 @@ const HISTORY_KEPT: usize = 5;
 /// Reads a Bitwarden JSON export. A password-protected one needs `ctx.password`.
 pub fn parse(bytes: &[u8], ctx: &Context<'_>) -> Result<ImportBatch> {
     ctx.limits.check_input(bytes)?;
-    let text = decode_text(bytes);
+    let text = decode_text(bytes)?;
     let root: Value = serde_json::from_str(&text).map_err(|_| ImportError::Unsupported)?;
     if !root.is_object() {
         return Err(ImportError::Unsupported);
@@ -103,6 +103,17 @@ fn read_plain(root: &Value, ctx: &Context<'_>) -> Result<ImportBatch> {
         .ok_or(ImportError::Unsupported)?;
     let mut b = Builder::new(Format::BitwardenJson, ctx.limits);
 
+    // A Kemlock export holds every item whole beside the Bitwarden part, which has no place for
+    // much of it (kinds, links, passkeys, settings of a code), so the items are read instead.
+    let kemlock = root
+        .get("kemlock")
+        .filter(|kemlock| jint(kemlock, "version") == Some(1))
+        .map_or(&[][..], |kemlock| jarr(kemlock, "items"));
+    if !kemlock.is_empty() {
+        read_kemlock(&mut b, kemlock);
+        return b.finish();
+    }
+
     let mut folders: HashMap<String, Option<usize>> = HashMap::new();
     for folder in jarr(root, "folders") {
         if let (Some(id), Some(name)) = (jstr(folder, "id"), jstr(folder, "name")) {
@@ -127,6 +138,24 @@ fn read_plain(root: &Value, ctx: &Context<'_>) -> Result<ImportBatch> {
         read_item(&mut b, item, &folders, &spaces);
     }
     b.finish()
+}
+
+fn read_kemlock(b: &mut Builder<'_>, items: &[Value]) {
+    for (n, item) in items.iter().enumerate() {
+        if b.full() {
+            b.note_unread(items.len() - n);
+            break;
+        }
+        let data = item.get("data").filter(|data| data.is_object());
+        match (jstr(item, "id"), jstr(item, "kind"), data) {
+            (Some(id), Some(kind), Some(data)) => b.kemlock_item(KemlockItem {
+                id: id.to_string(),
+                kind: kind.to_string(),
+                data: data.clone(),
+            }),
+            _ => b.skip(None, SkipReason::Malformed, None),
+        }
+    }
 }
 
 fn custom_fields(item: &Value) -> Vec<CustomField> {

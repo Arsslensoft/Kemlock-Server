@@ -82,16 +82,19 @@ describe('batchToItems', () => {
       name: 'GitHub',
       username: 'sam',
       password: 'pw',
-      notes: 'note',
+      note: 'note',
       folder: 'Work',
-      favorite: true,
-      tags: ['dev'],
+      pinned: true,
+      tags: ['dev', 'Work'],
       updatedAt: '2026-11-01T00:00:00.000Z',
       uris: [{ uri: 'https://github.com' }, { uri: 'https://intranet.example.co/login', match: 2 }, { uri: '^x', match: 4 }],
       urls: ['https://github.com', 'https://intranet.example.co/login'],
       websites: ['github.com', 'intranet.example.co'],
-      passwordHistory: [{ password: 'old', replacedAt: '2026-08-12T00:00:00.000Z' }],
+      previousPasswords: [{ password: 'old', until: Date.UTC(2026, 7, 12) }],
+      addedAt: Date.UTC(2026, 10, 1),
     });
+    // The names nothing reads are not written.
+    for (const name of ['notes', 'favorite', 'passwordHistory']) expect(item?.data).not.toHaveProperty(name);
   });
 
   it('makes a login\'s TOTP a code of its own, linked to it', () => {
@@ -147,14 +150,15 @@ describe('batchToItems', () => {
       }),
       ids(),
       NOW,
+      [{ algorithm: 'ed25519', private: 'PKCS8', public: 'SPKI' }],
     );
     expect(items.map((i) => i.kind)).toEqual(['otp', 'note', 'card', 'identity', 'ssh-key']);
     expect(items[0]?.data).toMatchObject({ name: 'AWS', secret: 'JBSWY3DP' });
-    expect(items[1]?.data).toMatchObject({ text: 'pw', fields: [{ name: 'a', value: 'b', kind: 'hidden' }] });
+    expect(items[1]?.data).toMatchObject({ title: 'Wi-Fi', name: 'Wi-Fi', text: 'pw', fields: [{ name: 'a', value: 'b', kind: 'hidden' }] });
     expect(items[2]?.data).toMatchObject({ number: '4111111111111111', expMonth: 5, expYear: 2029, code: '123' });
     expect(items[2]?.data).not.toHaveProperty('pin');
-    expect(items[3]?.data).toMatchObject({ firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.org' });
-    expect(items[4]?.data).toMatchObject({ privateKey: 'PEM', fingerprint: 'SHA256:x' });
+    expect(items[3]?.data).toMatchObject({ givenName: 'Ada', familyName: 'Lovelace', email: 'ada@example.org' });
+    expect(items[4]?.data).toMatchObject({ kind: 'ssh', algorithm: 'ed25519', private: 'PKCS8', public: 'SPKI' });
     // Every item has its own id.
     expect(new Set(items.map((i) => i.id)).size).toBe(5);
   });
@@ -202,5 +206,125 @@ describe('the source of a login', () => {
     expect(items.find((item) => item.kind === 'otp')?.data).not.toHaveProperty('source');
     const keePass = batchToItems(batch({ format: 'kdbx', logins: [login({})] }), ids(), NOW).items[0];
     expect(keePass?.data['source']).toBe('KeePass');
+  });
+});
+
+describe('what an export holds is stored where every client reads it', () => {
+  it('splits a code link into the seed and its settings', () => {
+    const link = 'otpauth://totp/Mail%3Aada?secret=jbsw y3dp&issuer=Mail&digits=8&period=60&algorithm=sha256';
+    const { items, left } = batchToItems(batch({ codes: [{ name: 'Mail', value: link, notes: 'n', meta: { ...META } }] }), ids(), NOW);
+    expect(items[0]?.data).toMatchObject({
+      secret: 'JBSWY3DP',
+      type: 'totp',
+      algorithm: 'SHA256',
+      digits: 8,
+      period: 60,
+      issuer: 'Mail',
+      label: 'ada',
+      note: 'n',
+    });
+    expect(left).toBeUndefined();
+  });
+
+  it('keeps a code it cannot read, and names it', () => {
+    const value = 'otpauth://totp/x?secret=JBSWY3DP&algorithm=MD5';
+    const { items, left, warnings } = batchToItems(
+      batch({ codes: [{ name: 'Old', value, notes: null, meta: { ...META } }] }),
+      ids(),
+      NOW,
+    );
+    expect(items[0]?.data['secret']).toBe(value);
+    expect(warnings).toEqual([{ code: 'codes', count: 1 }]);
+    expect(left).toEqual([{ name: 'Old', reason: 'code' }]);
+  });
+
+  it('makes each passkey an item of its own, linked to its login both ways', () => {
+    const passkey = {
+      credential_id: 'Y3JlZA',
+      rp_id: 'example.org',
+      rp_name: null,
+      user_handle: 'dXNlcg',
+      user_name: 'ada',
+      user_display_name: 'Ada',
+      private_key: 'AAAA',
+      algorithm: -7,
+      created_ms: 1000,
+    };
+    const { items } = batchToItems(batch({ logins: [login({ passkeys: [passkey] })] }), ids(), NOW);
+    expect(items.map((i) => i.kind)).toEqual(['login', 'passkey']);
+    expect(items[0]?.data).not.toHaveProperty('passkeys');
+    expect(items[0]?.data['links']).toEqual([{ id: items[1]?.id }]);
+    expect(items[1]?.data).toMatchObject({
+      credentialId: 'Y3JlZA',
+      rpId: 'example.org',
+      userHandle: 'dXNlcg',
+      userName: 'ada',
+      privateKey: 'AAAA',
+      algorithm: -7,
+      addedAt: 1000,
+      links: [{ id: items[0]?.id }],
+    });
+  });
+
+  it('keeps an SSH key it cannot read as a note with its text, and names it', () => {
+    const key = { name: 'locked', private_key: 'PEM', public_key: null, fingerprint: 'SHA256:x', notes: 'n', fields: [], meta: { ...META } };
+    const { items, left } = batchToItems(batch({ ssh_keys: [key] }), ids(), NOW);
+    expect(items[0]?.kind).toBe('note');
+    expect(items[0]?.data).toMatchObject({
+      title: 'locked',
+      text: 'n',
+      fields: [
+        { name: 'Private key', value: 'PEM', kind: 'hidden' },
+        { name: 'Fingerprint', value: 'SHA256:x', kind: 'text' },
+      ],
+    });
+    expect(left).toEqual([{ name: 'locked', reason: 'key' }]);
+  });
+
+  it('names what the reader and the page leave out', () => {
+    const { left, warnings } = batchToItems(
+      batch({
+        files: [{ name: 'a.txt', media_type: null, data: 'AA', owner: null }],
+        skipped: [
+          { name: 'Gone', reason: 'trashed', detail: null, count: 1 },
+          { name: 'Copy', reason: 'unresolved-reference', detail: null, count: 1 },
+        ],
+      }),
+    );
+    expect(left).toEqual([
+      { name: 'a.txt', reason: 'file' },
+      { name: 'Gone', reason: 'trashed' },
+      { name: 'Copy', reason: 'unresolved-reference' },
+    ]);
+    expect(warnings).toEqual([
+      { code: 'files', count: 1 },
+      { code: 'skipped', count: 1 },
+      { code: 'references', count: 1 },
+    ]);
+  });
+
+  it('restores the items of a Kemlock export whole, under new ids that still name each other', () => {
+    const loginId = '11111111-1111-4111-8111-111111111111';
+    const codeId = '22222222-2222-4222-8222-222222222222';
+    const { items, left } = batchToItems(
+      batch({
+        kemlock: [
+          { id: loginId, kind: 'login', data: { id: loginId, name: 'Mail', accountId: codeId, links: [{ id: codeId }] } },
+          { id: codeId, kind: 'otp', data: { id: codeId, secret: 'JBSWY3DP', digits: 8, linkedLoginId: loginId } },
+          { id: 'f', kind: 'file', data: { name: 'Scan', notes: 'front', file: { name: 'scan.pdf', key: 'k' } } },
+          { id: 's', kind: 'settings', data: {} },
+        ],
+      }),
+      ids(),
+      NOW,
+    );
+    expect(items.map((i) => i.kind)).toEqual(['login', 'otp', 'note']);
+    const [mail, code, file] = items;
+    expect(mail?.data).toMatchObject({ id: mail?.id, accountId: code?.id, links: [{ id: code?.id }] });
+    expect(code?.data).toMatchObject({ id: code?.id, digits: 8, linkedLoginId: mail?.id });
+    expect(mail?.id).not.toBe(loginId);
+    expect(file?.data).toMatchObject({ title: 'Scan', text: 'front\n\nscan.pdf' });
+    expect(file?.data).not.toHaveProperty('file');
+    expect(left).toEqual([{ name: 'scan.pdf', reason: 'file' }]);
   });
 });
