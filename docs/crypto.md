@@ -3237,7 +3237,7 @@ v2 = u8(2) ‖ u16be(n) ‖ n × (owner (17) ‖ u16be(k) ‖ k × (server id (1
 
 Owners are ascending in the `u8(type) ‖ uuid` form above (type `0x01` or `0x02`, any other is
 refused, except `0x03` below), origins ascending, no sequence of 0, no owner with `k` of 0
-(an owner with nothing seen is left out), at most 1,024 owners and 256 origins each, and no trailing
+(an owner with nothing seen is left out), at most 16,384 entries and 256 origins each, and no trailing
 bytes. A cursor the server can't read is a full-sync-required answer. The server writes version 2 on every page it
 returns. A version 1 cursor is read as every owner at that vector, which is what it meant, and the
 page that answers it carries a version 2 cursor. An answer of "nothing changed" (304) has no page
@@ -3249,7 +3249,8 @@ cursor and the 304 answer follow them too. The cursor lists such an entry exactl
 that hold items in the spaces the account syncs when the page is issued, whatever access the
 account has on them, so a member who joins a space later finds its entries absent and is sent its
 held items from the start, as with the rest of that space, and a space the account leaves drops its
-entries. Entries count toward the 1,024. A version 1 cursor
+entries. Entries count toward the 16,384, and the server leaves held entries past it out, so it
+never issues a cursor it won't read. A version 1 cursor
 has none. The cursor lists exactly the owners the account syncs when a page is issued, so a space
 the account is removed from drops out of it and is sent again from the start if the account joins
 it again. A space the device joined while it held a version 1 cursor stays missing its earlier
