@@ -1190,11 +1190,11 @@ export function createManifestKeeper(deps: KeeperDeps) {
      * The person said the server was restored from a backup: what it serves for `owner` is the new
      * base, whatever this browser saw before (docs/crypto.md, "Sync cursor"). What it saw deleted
      * is kept. Returns those the restore may bring back and is to delete again, each with its
-     * tombstone's revision.
+     * tombstone's revision and when it was first seen.
      */
-    async acceptServed(owner: string): Promise<Record<string, number>> {
+    async acceptServed(owner: string): Promise<DeletedRecord> {
       const account = deps.accountId();
-      const gone: Record<string, number> = {};
+      const gone: DeletedRecord = {};
       if (!account) return gone;
       await serially(async () => {
         const key = `${account}|${owner}`;
@@ -1212,7 +1212,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
           // Listed live above it, the item was made again.
           if ((live.get(id) ?? 0) > seen.revision) continue;
           keep[id] = seen;
-          if (!live.has(id) && (space || !tombstoneExpired(seen, now()))) gone[id] = seen.revision;
+          if (!live.has(id) && (space || !tombstoneExpired(seen, now()))) gone[id] = seen;
         }
         await deps.records.put(carriedKey(key), { manifest: '', counter: 0, deleted: keep });
         await deps.records.remove(key);

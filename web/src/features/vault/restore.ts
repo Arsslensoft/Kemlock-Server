@@ -59,9 +59,9 @@ export interface RestoreEnv {
   outbox: OutboxStore;
   /**
    * Takes what the server serves of `owner` as the base; returns the ids seen deleted, each with
-   * its tombstone's revision (`ManifestKeeper.acceptServed`).
+   * its tombstone's revision and when it was seen (`ManifestKeeper.acceptServed`).
    */
-  accept(owner: string): Promise<Record<string, number>>;
+  accept(owner: string): Promise<DeletedRecord>;
   /**
    * Forgets what the page holds and reads everything again, with `owners` marked as restoring
    * (`VaultStore.restoring`).
@@ -180,8 +180,8 @@ export async function restore(env: RestoreEnv, owners: string[], options: { unst
   if (ready.length === 0) return { sent: 0, left: [], deletedAgain: [], waiting };
   const deletions: Unsent[] = [];
   for (const owner of ready) {
-    for (const [id, revision] of Object.entries(await env.accept(owner))) {
-      deletions.push({ id, owner, kind: '', revision, data: {}, deleted: true });
+    for (const [id, { revision, seenAt }] of Object.entries(await env.accept(owner))) {
+      deletions.push({ id, owner, kind: '', revision, seenAt, data: {}, deleted: true });
     }
   }
   await env.outbox.update(env.account, (state) => ({
@@ -265,6 +265,20 @@ const writtenAt = (data: VaultItem['data']): number => {
   return typeof at === 'number' ? at : typeof at === 'string' ? Date.parse(at) || 0 : 0;
 };
 
+/** How far after a deletion was seen something must be written to count as written since. */
+const CLOCK_SLACK_MS = 5 * 60_000;
+
+/**
+ * Whether what is served was written since the deletion was seen: revisions start again from the
+ * backup's after a restore, so only the time says (kemlock-core merges timed tombstones). Undefined
+ * where it isn't known.
+ */
+function writtenSince(data: VaultItem['data'], seenAt: number | undefined): boolean | undefined {
+  const added = data?.['addedAt'];
+  const at = Math.max(writtenAt(data), typeof added === 'number' ? added : 0);
+  return at === 0 || seenAt === undefined ? undefined : at > seenAt + CLOCK_SLACK_MS;
+}
+
 /**
  * Writes each of `entries` that the server now serves older or not at all, content untouched, and
  * deletes again what it brought back, asking first where that is many. One at a time: a server that
@@ -312,8 +326,11 @@ export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Un
         // Above the tombstone it was written since; not served at all it is still deleted.
         const back = broughtBack(entry);
         if (!back) continue;
+        // Edited since it was deleted: it stays, whatever was said of the deletion.
+        const since = writtenSince(back.data, entry.seenAt);
+        if (since) continue;
         const name = itemName(back);
-        if (!entry.approved && (entry.ask || many)) {
+        if (!entry.approved && (entry.ask || many || since === undefined)) {
           left.push({ ...entry, ask: true, data: { name } });
           continue;
         }
