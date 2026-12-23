@@ -1,7 +1,7 @@
 // Nothing reads or writes what this browser keeps sealed before a key replacement that was cut
 // short has been finished (`./resealJournal`): read too early, a value still under the old keys
 // passes for one no key opens any more, and is dropped. Every such store waits here first. The app
-// says what finishing is (`main.tsx`); it runs once for each time the vault opens.
+// says what finishing is (`app/keyWiring.ts`); it runs once for each time the vault opens.
 //
 // Nor does a tab whose keys have been replaced, in this browser or elsewhere, read or write one:
 // what it can't open it would take for dropped and drop, and what it seals nothing else would open.
@@ -22,12 +22,15 @@ export interface KeyMark {
 }
 
 export interface KeyWatch {
-  /** The key version of the keys this tab holds; rejects while it holds none. */
-  held(): Promise<number>;
+  /**
+   * The key version of the keys this tab holds for `account`; rejects while it holds none, and with
+   * `OtherAccountError` where it is signed in as someone else.
+   */
+  held(account: string): Promise<number>;
   /** The fingerprint of those keys. */
-  identify?(): Promise<string>;
+  identify?(account: string): Promise<string>;
   /** The account's keys as the server has them now; rejects where it can't be asked. */
-  served?(): Promise<KeyMark>;
+  served?(account: string): Promise<KeyMark>;
   /** The keys said last for `account` in this browser, by any tab. */
   marked(account: string): Promise<KeyMark | undefined>;
   mark(account: string, keys: KeyMark): Promise<void>;
@@ -40,6 +43,17 @@ export class StaleKeysError extends Error {
   constructor() {
     super('the account keys were replaced');
     this.name = 'StaleKeysError';
+  }
+}
+
+/**
+ * A sealed store was asked for one account while the tab is signed in as another: the keys held say
+ * nothing of what is kept for the first, and must neither open nor drop it.
+ */
+export class OtherAccountError extends Error {
+  constructor() {
+    super('another account is signed in');
+    this.name = 'OtherAccountError';
   }
 }
 
@@ -74,12 +88,22 @@ const otherSet = (a: KeyMark, b: KeyMark) =>
 /** Whether `held` are not the keys `marked` says: older ones, or another set of that version. */
 const notThose = (held: KeyMark, marked: KeyMark) => held.version < marked.version || otherSet(held, marked);
 
-/** The keys this tab holds, or undefined while it holds none. */
-async function holding(watching: KeyWatch): Promise<KeyMark | undefined> {
-  const version = await watching.held().catch(() => undefined);
+/** The keys this tab holds for `account`, or undefined while it holds none. */
+async function holding(watching: KeyWatch, account: string): Promise<KeyMark | undefined> {
+  // Another account's keys are not "no keys": a store would run with them.
+  const none = (error: unknown): undefined => {
+    if (error instanceof OtherAccountError) throw error;
+    return undefined;
+  };
+  const version = await watching.held(account).catch(none);
   if (version === undefined) return undefined;
-  const id = await watching.identify?.().catch(() => undefined);
+  const id = await watching.identify?.(account).catch(none);
   return id === undefined ? { version } : { version, id };
+}
+
+/** Rejects where the tab's keys are another account's: what doesn't open under them says nothing. */
+export async function assertKeysOf(account: string): Promise<void> {
+  if (watch) await holding(watch, account);
 }
 
 /**
@@ -99,7 +123,7 @@ function claim(account: string): Promise<void> {
   let made = claims.get(account);
   if (!made) {
     made = underKeys(account, 'exclusive', async () => {
-      const held = await holding(watching);
+      const held = await holding(watching, account);
       if (!held) return void claims.delete(account);
       const marked = await lastMark(watching, account);
       // Written only where it says something new: an unlock that changes nothing needs no room.
@@ -108,7 +132,7 @@ function claim(account: string): Promise<void> {
       // tab's replacement, or a server restored from before one. Only the server knows which; where
       // it names others, nothing is said and this tab locks at its next look.
       if (marked && notThose(held, marked) && watching.served) {
-        const served = await watching.served();
+        const served = await watching.served(account);
         if (served.version !== held.version || otherSet(served, held)) return;
       }
       await say(watching, account, held);
@@ -144,7 +168,7 @@ export async function withKeys<T>(account: string | undefined, run: () => Promis
   const watching = watch;
   if (!watching || !account) return run();
   // With no keys nothing seals or opens anyway: the store says so itself.
-  const keys = () => Promise.all([holding(watching), lastMark(watching, account)] as const);
+  const keys = () => Promise.all([holding(watching, account), lastMark(watching, account)] as const);
   const [newer, last] = await keys();
   // Keys newer than any said, of a sign-in not yet counted as an unlock: the browser is on them.
   if (newer && last && newer.version > last.version) {
@@ -173,7 +197,8 @@ export function replacingKeys<T>(account: string, version: number, run: () => Pr
     const result = await run();
     // The worker holds the new keys now: their fingerprint tells them from another set of the
     // same version.
-    const held = await holding(watching);
+    // The replacement is made whether or not the tab is still this account's to ask.
+    const held = await holding(watching, account).catch(() => undefined);
     if (held?.version === version) await say(watching, account, held);
     return result;
   });

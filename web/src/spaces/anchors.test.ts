@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { CryptoError } from '@/crypto/types';
-import { setResealFinisher } from '@/local/gate';
+import { OtherAccountError, setKeyWatch, setResealFinisher } from '@/local/gate';
 import { registerLocalStore } from '@/local/registry';
 import { createResealJournal } from '@/local/resealJournal';
 import {
@@ -331,6 +331,37 @@ describe('what this browser keeps across a rotation of the root key', () => {
     // And once it has one, a rotation elsewhere is met again.
     worker.epoch = 2;
     expect(await anchors.load(A, SPACE)).toBeUndefined();
+  });
+});
+
+describe('an account signed in while a value is read', () => {
+  it('drops nothing of the one before', async () => {
+    const { factory, stores } = fakeIndexedDb();
+    const worker = keyed();
+    const { anchors } = indexedDbStores(worker, factory);
+    await anchors.save(A, SPACE, at(3));
+    const kept = JSON.stringify([...stores.anchors]);
+    // The other's keys are in the worker once the value is read: neither it nor the canary opens.
+    let other = false;
+    setKeyWatch({
+      held: async () => {
+        if (other) throw new OtherAccountError();
+        return 1;
+      },
+      marked: async () => undefined,
+      mark: async () => undefined,
+      behind: () => undefined,
+    });
+    worker.openLocal = async () => {
+      other = true;
+      throw new CryptoError('invalid');
+    };
+    try {
+      await expect(anchors.load(A, SPACE)).rejects.toBeInstanceOf(OtherAccountError);
+      expect(JSON.stringify([...stores.anchors])).toBe(kept);
+    } finally {
+      setKeyWatch(undefined);
+    }
   });
 });
 
