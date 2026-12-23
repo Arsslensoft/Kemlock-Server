@@ -7,7 +7,7 @@ use crate::conflict::{Rank, Version, merge_ranked};
 use crate::eventsync::{EventSync, LogEntry, PeerEvent};
 use crate::extra::{ErasureOutbox, PendingErasure, VaultErased, VaultErasure};
 use crate::hashtree::{Leaf, leaf_digest};
-use crate::home::{VaultFederation, home_index, keep_earlier};
+use crate::home::{Policy, VaultFederation, home_index, keep_earlier};
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use crate::keyrecs::{self, KeyStore, StoredKeyRecord};
 use crate::outbox::{Withheld, Withholding};
@@ -1807,7 +1807,7 @@ impl SendSync for MemoryStore {
             .lock()
             .vaults
             .get(&Owner::User(send.owner))
-            .is_some_and(|v| v.policy == crate::home::Policy::Federated && v.home == from);
+            .is_some_and(|v| v.policy == Policy::Federated && v.home == from);
         let mut extras = self.extras();
         let copied_from = extras.send_marks.get(&send.id).copied();
         let Some(held) = extras.sends.get_mut(&send.id) else {
