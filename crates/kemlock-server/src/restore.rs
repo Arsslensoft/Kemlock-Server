@@ -19,8 +19,9 @@ use axum::response::IntoResponse;
 use axum::response::Response;
 use kemlock_backup::{
     AgeIdentity, Attachments, BACKUP_PREFIX, DRILL_WORK, INSPECT_WORK, MacKey, Manifest,
-    RESTORE_WORK, archive_time, check_manifest_mac, is_never_restored, is_restorable_config_name,
-    is_restorable_data_file, parse_identity, read_archive, verify_unpacked, work_folder,
+    RESTORE_WORK, UNFINISHED_RESTORE_FILE, archive_time, check_manifest_mac, create_private_file,
+    is_never_restored, is_restorable_config_name, is_restorable_data_file, parse_identity,
+    read_archive, verify_unpacked, work_folder,
 };
 use kemlock_store_sql::{SnapshotTable, SqlStore};
 use std::net::SocketAddr;
@@ -222,6 +223,9 @@ fn stage(from: &Path, place: &Path) -> Result<Staged, String> {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&beside, std::fs::Permissions::from_mode(0o600))
                 .map_err(|e| format!("can't make {} private: {e}", beside.display()))?;
+            std::fs::File::open(&beside)
+                .and_then(|file| file.sync_all())
+                .map_err(|e| format!("can't write {}: {e}", beside.display()))?;
         }
     } else if let Err(e) = copy_file(from, &beside) {
         let _ = std::fs::remove_file(&beside);
@@ -239,6 +243,72 @@ fn discard(staged: &[Staged]) {
             tracing::warn!(file = %file.beside.display(), error = %e, "couldn't remove a staged file");
         }
     }
+}
+
+/// Why no server may start on `data_folder`, and no new key file may be made in it: a restore
+/// into it was cut off, or failed after it had changed the database. `None` when there is no note
+/// of the kind, which [`restore`] keeps from before it changes the rows until every file is there.
+pub fn unfinished_restore(data_folder: &Path) -> Option<String> {
+    let note = data_folder.join(UNFINISHED_RESTORE_FILE);
+    note.try_exists().unwrap_or(true).then(|| {
+        format!(
+            "a restore did not finish ({} is there): run the same `kemlock-cli restore` again \
+             before starting the server",
+            note.display()
+        )
+    })
+}
+
+/// Writes that note, durably. True when there was none yet.
+fn note_unfinished_restore(data_folder: &Path) -> Result<bool, String> {
+    let note = data_folder.join(UNFINISHED_RESTORE_FILE);
+    let new = !note.exists();
+    create_private_file(&note)
+        .and_then(|file| file.sync_all())
+        .map_err(|e| format!("can't write {}: {e}", note.display()))?;
+    sync_folder(data_folder);
+    Ok(new)
+}
+
+fn remove_unfinished_note(data_folder: &Path) -> Result<(), String> {
+    let note = data_folder.join(UNFINISHED_RESTORE_FILE);
+    std::fs::remove_file(&note).map_err(|e| {
+        format!(
+            "couldn't remove {}: delete it before starting the server ({e})",
+            note.display()
+        )
+    })
+}
+
+/// Has a folder's new and renamed entries on the disk. Not everywhere possible, so best effort.
+fn sync_folder(folder: &Path) {
+    #[cfg(unix)]
+    let _ = std::fs::File::open(folder).and_then(|f| f.sync_all());
+    #[cfg(not(unix))]
+    let _ = folder;
+}
+
+/// Renames the staged files into their places and, once every one is there, removes the note of
+/// the unfinished restore. Every file is tried, so that as few as possible are missing.
+fn put_in_place(staged: &[Staged], data_folder: &Path) -> Result<usize, String> {
+    let mut failed = Vec::new();
+    let mut folders = std::collections::BTreeSet::new();
+    for file in staged {
+        match std::fs::rename(&file.beside, &file.place) {
+            Ok(()) => folders.extend(file.place.parent()),
+            Err(e) => failed.push(format!("{}: {e}", file.place.display())),
+        }
+    }
+    folders.into_iter().for_each(sync_folder);
+    if !failed.is_empty() {
+        return Err(format!(
+            "the database is restored, but these files couldn't be put in place: {}. Correct \
+             that and run the restore again before starting the server",
+            failed.join("; ")
+        ));
+    }
+    remove_unfinished_note(data_folder)?;
+    Ok(staged.len())
 }
 
 fn data_name(path: &str) -> Option<&str> {
@@ -442,31 +512,34 @@ pub async fn restore(config: &Config, options: &RestoreOptions) -> Result<Restor
         server_key_installed = true;
     }
 
-    // The database.
-    if let Err(e) = restore_database(config, &unpacked, &manifest).await {
-        discard(&staged);
+    // From here until every file is in its place, a server started on this folder would have rows
+    // and files that don't belong together: the note tells it so.
+    let undo = |staged: &[Staged]| {
+        discard(staged);
         if server_key_installed {
             let _ = std::fs::remove_file(&key_path);
+        }
+    };
+    let new_note = match note_unfinished_restore(&config.data_folder) {
+        Ok(new) => new,
+        Err(e) => {
+            undo(&staged);
+            return Err(format!("{e}. Nothing was changed"));
+        }
+    };
+
+    // The database.
+    if let Err(e) = restore_database(config, &unpacked, &manifest).await {
+        undo(&staged);
+        // A note left by an earlier run stays: that one did not finish.
+        if new_note {
+            remove_unfinished_note(&config.data_folder)?;
         }
         return Err(format!("{e}. The rows and files are as they were"));
     }
 
-    // The files take their places. Every one is tried, so that as few as possible are missing.
-    let mut files = 0usize;
-    let mut failed = Vec::new();
-    for file in &staged {
-        match std::fs::rename(&file.beside, &file.place) {
-            Ok(()) => files += 1,
-            Err(e) => failed.push(format!("{}: {e}", file.place.display())),
-        }
-    }
-    if !failed.is_empty() {
-        return Err(format!(
-            "the database is restored, but these files couldn't be put in place: {}. Correct \
-             that and run the restore again before starting the server",
-            failed.join("; ")
-        ));
-    }
+    // The files take their places.
+    let mut files = put_in_place(&staged, &config.data_folder)?;
     files += restore_config(config, &manifest, &unpacked, &mut notes);
     if manifest.attachments == Attachments::External {
         notes.push("the archive's attachments were in a bucket and are not part of it".to_owned());
@@ -887,15 +960,26 @@ pub async fn restore_pre_migration(config: &Config, version: &str) -> Result<Pat
         "replaced-{}.sqlite3",
         OffsetDateTime::now_utc().unix_timestamp()
     ));
-    for suffix in ["", "-wal", "-shm"] {
-        let from = with_suffix(&database, suffix);
-        if from.exists() {
+    // With the database moved aside and the copy not yet in its place, a server would start on an
+    // empty one.
+    crate::keys::create_data_folder(&config.data_folder)
+        .map_err(|e| format!("can't make {}: {e}", config.data_folder.display()))?;
+    let new_note = note_unfinished_restore(&config.data_folder)?;
+    let moved = ["", "-wal", "-shm"]
+        .iter()
+        .try_for_each(|suffix| {
+            let from = with_suffix(&database, suffix);
+            if !from.exists() {
+                return Ok(());
+            }
             std::fs::rename(&from, with_suffix(&replaced, suffix))
-                .map_err(|e| format!("can't move {} aside: {e}", from.display()))?;
-        }
+                .map_err(|e| format!("can't move {} aside: {e}", from.display()))
+        })
+        .and_then(|()| std::fs::rename(&partial, &database).map_err(put_back));
+    if moved.is_ok() || (new_note && database.exists()) {
+        remove_unfinished_note(&config.data_folder)?;
     }
-    std::fs::rename(&partial, &database).map_err(put_back)?;
-    Ok(replaced)
+    moved.map(|()| replaced)
 }
 
 #[cfg(test)]
@@ -912,6 +996,26 @@ mod tests {
             None,
         )
         .expect("valid")
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_put_in_place_keeps_the_note_of_the_unfinished_restore() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let data = folder.path();
+        let staged = [Staged {
+            beside: data.join("token-signing-key.sealed.restoring"),
+            place: data.join("token-signing-key.sealed"),
+        }];
+        std::fs::write(&staged[0].beside, b"sealed").expect("staged");
+        std::fs::create_dir_all(staged[0].place.join("in-the-way")).expect("a folder there");
+        assert!(note_unfinished_restore(data).expect("noted"));
+        assert!(put_in_place(&staged, data).is_err());
+        assert!(unfinished_restore(data).is_some());
+
+        std::fs::remove_dir_all(&staged[0].place).expect("cleared");
+        assert!(!note_unfinished_restore(data).expect("noted before"));
+        assert_eq!(put_in_place(&staged, data), Ok(1));
+        assert!(unfinished_restore(data).is_none());
     }
 
     #[test]

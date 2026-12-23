@@ -93,6 +93,10 @@ The restore replaces every table in one transaction, then puts back the files. I
 whose authentication code is missing or wrong (`--allow-unauthenticated` takes one made before
 archives carried a code; check it with the drill first).
 
+If a restore is cut off (a power cut, a stopped container) or can't put a file in its place, it
+leaves `restore.unfinished` in the data folder and the server doesn't start: the rows and the key
+files may not belong together. Run the same restore again.
+
 Every device reads everything again after a restore, because it may have seen changes the archive
 doesn't have. A device that holds newer signed records than the restored server asks its owner
 before going back to them. Both depend on `kemlock-cli restore`: a volume snapshot or a database

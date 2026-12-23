@@ -23,8 +23,8 @@ pub mod work;
 
 pub use age::x25519::Identity as AgeIdentity;
 pub use archive::{
-    ArchiveSpec, SERVER_KEY_FILE, UnpackLimits, create_private_dir, create_private_file,
-    is_never_restored, is_restorable_config_name, is_restorable_data_file, parse_identity,
+    ArchiveSpec, SERVER_KEY_FILE, UNFINISHED_RESTORE_FILE, UnpackLimits, create_private_dir,
+    create_private_file, is_never_restored, is_restorable_config_name, is_restorable_data_file, parse_identity,
     parse_recipient, read_archive, read_archive_within, verify_unpacked, write_archive,
 };
 pub use destination::{ArchiveInfo, Destination, DestinationConfig, S3Destination};

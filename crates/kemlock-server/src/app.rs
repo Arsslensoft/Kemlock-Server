@@ -216,6 +216,10 @@ where
             tracing::warn!(error = %e, "couldn't delete the old token key from the data folder")
         }
     }
+    // Before any key is read or made: a restore that was cut off has some still beside their places.
+    if let Some(why) = crate::restore::unfinished_restore(&config.data_folder) {
+        return Err(RunError::Config(why));
+    }
     // Wiped when `build` returns: the seal keeps its own copy, which it wipes on drop.
     let server_key = Zeroizing::new(keys::load_or_create_server_key(
         &config.data_folder,
