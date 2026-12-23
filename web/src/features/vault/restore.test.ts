@@ -515,6 +515,66 @@ describe('keeping several versions as copies', () => {
   });
 });
 
+describe('the copy edited last, at a lower revision', () => {
+  const at = (entry: Unsent, updatedAt: number): Unsent => ({ ...entry, data: { ...entry.data, updatedAt } });
+  const served = (revision: number, data: VaultItem['data']): VaultItem => ({ ...item('a', revision), data });
+
+  it('is the one sent, and the other is kept beside', async () => {
+    const run = setup();
+    await run.outbox.update(ACCOUNT, () => ({
+      items: [at(unsent('a', 7, 'first'), 1000), at(unsent('a', 5, 'edited since'), 2000)],
+      accepted: { [OWNER]: {} },
+    }));
+    const result = await sendKept(run.env);
+    expect(run.store.items.get('a')?.data).toMatchObject({ name: 'edited since' });
+    expect(result.left).toMatchObject([{ revision: 7, differs: true, otherSent: true }]);
+  });
+
+  it('is offered, not dropped, where the server holds an older edit at a higher revision', async () => {
+    const run = setup();
+    await run.outbox.update(ACCOUNT, () => ({ items: [at(unsent('a', 3, 'edited since'), 2000)], accepted: {} }));
+    run.store.cursor = 'c';
+    run.store.items.set('a', served(4, { name: 'first', updatedAt: 1000 }));
+    restoreOffered.set([]);
+    await dropConfirmed({ ...run.env, listed: async () => true, clean: async () => true, deletions: async () => ({}) });
+    expect(restoreOffered.get()).toMatchObject([{ revision: 3 }]);
+    restoreOffered.set([]);
+  });
+
+  it('merges the settings item instead of choosing one copy', async () => {
+    const run = setup();
+    const settings = (leak: [boolean, number], days: [number, number]) => ({
+      id: 's',
+      leakCheck: { value: leak[0], changedAt: leak[1] },
+      listRefresh: { value: false, changedAt: 0 },
+      oldPasswordDays: { value: days[0], changedAt: days[1] },
+    });
+    run.store.items.set('s', { ...item('s', 9), kind: 'settings', data: settings([false, 1], [30, 500]) });
+    const copy: Unsent = { ...unsent('s', 2), kind: 'settings', data: settings([true, 900], [365, 0]) };
+
+    const result = await sendUnsent(run.env.deps, run.store, [copy]);
+
+    expect(result.left).toEqual([]);
+    expect(run.puts.map(([id, revision]) => [id, revision])).toEqual([['s', 10]]);
+    expect(run.store.items.get('s')?.data).toMatchObject({
+      leakCheck: { value: true, changedAt: 900 },
+      oldPasswordDays: { value: 30, changedAt: 500 },
+    });
+    // Sent again, it adds nothing and writes nothing.
+    await sendUnsent(run.env.deps, run.store, [copy]);
+    expect(run.puts).toHaveLength(1);
+  });
+
+  it('says so where Kemlock’s own data differs, rather than dropping the copy', async () => {
+    const run = setup();
+    run.store.items.set('h', { ...item('h', 3, 'theirs'), kind: 'space-anchors' });
+    const copy: Unsent = { ...unsent('h', 2, 'mine'), kind: 'space-anchors' };
+    const result = await sendUnsent(run.env.deps, run.store, [copy]);
+    expect(run.puts).toEqual([]);
+    expect(result.left).toMatchObject([{ id: 'h', differs: true }]);
+  });
+});
+
 describe('two copies of one item', () => {
   const checks = { listed: async () => true, clean: async () => false, deletions: async () => ({}) };
 

@@ -82,6 +82,7 @@
   "manifest.restore.kept": "{count, plural, one {# item has not been sent back to the server yet. It is kept in this browser until it is.} other {# items have not been sent back to the server yet. They are kept in this browser until they are.}}",
   "manifest.restore.differs": "{name}: the server has another version",
   "manifest.restore.listedNewer": "{name}: your signed list names a newer version, so this one isn't sent over it",
+  "manifest.restore.ownData": "Kemlock's own settings",
   "manifest.restore.unlisted": "{name}: sent, and not in your signed list yet",
   "manifest.restore.refused": "{name}: the server refused it",
   "manifest.restore.gone": "{name}: deleted on the server",

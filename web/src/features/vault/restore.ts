@@ -4,6 +4,7 @@
 // server was restored, and each goes only when the server has it. No React in here.
 import { ApiError, NetworkError, SessionRenewedError, isApiError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
+import { type ReportSettings, SETTINGS_KIND, mergeSettings, readSettings, settingsBody } from '@/features/reports/settings';
 import { DELETED_RETENTION_MS, type DeletedRecord } from '@/manifest/compare';
 import type { ManifestEntry } from '@/manifest/format';
 import { encodeB64 } from '@/lib/b64url';
@@ -11,6 +12,7 @@ import { NotStored, SpaceWritesHeldError } from '@/lib/errors';
 import { isHiddenKind } from './kinds';
 import type { OutboxStore, RestoreState, Unsent } from './restoreOutbox';
 import {
+  type ItemData,
   type VaultDeps,
   type VaultItem,
   type VaultStore,
@@ -257,11 +259,55 @@ export function unsentOf(state: RestoreState | null): Unsent[] {
 /** A copy of an item the server has a newer put-by copy of: kept for the person, never sent. */
 const beside = (entry: Unsent): Unsent => ({ ...entry, differs: true, otherSent: true, ask: false });
 
-/** Each item's entries together, the newest first: the others are then had otherwise. */
+const writtenAt = (data: VaultItem['data']): number => {
+  const at = data?.['updatedAt'];
+  return typeof at === 'number' ? at : typeof at === 'string' ? Date.parse(at) || 0 : 0;
+};
+
+/**
+ * Each item's entries together, the newest first: the others are then had otherwise. Newest by edit
+ * time where every live copy says one (revisions start again from the backup's after a restore, so
+ * the copy edited last can have the lower one), by revision otherwise. A deletion keeps its place.
+ */
 function newestFirst(entries: Unsent[]): Unsent[] {
   const byItem = new Map<string, Unsent[]>();
   for (const entry of entries) byItem.set(keyOf(entry), [...(byItem.get(keyOf(entry)) ?? []), entry]);
-  return [...byItem.values()].flatMap((group) => group.sort((a, b) => b.revision - a.revision));
+  return [...byItem.values()].flatMap((group) => {
+    const byRevision = group.sort((a, b) => b.revision - a.revision);
+    const live = byRevision.filter((entry) => !entry.deleted);
+    if (!live.every((entry) => writtenAt(entry.data) > 0)) return byRevision;
+    live.sort((a, b) => writtenAt(b.data) - writtenAt(a.data) || b.revision - a.revision);
+    let next = 0;
+    return byRevision.map((entry) => (entry.deleted ? entry : (live[next++] ?? entry)));
+  });
+}
+
+/** Whether `a` was edited before `b`, or nothing but its revision, no higher, says so. */
+function notNewer(a: Unsent, b: Unsent): boolean {
+  const [at, other] = [writtenAt(a.data), writtenAt(b.data)];
+  return at > 0 && other > 0 && at !== other ? at < other : a.revision <= b.revision;
+}
+
+/** `served`'s settings with what a put-by copy of the settings item adds; undefined when nothing. */
+function mergedSettings(served: ItemData, entry: Unsent): ItemData | undefined {
+  const there = readSettings(served, entry.id);
+  const both = mergeSettings(there, readSettings(entry.data, entry.id));
+  const said = (settings: ReportSettings) => [
+    settings.leakCheck,
+    settings.listRefresh,
+    settings.oldPasswordDays,
+    settings.chainedSpaces,
+  ];
+  return same(said(both), said(there)) ? undefined : settingsBody(both);
+}
+
+/**
+ * Whether `served` holds all that a put-by copy says: the same body, or for the settings item,
+ * whose fields merge one by one, each of its settings or a later one.
+ */
+function covers(served: VaultItem['data'], entry: Unsent): boolean {
+  if (same(served, entry.data)) return true;
+  return entry.kind === SETTINGS_KIND && !entry.deleted && served !== null && mergedSettings(served, entry) === undefined;
 }
 
 /** Reads everything again and sends what is still put by: the first time, and each "try again". */
@@ -352,11 +398,6 @@ function refusedBy(error: unknown): 'refused' | 'later' | 'stop' {
   return error.status === 401 || error.status === 429 || error.status >= 500 ? 'stop' : 'refused';
 }
 
-const writtenAt = (data: VaultItem['data']): number => {
-  const at = data?.['updatedAt'];
-  return typeof at === 'number' ? at : typeof at === 'string' ? Date.parse(at) || 0 : 0;
-};
-
 /** How far after a deletion was seen something must be written to count as written since. */
 const CLOCK_SLACK_MS = 5 * 60_000;
 
@@ -376,7 +417,8 @@ function writtenSince(data: VaultItem['data'], seenAt: number | undefined): bool
  * deletes again what it brought back, asking first where that is many. One at a time: a server that
  * can't be reached ends the run with everything else kept. An item the server has otherwise at the
  * same or a higher revision, or written later, is kept for the person to decide (`saveAsCopies`, or
- * dropping it). Nothing is written below what the signed list (`list`) names: it would be an old copy
+ * dropping it): no copy that says something else is dropped unsaid. The settings item is merged with
+ * what is served, and written when that adds something. Nothing is written below what the signed list (`list`) names: it would be an old copy
  * to every device and stay out of the next list. `written` is told each copy the server now has.
  */
 export async function sendUnsent(
@@ -410,7 +452,8 @@ export async function sendUnsent(
   const many = entries.filter((entry) => entry.deleted && !entry.approved && broughtBack(entry)).length > MANY_DELETIONS;
   // The items the server has a copy put by of now. `entries` has each item's newest first.
   const had = new Set<string>();
-  const older = (entry: Unsent) => !entry.deleted && (entry.otherSent || had.has(keyOf(entry)));
+  const older = (entry: Unsent) =>
+    !entry.deleted && entry.kind !== SETTINGS_KIND && (entry.otherSent || had.has(keyOf(entry)));
   // What a run cut short leaves, each older copy marked before the newer one is forgotten.
   const rest = (index: number) => entries.slice(index).map((entry) => (older(entry) ? beside(entry) : entry));
   // What the signed list says against writing an item at `revision`.
@@ -431,7 +474,7 @@ export async function sendUnsent(
     const served = store.items.get(entry.id);
     if (served && served.owner !== entry.owner) {
       // The id is another owner's now, and this may be the only copy.
-      if (!entry.deleted && !isHiddenKind(entry.kind)) left.push({ ...entry, differs: true });
+      if (!entry.deleted) left.push({ ...entry, differs: true });
       continue;
     }
     // What the server holds back is the person's to keep or delete, not a copy put by's.
@@ -442,7 +485,7 @@ export async function sendUnsent(
     }
     // Sent, this one would be written over a newer copy, which may be nowhere else.
     if (older(entry)) {
-      if (!isHiddenKind(entry.kind) && !(served && same(served.data, entry.data))) left.push(beside(entry));
+      if (!(served && same(served.data, entry.data))) left.push(beside(entry));
       continue;
     }
     try {
@@ -464,7 +507,7 @@ export async function sendUnsent(
         continue;
       }
       // Sent already, and only the signed list still to name it.
-      if (entry.unlisted && served && same(served.data, entry.data)) {
+      if (entry.unlisted && served && covers(served.data, entry)) {
         had.add(keyOf(entry));
         written?.(entry);
         continue;
@@ -486,16 +529,24 @@ export async function sendUnsent(
           continue;
         }
       }
-      if (served && (served.revision >= entry.revision || writtenAt(served.data) > writtenAt(entry.data))) {
-        // Of the account's own hidden data the server's copy stands: there is nothing to decide.
+      // The settings merge field by field: what is served stands for all but what the copy adds.
+      let body = entry.data;
+      if (entry.kind === SETTINGS_KIND && served?.data) {
+        const merged = mergedSettings(served.data, entry);
+        if (!merged) {
+          had.add(keyOf(entry));
+          continue;
+        }
+        body = merged;
+      } else if (served && (served.revision >= entry.revision || writtenAt(served.data) > writtenAt(entry.data))) {
         if (same(served.data, entry.data)) had.add(keyOf(entry));
-        else if (!isHiddenKind(entry.kind)) left.push({ ...entry, differs: true });
+        else left.push({ ...entry, differs: true });
         continue;
       }
       // Deleted on the server since: the same id would be refused now, and would bring the item back
       // once the tombstone is purged. The person says, and may keep it as a copy.
       if (!served && (entry.gone || store.deletedServed.has(keyOf(entry)))) {
-        if (!isHiddenKind(entry.kind)) left.push({ ...entry, differs: true, gone: true });
+        left.push({ ...entry, differs: true, gone: true });
         continue;
       }
       // Put by longer ago than a tombstone lasts, it may have been deleted since with nothing left
@@ -512,9 +563,7 @@ export async function sendUnsent(
         continue;
       }
       if (no) {
-        if (!isHiddenKind(entry.kind)) {
-          left.push({ ...entry, differs: true, ...(no === 'deleted' ? { gone: true } : { newerListed: true }) });
-        }
+        left.push({ ...entry, differs: true, ...(no === 'deleted' ? { gone: true } : { newerListed: true }) });
         continue;
       }
       const sealed = await sealFor(deps.crypto, {
@@ -522,7 +571,7 @@ export async function sendUnsent(
         owner: entry.owner,
         kind: entry.kind,
         revision,
-        json: JSON.stringify(entry.data),
+        json: JSON.stringify(body),
         collectionId: entry.collectionId,
       });
       const inCollection =
@@ -555,7 +604,7 @@ export async function sendUnsent(
         revision,
         keyVersion: sealed.keyVersion,
         ...inCollection,
-        data: entry.data,
+        data: body,
         opened: true,
         sizes: { ciphertext: sealed.ciphertext.length, itemKey: sealed.itemKey.length },
       });
@@ -563,7 +612,7 @@ export async function sendUnsent(
       // A new item refused as stale: the server holds something under this id that the page does not
       // show, a deletion or a revision not taken in. No other try writes there, so the person says.
       if (!entry.deleted && !served && isApiError(error, 'stale-revision') && typeof error.currentRevision === 'number') {
-        if (!isHiddenKind(entry.kind)) left.push({ ...entry, differs: true });
+        left.push({ ...entry, differs: true });
         continue;
       }
       const what = refusedBy(error);
@@ -577,6 +626,17 @@ export async function sendUnsent(
     }
   }
   return { sent, left, deletedAgain };
+}
+
+/**
+ * Whether the served copy of a higher revision has gone past a put-by one that says something else:
+ * not where the put-by copy was edited after it, and where no time says, not for a copy set beside
+ * another, which is offered all the same. The settings merge, so none of them is ever gone past.
+ */
+function supersedes(served: VaultItem, entry: Unsent): boolean {
+  if (entry.kind === SETTINGS_KIND || served.revision <= entry.revision) return false;
+  const [there, here] = [writtenAt(served.data), writtenAt(entry.data)];
+  return there > 0 && here > 0 ? here <= there : !entry.otherSent;
 }
 
 /**
@@ -611,34 +671,32 @@ export async function dropConfirmed(
   if (store.epoch !== epoch || store.cursor === undefined) return;
   const done = new Set<string>();
   const offer: Unsent[] = [];
-  // The highest revision, by item, of a copy put by that the server has.
-  const had = new Map<string, number>();
+  // The newest copy put by, per item, that the server has.
+  const had = new Map<string, Unsent>();
   for (const entry of undecided) {
     const served = store.items.get(entry.id);
     if (served?.owner !== entry.owner || served.collectionId !== entry.collectionId) continue;
-    if (same(served.data, entry.data)) had.set(keyOf(entry), Math.max(had.get(keyOf(entry)) ?? 0, entry.revision));
+    const newest = had.get(keyOf(entry));
+    if (same(served.data, entry.data) && !(newest && notNewer(entry, newest))) had.set(keyOf(entry), entry);
   }
   const older = new Set<string>();
   for (let entry of undecided) {
     const served = store.items.get(entry.id);
     const here = served?.owner === entry.owner ? served : undefined;
-    if (here && here.collectionId === entry.collectionId && same(here.data, entry.data)) {
+    if (here && here.collectionId === entry.collectionId && covers(here.data, entry)) {
       // One sent from here is let go of once the signed list names it.
       if (!entry.unlisted || (await inList(env, entry))) done.add(signatureOf(entry));
       continue;
     }
-    if (!entry.otherSent && entry.revision <= (had.get(keyOf(entry)) ?? 0)) {
-      if (isHiddenKind(entry.kind)) {
-        done.add(signatureOf(entry));
-        continue;
-      }
+    const newest = had.get(keyOf(entry));
+    if (!entry.otherSent && entry.kind !== SETTINGS_KIND && newest && notNewer(entry, newest)) {
       older.add(signatureOf(entry));
       entry = beside(entry);
     }
     const { listed, seen } = owners.get(entry.owner) ?? { listed: false, seen: null };
     // Whether the server has gone past this copy: a higher revision, or deleted above it.
     const past = here
-      ? here.revision > entry.revision
+      ? supersedes(here, entry)
       : Math.max(store.deletedServed.get(keyOf(entry)) ?? 0, seen?.[entry.id]?.revision ?? 0) > entry.revision;
     if (past) {
       if (seen) done.add(signatureOf(entry));
@@ -700,7 +758,8 @@ export async function saveAsCopies(env: RestoreEnv, offered?: Unsent[]): Promise
   const entries = offered ?? (state ? acceptedOf(state) : []);
   // One the server refuses holds up no other; the first such refusal is thrown at the end.
   const failures: unknown[] = [];
-  for (const entry of entries.filter((candidate) => candidate.differs)) {
+  // Kemlock's own items are never copied: a second one would be read as the first is.
+  for (const entry of entries.filter((candidate) => candidate.differs && !isHiddenKind(candidate.kind))) {
     try {
       await saveItem(env.deps, env.store, {
         kind: entry.kind,
