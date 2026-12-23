@@ -84,7 +84,7 @@ describe('PeerSecurityView', () => {
   it('says so when it does not know which vaults still name the peer', async () => {
     view();
     await userEvent.setup({ delay: null }).click(screen.getByRole('button', { name: 'Revoke and pair again' }));
-    expect(screen.getByText(/could not be read/)).toBeInTheDocument();
+    expect(screen.getByText(/Which vaults still list this server could not be read/)).toBeInTheDocument();
   });
 
   it('says nothing of the sort once the list is read and names nothing', async () => {
