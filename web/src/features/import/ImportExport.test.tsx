@@ -200,12 +200,12 @@ describe('Export', () => {
     await user.click(button);
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     const [bytes, name, mime] = save.mock.calls[0] ?? [];
-    expect(name).toBe('kemlock-export.json');
+    expect(name).toBe('klavidor-export.json');
     expect(mime).toBe('application/json');
     const written = JSON.parse(new TextDecoder().decode(bytes as Uint8Array)) as { items: Array<{ kind: string }> };
     // Only "My vault" was in the default selection with exports allowed, and "Family" too.
     expect(written.items).toHaveLength(3);
-    expect(await screen.findByText('Saved kemlock-export.json to your downloads.')).toBeInTheDocument();
+    expect(await screen.findByText('Saved klavidor-export.json to your downloads.')).toBeInTheDocument();
   });
 
   it('leaves a space out when its box is unticked', async () => {
@@ -229,7 +229,7 @@ describe('Export', () => {
     await user.click(screen.getByRole('button', { name: 'Export' }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     const [csv, name, mime] = save.mock.calls[0] ?? [];
-    expect(name).toBe('kemlock-export-2026-11-22.csv');
+    expect(name).toBe('klavidor-export-2026-11-22.csv');
     expect(mime).toBe('text/csv');
     expect(String(csv)).toContain('login,GitHub');
     expect(String(csv)).toContain('login,Family Netflix');
@@ -254,7 +254,7 @@ describe('Export', () => {
       ...client,
       exportEncrypted: async () => ({
         bytes: new Uint8Array(33 * 1024 * 1024),
-        filename: 'kemlock-export.json',
+        filename: 'klavidor-export.json',
         mime: 'application/json',
       }),
     };

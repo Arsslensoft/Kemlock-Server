@@ -309,7 +309,7 @@ test('the admin console: users, events, SSO, settings and federation', async ({ 
     page.waitForEvent('download'),
     page.getByRole('button', { name: 'Export as CSV' }).click(),
   ]);
-  expect(download.suggestedFilename()).toMatch(/^kemlock-events-\d{4}-\d{2}-\d{2}\.csv$/);
+  expect(download.suggestedFilename()).toMatch(/^klavidor-events-\d{4}-\d{2}-\d{2}\.csv$/);
 
   // Sign-in & SSO: the secret is write-only, and email domains are claimed and checked here.
   await page.getByRole('link', { name: 'Sign-in & SSO' }).click();

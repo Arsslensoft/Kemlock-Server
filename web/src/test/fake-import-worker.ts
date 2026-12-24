@@ -128,7 +128,7 @@ function exportEncrypted(format: Exclude<ExportFormat, 'csv'>, items: ExportItem
   const document = JSON.stringify({ fakeEncrypted: true, format, items });
   return {
     bytes: new TextEncoder().encode(document),
-    filename: format === 'kemlock-json' ? 'kemlock-export.json' : 'bitwarden-export.json',
+    filename: format === 'kemlock-json' ? 'klavidor-export.json' : 'bitwarden-export.json',
     mime: 'application/json',
   };
 }

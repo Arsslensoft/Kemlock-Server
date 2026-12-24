@@ -61,7 +61,7 @@ export function codeOf(error: unknown): ImportErrorCode {
 
 /** The kinds of export the worker writes; CSV is written by the page. */
 const EXPORT_FILES: Record<Exclude<ExportFormat, 'csv'>, string> = {
-  'kemlock-json': 'kemlock-export',
+  'kemlock-json': 'klavidor-export',
   'bitwarden-json': 'bitwarden-export',
 };
 
