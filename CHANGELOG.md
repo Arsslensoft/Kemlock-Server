@@ -10,6 +10,79 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+The fixes of three audits (sign-in, federation and a review of the whole product before release),
+shared spaces that work from the phone, and invitations that say who they are from. **Update the
+Kemlock app to 0.2.0 and the browser extension to 0.11.0 with this release; read "Upgrading"
+first.**
+
+### Added
+
+- **An invitation to a space says who it is from.** The space list and the page before joining show
+  the inviter's email address beside the fingerprint to compare, until the person is confirmed. It
+  is shown only when the space's signed history names the same account. An invitation made by a
+  single sign-on group rule has no inviter to show.
+- Account security in the web vault shows the account's fingerprint, the same digits as the phone.
+- Edits made in the web vault are kept in the item's history.
+- A person whose account was taken over by another server can set a first master password there.
+- A push says whether something changed or a device asks to sign in. On UnifiedPush it is encrypted
+  for the phone; Apple can read that one word for iPhones; the optional relay is always told "sync".
+
+### Changed
+
+- **Emergency access opens only once a warning reached the owner** (a mail that went out, or one of
+  their devices that showed the request) and a day has passed since. The contact's page says when it
+  is still waiting for that.
+- **Adding or removing a sign-in method needs a fresh proof** (passkeys, security keys, authenticator
+  apps). A first passkey needs none within five minutes of signing in.
+- **A mistyped value in the environment or `kemlock.toml` stops the start and names it.**
+- `helm upgrade` refuses persistence off without a shared server key and S3.
+- On PostgreSQL and MySQL the backup before a migration is also written when the backup recipient
+  was set in the console. If it fails there, the server warns and migrates; with the recipient in the
+  environment it stops the start, as before.
+- With the SMTP password in the environment, the host can't be changed in the console.
+- A sign-in domain whose DNS record is gone is warned about at the first run and lapses three days
+  later. Keep the record.
+- `KEMLOCK_APNS_TOPIC` defaults to `com.arsslensoft.kemlock`, the iOS app's id in the App Store.
+- The icon is the white K on flat blue that the app and the extension use.
+
+### Fixed
+
+- Shared spaces: putting items in collections, inviting, confirming, changing rights, removing people
+  and replacing keys. A new browser asks a member to compare a space's fingerprint once, and no
+  longer calls the space tampered with.
+- Changing the master password and signing out the other devices no longer signs out the device it is
+  done on.
+- Edits in the web vault no longer show up on the phone as conflicts.
+- Re-keying the OPAQUE record needs proof of the current password, and account changes keep the
+  versions of the credentials they replace.
+- Limits on devices and live connections per account, on the mail that invitations can send, and on
+  what a federated peer can make a server store or read.
+- Federation: a rotated origin key applies only to the vaults it was learned for, records held for a
+  signer apply once it is paired, and a replica refuses a Send it could not carry to its home.
+- Push endpoints and tokens stay out of the logs, and the push relay's address is checked before the
+  server connects to it.
+- Dependency updates, among them ml-kem 0.3.8, Rust 1.100.1 and Node.js 26 for the builds.
+
+### Upgrading
+
+- **Update the server, the app and the extension together.** Old and new versions read each other's
+  vaults, but an older app or extension can't add or remove a sign-in method through this server.
+- **Update every phone that is in a shared space.** An older app can sync such a space without end
+  until the server refuses it, and keeps waking the others.
+- **Servers that share a space across two installations are updated together.**
+- The deploy files now use the `0.5` image tag. A server on the `0.4` tag stays on 0.4 until you
+  change it.
+- Database migrations run at start; on SQLite the server keeps a copy of the file first, as before.
+  On PostgreSQL and MySQL set a backup recipient, or make a dump, before you update.
+- Sign-ins, approvals and changes of address that are half done during the update have to be started
+  again. `require_2skd` no longer does anything.
+- If you set `KEMLOCK_APNS_TOPIC` to `com.kemlock.app`, change it to the new default or remove it.
+- Without mail (SMTP), an owner who uses none of their devices is never warned, so their emergency
+  contact gets no access by the timer. Set up mail if it has to work then.
+- Behind a proxy, set `KEMLOCK_IP_HEADER`: the limits on sign-in requests count by address.
+
 ## [0.4.1] - 2026-12-19
 
 A security and fix release: update from 0.4.0 in place, with no migration.
@@ -606,7 +679,8 @@ The first release.
   - Contributing guide, DCO, code of conduct, governance, maintainers, support page, issue forms,
     a pull request template and code owners.
 
-[Unreleased]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.2.1...v0.3.0

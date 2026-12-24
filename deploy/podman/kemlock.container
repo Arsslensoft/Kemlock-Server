@@ -14,7 +14,7 @@ Wants=network-online.target
 After=network-online.target
 
 [Container]
-Image=ghcr.io/arsslensoft/kemlock-server:0.4
+Image=ghcr.io/arsslensoft/kemlock-server:0.5
 ContainerName=kemlock
 AutoUpdate=registry
 PublishPort=127.0.0.1:8080:8080
