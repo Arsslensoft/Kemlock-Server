@@ -301,6 +301,8 @@ export interface SpaceRow {
   id: string;
   /** null while the name can't be opened (the space key isn't mine yet, or no worker support). */
   name: string | null;
+  /** The email of whoever invited me, until I am confirmed and the name can be opened. */
+  inviter?: string;
   role: SpaceRole;
   state: MemberDto['state'];
   keysPending: boolean;
@@ -398,6 +400,7 @@ export async function loadSpaceList(deps: SpaceDeps): Promise<SpaceRow[]> {
       return {
         id: summary.space.id,
         name,
+        ...(summary.inviterEmail ? { inviter: summary.inviterEmail } : {}),
         role: summary.member.role,
         state: summary.member.state,
         keysPending: summary.space.keysPendingSince !== null,
