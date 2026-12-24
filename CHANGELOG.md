@@ -77,6 +77,9 @@ first.**
 - **The new name: what changes.** Move your image to `ghcr.io/arsslensoft/klavidor-server` when you
   update. Releases from this one on are signed as the repository `Arsslensoft/Klavidor-Server`
   instead of `Arsslensoft/Kemlock-Server`: change any signature check or admission policy of yours.
+- **Helm with a pinned `image.tag`:** the chart now takes the image from `klavidor-server`, which has
+  no 0.4 version. Move the tag (and its digest) to 0.5.0 in the same `helm upgrade`, or keep the old
+  name with `--set image.repository=ghcr.io/arsslensoft/kemlock-server`.
 - **Proxmox:** a saved copy of `kemlock-lxc.sh` from an earlier release refuses this one, and leaves
   the running version alone. Download the script again. `update` inside a community-scripts
   container needs nothing.
