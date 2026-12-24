@@ -751,7 +751,8 @@ cosign verify ghcr.io/arsslensoft/kemlock-server:0.4.1 \
 ```
 
 From 0.5.0 they are signed as `Arsslensoft/Klavidor-Server`, under both image names. If an admission
-policy or a script of yours checks the old identity, change it before you move to 0.5.0.
+policy or a script of yours checks the old identity, change it before you move to 0.5.0. The `edge`
+and `testing` tags have carried the new identity since 24 December 2026.
 
 A release is a version tag on a commit of the default branch (`main`). `release.yml` fails a tag on
 any other commit before it builds anything, but that is only a guard against a slip: a tag on an old

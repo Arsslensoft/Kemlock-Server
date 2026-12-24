@@ -17,11 +17,9 @@
 # (tools/check-versions.sh, run by CI, fails when the two differ). By
 # hand, the digest is
 #   docker buildx imagetools inspect ghcr.io/arsslensoft/klavidor-server:<version> --format '{{.Manifest.Digest}}'
-# 0.4.1 exists under the image's old name only (kemlock-server). When moving to 0.5.0 or later,
-# change the name in the FROM line to klavidor-server too: Dependabot keeps the name it reads.
 ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.22@sha256:1967b25b597a43fa46ce3eef5267b525e946d559d0b397c60af717dde15a2696
 
-FROM ghcr.io/arsslensoft/kemlock-server:0.4.1@sha256:71d689e71883461fa4339dcc6c9b973b2fa1ed7c8adb40b4810756c05c8962c8 AS kemlock
+FROM ghcr.io/arsslensoft/klavidor-server:0.5.0@sha256:49cf2cf5fdc8570b29d34c70e1464254860c954cddadc4a38ab7b3888e57f3e8 AS kemlock
 
 FROM ${BUILD_FROM}
 # The add-on's init (s6) and run.sh start as root, to read the options and fix the ownership of
