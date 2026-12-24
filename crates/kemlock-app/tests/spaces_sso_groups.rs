@@ -47,6 +47,9 @@ async fn a_rule_invites_the_account_in_the_mapped_role_with_view_grants() {
     assert_eq!(member.state, MemberState::Invited);
     assert_eq!(member.role, SpaceRole::Admin);
     assert_eq!(member.invited_by, ana);
+    // Nobody sent it, so Ana is not told that she invited herself.
+    let summaries = w.list_spaces().execute(&actor(ana)).await.expect("lists");
+    assert_eq!(summaries[0].inviter_email, None);
     assert_eq!(member.sealed_space_key, None);
     assert_eq!(member.confirmation, None);
 

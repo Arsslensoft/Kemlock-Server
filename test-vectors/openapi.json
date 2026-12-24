@@ -6523,6 +6523,13 @@
       },
       "SpaceSummaryDto": {
         "properties": {
+          "inviterEmail": {
+            "description": "The email of `member.invitedBy`, until the caller is confirmed. The server's word: whose\nfingerprint to compare is the chain's to say. Null once confirmed (the member list has it),\nfor an invitation nobody sent (a single sign-on group rule) and for an account since erased.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "member": {
             "$ref": "#/components/schemas/MemberDto"
           },
@@ -6562,6 +6569,13 @@
               "$ref": "#/components/schemas/GroupDto"
             },
             "type": "array"
+          },
+          "inviterEmail": {
+            "description": "The email of `me.invitedBy`, as in the list of spaces.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "me": {
             "$ref": "#/components/schemas/MemberDto"

@@ -115,11 +115,15 @@ export interface KeyCopyDto {
 export interface SpaceSummaryDto {
   space: SpaceDto;
   member: MemberDto;
+  /** The email of `member.invitedBy`, until I am confirmed: the server's word, only to show. */
+  inviterEmail?: string | null;
 }
 
 export interface SpaceViewDto {
   space: SpaceDto;
   me: MemberDto;
+  /** The email of `me.invitedBy`, until I am confirmed: the server's word, only to show. */
+  inviterEmail?: string | null;
   collections: CollectionDto[];
   groups: GroupDto[];
   grants: GrantDto[];

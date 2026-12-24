@@ -54,6 +54,7 @@ describe('SpaceListView', () => {
         rows={[
           { id: 's1', name: 'Example Co', role: 'owner', state: 'confirmed', keysPending: false },
           { id: 's2', name: null, role: 'member', state: 'accepted', keysPending: true },
+          { id: 's3', name: null, inviter: 'sam@example.co', role: 'member', state: 'invited', keysPending: false },
         ]}
         loading={false}
         creating={false}
@@ -65,6 +66,8 @@ describe('SpaceListView', () => {
     expect(screen.getByText('Example Co')).toBeInTheDocument();
     expect(screen.getByText('Space (name locked)')).toBeInTheDocument();
     expect(screen.getByText('Keys waiting')).toBeInTheDocument();
+    // One I am invited to has no name I can open yet, so it says who it is from.
+    expect(screen.getByRole('button', { name: 'Open Invitation from sam@example.co' })).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Open Example Co' }));
     expect(onOpen).toHaveBeenCalledWith('s1');
   });
@@ -535,6 +538,37 @@ describe('SpaceDetailView', () => {
     expect(screen.getByRole('option', { name: 'Owner 1' })).toBeInTheDocument();
     expect(screen.getByText(/Ask whoever sent the invitation who owns this space/)).toBeInTheDocument();
     expect(screen.getByLabelText("Fingerprint of Owner 1's keys")).toHaveTextContent('55555 44444');
+  });
+
+  it('tells someone invited who invited them, only where the chain names the same account', () => {
+    const invited = (person: string) =>
+      detail({
+        view: spaceView({
+          me: member(THEO, { state: 'invited', invitedBy: ME }),
+          inviterEmail: 'sam@example.co',
+        }),
+        members: [memberView(THEO, '', { state: 'invited' })],
+        readable: false,
+        name: null,
+        trust: {
+          kind: 'first-contact',
+          view: {
+            ...NO_CHAIN,
+            chained: true,
+            trusted: false,
+            firstContact: { kind: 'compare', person, fingerprint: '12345 67890', owners: [] },
+          },
+        },
+      });
+    view({ detail: invited(ME) });
+    expect(screen.getByRole('heading', { name: 'Invitation from sam@example.co' })).toBeInTheDocument();
+    expect(screen.getByText(/^Ask sam@example.co to read out/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Fingerprint of sam@example.co's keys")).toBeInTheDocument();
+    cleanup();
+
+    // The chain says someone else added them: the server's name isn't put beside that fingerprint.
+    view({ detail: invited(LEE) });
+    expect(screen.getByText(/^Ask the person who added you to read out/)).toBeInTheDocument();
   });
 
   it('has the person pick an owner when the one who added them can not be used', async () => {

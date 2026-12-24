@@ -67,7 +67,8 @@ export function SpaceListView({
           </div>
         ) : (
           rows.map((row) => {
-            const title = row.name ?? t('space.list.locked');
+            const title =
+              row.name ?? (row.inviter ? t('space.invitationFrom', { person: row.inviter }) : t('space.list.locked'));
             return (
               <div className="row" key={row.id}>
                 <div className="grow">

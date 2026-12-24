@@ -355,6 +355,7 @@ async fn confirming_stores_the_signed_statement_and_the_sealed_keys() {
     assert_eq!(summaries.len(), 1);
     let view = GetSpace {
         spaces: store.clone(),
+        users: store.clone(),
     }
     .execute(&actor(ana.id), space)
     .await

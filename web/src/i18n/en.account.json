@@ -110,6 +110,7 @@
   "space.list.none.title": "No spaces yet",
   "space.list.none.body": "Make one below, or wait for an invitation from someone who has one.",
   "space.list.locked": "Space (name locked)",
+  "space.invitationFrom": "Invitation from {person}",
   "space.list.open": "Open {name}",
   "space.list.openShort": "Open",
   "space.new.title": "New space",

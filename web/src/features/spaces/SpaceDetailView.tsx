@@ -330,10 +330,12 @@ function ChainNotice({
   const owners = ask?.owners ?? [];
   const chosen = ask?.kind === 'pick' ? owners.find((o) => o.id === picked) : undefined;
   const digits = ask?.kind === 'compare' ? ask.fingerprint : chosen?.fingerprint;
-  // Someone invited reads no roster but their own row, so whoever they compare with has no name.
+  // Someone invited reads no roster but their own row; the server names only who invited them. That
+  // is its word, so it is shown only where the space's chain asks to compare that same account.
+  const { me, inviterEmail } = detail.view;
   const known = (id: string) => {
     const member = detail.members.find((m) => m.user === id);
-    return member?.name || member?.email || '';
+    return member?.name || member?.email || (id === me.invitedBy && inviterEmail) || '';
   };
   const ownerName = (id: string) =>
     known(id) || t('space.chain.contact.ownerNumber', { n: owners.findIndex((o) => o.id === id) + 1 });
@@ -617,7 +619,9 @@ export function SpaceDetailView({
   const manage = canManageUsers(me);
   const pendingKeys =
     view.space.keysPendingSince !== null || view.collections.some((c) => c.staleSince !== null);
-  const title = detail.name ?? t('space.detail.locked');
+  const title =
+    detail.name ??
+    (view.inviterEmail ? t('space.invitationFrom', { person: view.inviterEmail }) : t('space.detail.locked'));
 
   return (
     <>

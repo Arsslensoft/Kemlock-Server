@@ -1035,6 +1035,14 @@ async fn lists_show_each_reader_what_their_role_allows() {
     assert_eq!(summaries.len(), 1);
     assert_eq!(summaries[0].member.state, MemberState::Invited);
     assert_eq!(summaries[0].space.id, space);
+    // She is told who invited her: the person whose fingerprint she compares.
+    assert_eq!(
+        summaries[0].inviter_email.as_deref(),
+        Some("sam@example.org")
+    );
+    // Mina is confirmed and reads the member list instead.
+    let summaries = w.list_spaces().execute(&actor(mina)).await.expect("lists");
+    assert_eq!(summaries[0].inviter_email, None);
 
     // A space as its member sees it: Mina holds Everyone and its key; Theo, who only accepted,
     // sees his own row and nothing else.
@@ -1046,6 +1054,7 @@ async fn lists_show_each_reader_what_their_role_allows() {
     assert_eq!(mina_view.collections.len(), 1);
     assert_eq!(mina_view.collection_keys.len(), 1);
     assert!(mina_view.me.sealed_space_key.is_some());
+    assert_eq!(mina_view.inviter_email, None);
     let theo_space = w
         .get_space()
         .execute(&actor(theo), space)
@@ -1053,6 +1062,7 @@ async fn lists_show_each_reader_what_their_role_allows() {
         .expect("view");
     assert!(theo_space.collections.is_empty() && theo_space.collection_keys.is_empty());
     assert_eq!(theo_space.me.sealed_space_key, None);
+    assert_eq!(theo_space.inviter_email.as_deref(), Some("sam@example.org"));
 }
 
 #[tokio::test]
