@@ -13,9 +13,23 @@ use kemlock_domain::spaces::{
     SpaceRole,
 };
 
+/// The email of whoever invited `me`, while `me` waits to be confirmed: they are asked to compare
+/// that person's fingerprint and can't read the space's members yet. The invitation's mail names
+/// the same account. `None` once confirmed (the member list says it), for an invitation a group
+/// rule made (it names the account itself, see `ApplyGroupRules`), and for an erased account.
+async fn inviter_email<U: UserRepo>(users: &U, me: &Member) -> Result<Option<String>, SpacesError> {
+    let waits = matches!(me.state, MemberState::Invited | MemberState::Accepted);
+    if !waits || me.invited_by == me.user {
+        return Ok(None);
+    }
+    let inviter = users.by_id(me.invited_by).await?;
+    Ok(inviter.map(|user| user.email.as_str().to_owned()))
+}
+
 #[derive(Debug)]
-pub struct ListSpaces<R> {
+pub struct ListSpaces<R, U> {
     pub spaces: R,
+    pub users: U,
 }
 
 /// A space and the caller's own place in it.
@@ -23,9 +37,11 @@ pub struct ListSpaces<R> {
 pub struct SpaceSummary {
     pub space: Space,
     pub member: Member,
+    /// Who invited the caller, by email, until they are confirmed.
+    pub inviter_email: Option<String>,
 }
 
-impl<R: SpaceRepo> ListSpaces<R> {
+impl<R: SpaceRepo, U: UserRepo> ListSpaces<R, U> {
     /// The spaces the account has been invited to or is in (not the ones it was revoked from),
     /// oldest first.
     pub async fn execute(&self, actor: &Actor) -> Result<Vec<SpaceSummary>, SpacesError> {
@@ -38,26 +54,26 @@ impl<R: SpaceRepo> ListSpaces<R> {
             .collect();
         let ids: Vec<SpaceId> = memberships.iter().map(|m| m.space).collect();
         let spaces = self.spaces.spaces(&ids).await?;
-        let mut out: Vec<SpaceSummary> = memberships
-            .into_iter()
-            .filter_map(|member| {
-                spaces
-                    .iter()
-                    .find(|s| s.id == member.space)
-                    .map(|space| SpaceSummary {
-                        space: space.clone(),
-                        member,
-                    })
-            })
-            .collect();
+        let mut out: Vec<SpaceSummary> = Vec::with_capacity(memberships.len());
+        for member in memberships {
+            let Some(space) = spaces.iter().find(|s| s.id == member.space) else {
+                continue;
+            };
+            out.push(SpaceSummary {
+                space: space.clone(),
+                inviter_email: inviter_email(&self.users, &member).await?,
+                member,
+            });
+        }
         out.sort_by_key(|s| (s.space.created_at, s.space.id));
         Ok(out)
     }
 }
 
 #[derive(Debug)]
-pub struct GetSpace<R> {
+pub struct GetSpace<R, U> {
     pub spaces: R,
+    pub users: U,
 }
 
 /// One space as one member sees it.
@@ -66,6 +82,8 @@ pub struct SpaceView {
     pub space: Space,
     /// The caller's own row, with the space key sealed to them once confirmed.
     pub me: Member,
+    /// Who invited the caller, by email, until they are confirmed.
+    pub inviter_email: Option<String>,
     /// Owners and admins see every collection; everyone else the ones they are granted.
     pub collections: Vec<Collection>,
     /// Owners and admins see every group; everyone else the ones they are in.
@@ -76,9 +94,9 @@ pub struct SpaceView {
     pub collection_keys: Vec<KeyCopy>,
 }
 
-impl<R: SpaceRepo> GetSpace<R> {
-    /// The space. Someone who is invited or accepted sees their own row and nothing else; someone
-    /// revoked, or not in the space, gets `NotFound` as if it didn't exist.
+impl<R: SpaceRepo, U: UserRepo> GetSpace<R, U> {
+    /// The space. Someone who is invited or accepted sees their own row, who invited them and
+    /// nothing else; someone revoked, or not in the space, gets `NotFound` as if it didn't exist.
     pub async fn execute(&self, actor: &Actor, space: SpaceId) -> Result<SpaceView, SpacesError> {
         let state = load_state(&self.spaces, space).await?;
         let me = state
@@ -89,6 +107,7 @@ impl<R: SpaceRepo> GetSpace<R> {
         if !me.is_confirmed() {
             return Ok(SpaceView {
                 space: state.space,
+                inviter_email: inviter_email(&self.users, &me).await?,
                 me,
                 collections: Vec::new(),
                 groups: Vec::new(),
@@ -119,6 +138,7 @@ impl<R: SpaceRepo> GetSpace<R> {
         Ok(SpaceView {
             space: state.space,
             me,
+            inviter_email: None,
             collections,
             groups,
             grants,

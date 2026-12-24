@@ -667,15 +667,17 @@ impl SpaceWorld {
         }
     }
 
-    pub(crate) fn list_spaces(&self) -> ListSpaces<Spaces> {
+    pub(crate) fn list_spaces(&self) -> ListSpaces<Spaces, FakeStore> {
         ListSpaces {
             spaces: self.spaces.clone(),
+            users: self.world.store.clone(),
         }
     }
 
-    pub(crate) fn get_space(&self) -> GetSpace<Spaces> {
+    pub(crate) fn get_space(&self) -> GetSpace<Spaces, FakeStore> {
         GetSpace {
             spaces: self.spaces.clone(),
+            users: self.world.store.clone(),
         }
     }
 

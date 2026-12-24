@@ -589,6 +589,10 @@ impl KeyCopyDto {
 pub(crate) struct SpaceSummaryDto {
     space: SpaceDto,
     member: MemberDto,
+    /// The email of `member.invitedBy`, until the caller is confirmed. The server's word: whose
+    /// fingerprint to compare is the chain's to say. Null once confirmed (the member list has it),
+    /// for an invitation nobody sent (a single sign-on group rule) and for an account since erased.
+    inviter_email: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -596,6 +600,8 @@ pub(crate) struct SpaceSummaryDto {
 pub(crate) struct SpaceViewDto {
     space: SpaceDto,
     me: MemberDto,
+    /// The email of `me.invitedBy`, as in the list of spaces.
+    inviter_email: Option<String>,
     collections: Vec<CollectionDto>,
     groups: Vec<GroupDto>,
     grants: Vec<GrantDto>,
@@ -1000,6 +1006,7 @@ where
 {
     let list = ListSpaces {
         spaces: env.spaces.clone(),
+        users: env.api.store.clone(),
     }
     .execute(&caller.actor())
     .await?;
@@ -1008,6 +1015,7 @@ where
             .map(|s| SpaceSummaryDto {
                 space: SpaceDto::of(&s.space),
                 member: MemberDto::of(&s.member),
+                inviter_email: s.inviter_email.clone(),
             })
             .collect(),
     ))
@@ -1059,6 +1067,7 @@ where
         Json(SpaceViewDto {
             space: SpaceDto::of(&state.space),
             me,
+            inviter_email: None,
             collections: state.collections.iter().map(CollectionDto::of).collect(),
             groups: Vec::new(),
             grants: state.grants.iter().map(GrantDto::of).collect(),
@@ -1080,12 +1089,14 @@ where
 {
     let view = GetSpace {
         spaces: env.spaces.clone(),
+        users: env.api.store.clone(),
     }
     .execute(&caller.actor(), space_id(&id)?)
     .await?;
     Ok(Json(SpaceViewDto {
         space: SpaceDto::of(&view.space),
         me: MemberDto::of(&view.me),
+        inviter_email: view.inviter_email,
         collections: view.collections.iter().map(CollectionDto::of).collect(),
         groups: view.groups.iter().map(GroupDto::of).collect(),
         grants: view.grants.iter().map(GrantDto::of).collect(),
