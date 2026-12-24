@@ -143,6 +143,18 @@ describe('the space list', () => {
     api.list.mockResolvedValueOnce([{ ...summary, member: { ...summary.member, sealedSpaceKey: null } }]);
     expect((await loadSpaceList(spaceDeps))[0]?.name).toBeNull();
   });
+
+  it('says who an invitation is from', async () => {
+    const { spaceDeps, api } = deps();
+    const summary = (await api.list())[0];
+    if (!summary) throw new Error('fixture');
+    const invited = { ...summary.member, state: 'invited' as const, sealedSpaceKey: null };
+    api.list.mockResolvedValueOnce([{ ...summary, member: invited, inviterEmail: 'sam@example.co' }]);
+    expect((await loadSpaceList(spaceDeps))[0]).toMatchObject({ name: null, inviter: 'sam@example.co' });
+    // A server that doesn't say, and one that has nobody to name.
+    api.list.mockResolvedValueOnce([{ ...summary, member: invited, inviterEmail: null }]);
+    expect((await loadSpaceList(spaceDeps))[0]).not.toHaveProperty('inviter');
+  });
 });
 
 describe('reading one space', () => {
