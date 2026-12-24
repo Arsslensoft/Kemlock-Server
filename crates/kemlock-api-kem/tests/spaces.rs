@@ -414,6 +414,13 @@ async fn a_member_is_invited_accepts_and_is_confirmed_with_a_fingerprint() {
     let view = ana.get(&format!("/kem/v1/spaces/{space}")).await.json();
     assert_eq!(view["me"]["state"], "invited");
     assert_eq!(view["collections"], json!([]));
+    // Both name who invited her, as the invitation's mail does. Sam, who is confirmed, reads the
+    // member list instead.
+    assert_eq!(mine[0]["member"]["invitedBy"], sam.id.to_string());
+    assert_eq!(mine[0]["inviterEmail"], "sam@example.org");
+    assert_eq!(view["inviterEmail"], "sam@example.org");
+    let owned = sam.get("/kem/v1/spaces").await.json();
+    assert_eq!(owned[0]["inviterEmail"], Value::Null);
     // Only the invitee accepts, for themselves.
     let other = ana
         .post(
