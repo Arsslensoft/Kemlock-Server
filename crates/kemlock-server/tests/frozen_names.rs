@@ -71,6 +71,13 @@ fn private_and_web_vault_names() {
     let session = include_str!("../../../web/src/app/session.ts");
     let device = include_str!("../../../web/src/lib/device.ts");
     let keystore = include_str!("../../../web/src/crypto/keystore.ts");
+    let refresh = include_str!("../../kemlock-app/src/refresh.rs");
+    let prelogin = include_str!("../../kemlock-app/src/prelogin.rs");
+    let domains = include_str!("../../kemlock-app/src/sso/domains.rs");
+    let writes = include_str!("../../kemlock-federation/src/writes.rs");
+    let sends = include_str!("../../kemlock-federation/src/sendsync.rs");
+    let fanout = include_str!("../../kemlock-store-sql/src/fanout.rs");
+    let backups = include_str!("../src/backups.rs");
     for (source, line) in [
         (kem1, format!("b\"{OLD}/v1/item\";")),
         (kem1, format!("b\"{OLD}/v1/item-key\";")),
@@ -81,7 +88,33 @@ fn private_and_web_vault_names() {
         (session, format!("'{OLD}.session.root'")),
         (device, format!("'{OLD}.deviceId.'")),
         (keystore, format!("'{OLD}-crypto'")),
+        (refresh, format!("b\"{OLD} refresh successor v1\";")),
+        (prelogin, format!("b\"{OLD}/v1/prelogin-salt\";")),
+        (domains, format!("\"{OLD}-verification=\";")),
+        (writes, format!("\"x-{OLD}-signed-writes1\";")),
+        (writes, format!("\"x-{OLD}-past-bundles1\";")),
+        (sends, format!("\"x-{OLD}-sends1\";")),
+        (fanout, format!("\"{OLD}_nudge\";")),
+        (backups, format!("b\"{OLD}/v1/backup-manifest-mac\";")),
     ] {
         assert!(source.contains(&line), "{line} is gone");
+    }
+}
+
+/// The database and the federation write a device's kind through tables of their own, and read it
+/// back through a second one.
+#[test]
+fn device_kinds_in_the_database_and_between_servers() {
+    for source in [
+        include_str!("../../kemlock-store-sql/src/tables/devices.rs"),
+        include_str!("../../kemlock-store-sql/src/tables/auth_requests.rs"),
+        include_str!("../../kemlock-federation/src/members.rs"),
+    ] {
+        for name in ["android", "ios", "web", "browser", "cli"] {
+            let written = format!("=> \"{OLD}-{name}\",");
+            let read = format!("\"{OLD}-{name}\" => ");
+            assert!(source.contains(&written), "{written} is gone");
+            assert!(source.contains(&read), "{read} is gone");
+        }
     }
 }
