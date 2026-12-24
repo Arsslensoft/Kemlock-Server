@@ -19,7 +19,7 @@ writes only to `/data`.
 | `1.4.2-fips`, `1-fips`, ... | as above | the FIPS image (amd64 and arm64), once published |
 
 Before 1.0 a minor release may change things (0.3.0 dropped the Bitwarden API), and there is no `1`
-tag. The deploy files here use the minor series (`0.4`), which takes patches only; moving to the
+tag. The deploy files here use the minor series (`0.5`), which takes patches only; moving to the
 next minor is a change you make when you have read its release notes. The `0` tag follows every
 0.x release.
 
@@ -451,7 +451,7 @@ the appdata folder.
 
 `deploy/truenas/kemlock-server/` is the app in the apps catalog's layout. Until it is in the
 catalog, add it to a catalog of your own or use Custom App with the image,
-`ghcr.io/arsslensoft/kemlock-server:0.4`, port 8080, a dataset mounted at `/data` that user 568
+`ghcr.io/arsslensoft/kemlock-server:0.5`, port 8080, a dataset mounted at `/data` that user 568
 can write, and `KEMLOCK_DOMAIN` set.
 
 ## Proxmox VE

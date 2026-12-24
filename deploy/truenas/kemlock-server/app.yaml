@@ -1,6 +1,6 @@
 # Fill lib_version and lib_version_hash with the catalog's current library when copying this
 # folder into the apps catalog; its tooling checks them.
-app_version: "0.4"
+app_version: "0.5"
 capabilities: []
 categories:
   - security
