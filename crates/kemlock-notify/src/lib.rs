@@ -9,7 +9,7 @@
 //! - [`push`]: the server wakes the mobile apps itself, with the push's type and nothing else
 //!   (`sync`, or `approval` for a sign-in request): iPhones
 //!   through Apple's push service with the operator's own key, Android phones through
-//!   UnifiedPush. Kemlock's hosted relay is an optional fallback for iPhones on a server with no
+//!   UnifiedPush. Klavidor's hosted relay is an optional fallback for iPhones on a server with no
 //!   Apple key; its HTTP contract is `docs/push-relay.md`.
 //!
 //! A change reaches people through [`Notify::nudge`]: every replica's sockets hear of it through

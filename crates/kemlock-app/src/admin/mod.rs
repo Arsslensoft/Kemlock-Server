@@ -22,7 +22,7 @@
 //! - [`live::Live`]: the settings the running server reads on every request (sign-ups, the
 //!   largest file), changed without a restart; [`invites::InviteGate`]: registration by
 //!   invitation token.
-//! - [`push_relay::PushRelayControl`]: Kemlock's push relay, on or off.
+//! - [`push_relay::PushRelayControl`]: Klavidor's push relay, on or off.
 //! - [`custom_fields::CustomFields`]: the fields an admin offers for items, and whether people may
 //!   add their own; [`custom_fields::CustomFieldsView`] is what every signed-in client reads.
 

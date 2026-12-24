@@ -26,7 +26,7 @@ export function mismatchDetails(
   offered: KeyLabels,
 ): string {
   return [
-    'Kemlock federation: possible man in the middle',
+    'Klavidor federation: possible man in the middle',
     `Seen by: ${seenBy}`,
     `Peer: ${m.peer.name} (${m.peer.address})`,
     `When: ${dateTime(m.offeredAt)}, ${m.attempts} attempt${m.attempts === 1 ? '' : 's'}, the last at ${dateTime(m.lastAttemptAt)}`,

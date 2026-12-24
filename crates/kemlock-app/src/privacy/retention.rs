@@ -9,9 +9,9 @@
 //! - accounts still held for an unconfirmed address once their link has run out (nobody owned the
 //!   address, and the hold would otherwise keep it from its owner for good).
 //!
-//! **Trash is not purged here.** A Kemlock item keeps its trash flag and date inside the ciphertext
+//! **Trash is not purged here.** A Klavidor item keeps its trash flag and date inside the ciphertext
 //! (`ItemFormat::Kem1`), which only the account's devices can open: the server sees a live item
-//! and cannot tell that it is in the trash. The Kemlock apps empty their own trash on their own
+//! and cannot tell that it is in the trash. The Klavidor apps empty their own trash on their own
 //! schedule, by an ordinary delete that leaves a tombstone like any other.
 //!
 //! **Tombstones of erased accounts** are not left to the 180-day purge: erasing an account deletes

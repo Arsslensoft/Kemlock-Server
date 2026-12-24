@@ -33,13 +33,13 @@ const config: AboutConfig = {
   version: '1.4.2',
   commit: '0123456789abcdef0123456789abcdef01234567',
   license: 'AGPL-3.0-only',
-  sourceUrl: 'https://github.com/Arsslensoft/Kemlock-Server/tree/0123456789abcdef0123456789abcdef01234567',
+  sourceUrl: 'https://github.com/Arsslensoft/Klavidor-Server/tree/0123456789abcdef0123456789abcdef01234567',
 };
 
 describe('the about page', () => {
   it('names the product, its version and the start of its commit', () => {
     renderWithIntl(<AboutView config={config} />);
-    expect(screen.getByRole('heading', { name: 'About Kemlock Server', level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'About Klavidor Server', level: 1 })).toBeInTheDocument();
     expect(screen.getByText('1.4.2')).toBeInTheDocument();
     expect(screen.getByText('0123456789ab')).toBeInTheDocument();
   });
@@ -65,7 +65,7 @@ describe('the about page', () => {
     renderWithIntl(<AboutView config={config} />);
     expect(screen.getByText('Arsslen Idadi')).toBeInTheDocument();
     const link = screen.getByRole('link', { name: 'Everyone who has contributed' });
-    expect(link).toHaveAttribute('href', 'https://github.com/Arsslensoft/Kemlock-Server/graphs/contributors');
+    expect(link).toHaveAttribute('href', 'https://github.com/Arsslensoft/Klavidor-Server/graphs/contributors');
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     expect(link).toHaveAttribute('target', '_blank');
   });

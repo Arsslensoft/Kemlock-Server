@@ -1,4 +1,4 @@
-Kemlock Server {{ default .Chart.AppVersion .Values.image.tag }} is installing at {{ .Values.domain }}.
+Klavidor Server {{ default .Chart.AppVersion .Values.image.tag }} is installing at {{ .Values.domain }}.
 
 First admin: there is no admin token. On its first start the server prints a one-time setup
 code in its log; its setup page asks for it before it makes the first admin account:

@@ -1,6 +1,6 @@
 apiVersion: v2
 name: kemlock-server
-description: Kemlock Server, the self-hosted vault server for Kemlock and Amethystora Vault
+description: Klavidor Server, the self-hosted vault server for Klavidor and Amethystora Vault
 type: application
 # The chart's version moves with its templates; appVersion is the image tag used when
 # image.tag is empty, so a release moves it to the release's version by hand (the "chore: release"
@@ -8,12 +8,12 @@ type: application
 version: 0.5.0
 appVersion: "0.5.0"
 kubeVersion: ">=1.27.0-0"
-home: https://github.com/arsslensoft/kemlock-server
+home: https://github.com/arsslensoft/klavidor-server
 sources:
-  - https://github.com/arsslensoft/kemlock-server
+  - https://github.com/arsslensoft/klavidor-server
 keywords:
   - password-manager
   - vault
 maintainers:
-  - name: Kemlock
+  - name: Klavidor
     url: https://github.com/arsslensoft

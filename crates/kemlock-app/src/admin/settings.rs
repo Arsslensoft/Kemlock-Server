@@ -109,7 +109,7 @@ pub const DEFINITIONS: &[Definition] = &[
         key: "smtp_from_name",
         group: "smtp",
         kind: Kind::Text { max_len: 64 },
-        default: "Kemlock Server",
+        default: "Klavidor Server",
         env: "KEMLOCK_SMTP_FROM_NAME",
     },
     Definition {
@@ -247,9 +247,9 @@ pub const DEFINITIONS: &[Definition] = &[
         default: "10",
         env: "KEMLOCK_RATE_REGISTER_PER_HOUR",
     },
-    // Kemlock's push relay (`KEMLOCK_PUSH_RELAY*`). The running server follows them (`live`):
+    // Klavidor's push relay (`KEMLOCK_PUSH_RELAY*`). The running server follows them (`live`):
     // no restart.
-    // Registers this server with Kemlock's relay when it isn't yet. Turning the relay off, which
+    // Registers this server with Klavidor's relay when it isn't yet. Turning the relay off, which
     // erases the installation at the relay, stays the console's own action.
     Definition {
         key: "kemlock_push_relay",
@@ -258,7 +258,7 @@ pub const DEFINITIONS: &[Definition] = &[
         default: "false",
         env: "KEMLOCK_PUSH_RELAY",
     },
-    // Empty means Kemlock's own relay.
+    // Empty means Klavidor's own relay.
     Definition {
         key: "kemlock_push_relay_url",
         group: "push",
@@ -300,7 +300,7 @@ pub const DEFINITIONS: &[Definition] = &[
         env: "KEMLOCK_BACKUP_RECIPIENT",
     },
     // The operator's half of `/.well-known/security.txt` (RFC 9116): who to tell about a problem
-    // with this server, and where their PGP key is. Kemlock's own contact is always listed too.
+    // with this server, and where their PGP key is. Klavidor's own contact is always listed too.
     Definition {
         key: "security_contact",
         group: "security",
@@ -315,9 +315,9 @@ pub const DEFINITIONS: &[Definition] = &[
         default: "",
         env: "KEMLOCK_SECURITY_ENCRYPTION",
     },
-    // What happens to a member or group change that comes from outside Kemlock clients (SSO
+    // What happens to a member or group change that comes from outside Klavidor clients (SSO
     // group sync) on a space that has a chain: keep it for an Owner's or Admin's app to sign (the
-    // default) or refuse it (docs/crypto.md, "Changes from outside Kemlock clients").
+    // default) or refuse it (docs/crypto.md, "Changes from outside Klavidor clients").
     Definition {
         key: "space_chain_external_changes",
         group: "security",

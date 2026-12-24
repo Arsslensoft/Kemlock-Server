@@ -8,7 +8,7 @@ use thiserror::Error;
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ImportError {
     /// The input is over a size limit.
-    #[error("the file is larger than Kemlock reads ({limit} bytes)")]
+    #[error("the file is larger than Klavidor reads ({limit} bytes)")]
     TooLarge {
         /// The limit that was passed.
         limit: usize,
@@ -17,7 +17,7 @@ pub enum ImportError {
     #[error("the export is beyond a limit: {0}")]
     LimitExceeded(&'static str),
     /// Not a format this crate reads.
-    #[error("not an export Kemlock can read")]
+    #[error("not an export Klavidor can read")]
     Unsupported,
     /// A text export in an encoding other than UTF-8 or marked UTF-16.
     #[error("the export is not UTF-8 text; save it again as UTF-8")]
@@ -35,7 +35,7 @@ pub enum ImportError {
     #[error("the password or key file does not open the export")]
     BadPassword,
     /// The export asks for key derivation work above the limits.
-    #[error("the export's key derivation settings are outside what Kemlock accepts")]
+    #[error("the export's key derivation settings are outside what Klavidor accepts")]
     KdfOutOfBounds,
     /// A Bitwarden export encrypted with an account's own key: sign in to that account instead.
     #[error("the export is encrypted with an account key; export it again with a password")]

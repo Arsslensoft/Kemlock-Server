@@ -565,7 +565,7 @@ fn import_custom_fields(custom: &Map<String, Value>, d: &mut Draft) {
     }
 }
 
-/// `sanitizeFolderName`: Keeper allows `/` in a name, which Kemlock reads as a level.
+/// `sanitizeFolderName`: Keeper allows `/` in a name, which Klavidor reads as a level.
 fn sanitise_folder(name: &str) -> String {
     name.replace("\\\\", "-").replace('/', "-")
 }

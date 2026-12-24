@@ -9,8 +9,8 @@
 # The first run prints a one-time setup code: journalctl -u kemlock
 
 [Unit]
-Description=Kemlock Server
-Documentation=https://github.com/arsslensoft/kemlock-server
+Description=Klavidor Server
+Documentation=https://github.com/arsslensoft/klavidor-server
 Wants=network-online.target
 After=network-online.target
 

@@ -5,7 +5,7 @@
 //!   key made from the PRF output and the server stores it ([`ManagePasskeys`]), never able to
 //!   open it. Without PRF the passkey only signs in, and a device or the password opens the vault.
 //!   An account has at most five. "Require SSO" blocks passkey sign-in for the members it binds.
-//! - A **security key** is a second step ([`SecurityKeys`]). [`SecurityKeyStep`] is the Kemlock API's
+//! - A **security key** is a second step ([`SecurityKeys`]). [`SecurityKeyStep`] is the Klavidor API's
 //!   second step.
 //!
 //! The WebAuthn protocol itself is behind the [`WebAuthn`] port, which `kemlock-identity`

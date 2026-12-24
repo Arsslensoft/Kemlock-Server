@@ -3,7 +3,7 @@
 //! A tag is valid only while its `item_revision` is the item's current one and the item is live:
 //! the group queries join the two in memory (one read of the owner's live items), so a tag left
 //! behind by any writer is inert. Writers also delete the item's tags in their own transaction
-//! ([`clear_in`], called by `items::write_in`, which every item write goes through: the Kemlock
+//! ([`clear_in`], called by `items::write_in`, which every item write goes through: the Klavidor
 //! API, spaces and key replacements).
 
 use crate::convert::{corrupt, to_i64, utc};

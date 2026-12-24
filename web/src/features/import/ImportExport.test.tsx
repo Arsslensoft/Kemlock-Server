@@ -163,7 +163,7 @@ describe('Import', () => {
   it('says what is wrong with a file it cannot read', async () => {
     setup();
     await choose('just some text');
-    expect(await screen.findByRole('alert')).toHaveTextContent(/isn't an export Kemlock can read/);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/isn't an export Klavidor can read/);
     expect(screen.getByRole('button', { name: 'Read the file' })).toBeDisabled();
   });
 
@@ -181,7 +181,7 @@ describe('Import', () => {
 describe('Export', () => {
   it('lists the formats and turns a space\'s policy into a disabled box', () => {
     setup();
-    expect(screen.getByRole('radio', { name: /Kemlock export, encrypted/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /Klavidor export, encrypted/ })).toBeChecked();
     expect(screen.getByRole('radio', { name: /Bitwarden JSON, encrypted/ })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /CSV, not encrypted/ })).toBeInTheDocument();
     expect(screen.getByLabelText('My vault, 2 items')).toBeChecked();

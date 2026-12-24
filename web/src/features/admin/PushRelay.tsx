@@ -1,5 +1,5 @@
 // The push panel (`/admin/v1/push-relay`): the pushes the server sends itself (Apple, when it holds
-// an APNs key, and UnifiedPush, always), and under them Kemlock's hosted relay, an optional fallback
+// an APNs key, and UnifiedPush, always), and under them Klavidor's hosted relay, an optional fallback
 // for iPhones on a server with no Apple key. Turning the relay on registers the server; turning it
 // off erases the installation at the relay and here. Both are writes, so both ask for a step-up
 // check.

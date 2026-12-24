@@ -7,7 +7,7 @@
 //!   ([`UnifiedPushSender`]). The type travels only inside an encrypted body (RFC 8291), the same
 //!   length for both.
 //!
-//! Kemlock's hosted relay ([`RelayClient`]; see `docs/push-relay.md` for its small HTTP contract)
+//! Klavidor's hosted relay ([`RelayClient`]; see `docs/push-relay.md` for its small HTTP contract)
 //! is an optional fallback for iPhones on a server that has no Apple key. An operator who opts in
 //! registers the server once and gets an installation id and key; from then on the server sends
 //! the relay "sync now" for the tokens of those iPhones. The relay sees only those tokens, the
@@ -56,7 +56,7 @@ pub(crate) fn failure_text(error: reqwest::Error) -> String {
     text
 }
 
-/// Where Kemlock runs the relay unless `KEMLOCK_PUSH_RELAY_URL` says otherwise.
+/// Where Klavidor runs the relay unless `KEMLOCK_PUSH_RELAY_URL` says otherwise.
 pub const DEFAULT_RELAY_URL: &str = "https://push.kemlock.app";
 
 /// The most tokens one send carries; more go in further sends.

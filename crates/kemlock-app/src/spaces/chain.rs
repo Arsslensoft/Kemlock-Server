@@ -22,8 +22,8 @@ use std::sync::Arc;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-/// What a change from outside a Kemlock client does to a space that has a chain, as the setting
-/// `space_chain_external_changes` says (docs/crypto.md, "Changes from outside Kemlock clients").
+/// What a change from outside a Klavidor client does to a space that has a chain, as the setting
+/// `space_chain_external_changes` says (docs/crypto.md, "Changes from outside Klavidor clients").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ExternalChangeMode {
     /// Kept for an Owner's or Admin's app to read and sign as a record. The default.
@@ -373,7 +373,7 @@ pub trait SpaceChainRepo: Send + Sync {
     }
 }
 
-/// What a `SpaceChanges` from outside Kemlock clients would do to a chained space, as queued
+/// What a `SpaceChanges` from outside Klavidor clients would do to a chained space, as queued
 /// changes: members added, removed or revoked, role changes, and grants set or taken away. The
 /// second value says whether the changes also touch anything the queue has no shape for (groups,
 /// collections, keys, the space row), which are never applied. A change that only moves a member

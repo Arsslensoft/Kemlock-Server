@@ -1,20 +1,23 @@
 # Changelog
 
-All notable changes to Kemlock Server are listed here. The format follows
+All notable changes to Klavidor Server (Kemlock Server until December 2026) are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project will follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from its first release.
 
 Releases are generated from [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/#specification):
-the notes on each [GitHub release](https://github.com/Arsslensoft/Kemlock-Server/releases) list the
+the notes on each [GitHub release](https://github.com/Arsslensoft/Klavidor-Server/releases) list the
 merged changes by their commit titles. This file keeps the summary that people read first.
 
 ## [Unreleased]
 
 ## [0.5.0] - 2026-12-24
 
+**Kemlock Server is now Klavidor Server.** This is the first release under the new name. Your
+settings and data stay as they are.
+
 The fixes of three audits (sign-in, federation and a review of the whole product before release),
 shared spaces that work from the phone, and invitations that say who they are from. **Update the
-Kemlock app to 0.2.0 and the browser extension to 0.11.0 with this release; read "Upgrading"
+phone app to 0.2.0 and the browser extension to 0.11.0 or later with this release; read "Upgrading"
 first.**
 
 ### Added
@@ -67,6 +70,18 @@ first.**
 
 ### Upgrading
 
+- **The new name: what stays.** The `KEMLOCK_*` settings, your data, data folders and volumes, the
+  service, user and container names, the `kemlock-server` and `kemlock-cli` binaries, the names of
+  the downloaded files, the Helm chart's name and path and the Home Assistant add-on stay as they
+  are. The old image name, `ghcr.io/arsslensoft/kemlock-server`, is still published for now.
+- **The new name: what changes.** Move your image to `ghcr.io/arsslensoft/klavidor-server` when you
+  update. Releases from this one on are signed as the repository `Arsslensoft/Klavidor-Server`
+  instead of `Arsslensoft/Kemlock-Server`: change any signature check or admission policy of yours.
+- **Proxmox:** a saved copy of `kemlock-lxc.sh` from an earlier release refuses this one, and leaves
+  the running version alone. Download the script again. `update` inside a community-scripts
+  container needs nothing.
+- **Home Assistant:** keep the add-on repository you already added; don't remove it and add the new
+  address, which would install a second add-on without your data.
 - **Update the server, the app and the extension together.** Old and new versions read each other's
   vaults, but an older app or extension can't add or remove a sign-in method through this server.
 - **Update every phone that is in a shared space.** An older app can sync such a space without end
@@ -679,19 +694,19 @@ The first release.
   - Contributing guide, DCO, code of conduct, governance, maintainers, support page, issue forms,
     a pull request template and code owners.
 
-[Unreleased]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.5.0...HEAD
-[0.5.0]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.4.1...v0.5.0
-[0.4.1]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.4.0...v0.4.1
-[0.4.0]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.2.1...v0.3.0
-[0.2.1]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.2.0...v0.2.1
-[0.2.0]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.8...v0.2.0
-[0.1.8]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.7...v0.1.8
-[0.1.7]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.6...v0.1.7
-[0.1.6]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.5...v0.1.6
-[0.1.5]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.4...v0.1.5
-[0.1.4]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.3...v0.1.4
-[0.1.3]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.2...v0.1.3
-[0.1.2]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.1...v0.1.2
-[0.1.1]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/Arsslensoft/Kemlock-Server/releases/tag/v0.1.0
+[Unreleased]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.4.1...v0.5.0
+[0.4.1]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.2.1...v0.3.0
+[0.2.1]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.1.8...v0.2.0
+[0.1.8]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.1.7...v0.1.8
+[0.1.7]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.1.6...v0.1.7
+[0.1.6]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.1.5...v0.1.6
+[0.1.5]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.1.4...v0.1.5
+[0.1.4]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.1.3...v0.1.4
+[0.1.3]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/Arsslensoft/Klavidor-Server/releases/tag/v0.1.0

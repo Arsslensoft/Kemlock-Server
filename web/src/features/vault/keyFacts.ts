@@ -54,7 +54,7 @@ export async function keyFactsOf(item: Pick<VaultItem, 'kind' | 'data'>): Promis
     };
   }
   if (item.kind === 'contact') {
-    // The key a contact holds, if it holds one: the Kemlock app tells contacts apart by it.
+    // The key a contact holds, if it holds one: the Klavidor app tells contacts apart by it.
     const pub = text(data, 'public');
     const info = pub === '' ? undefined : await pgpInfo(pub);
     const userId = info?.userIds[0];

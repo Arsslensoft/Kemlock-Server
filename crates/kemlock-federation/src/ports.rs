@@ -46,7 +46,7 @@ impl PeerState {
     }
 }
 
-/// Another Kemlock Server this one is paired with.
+/// Another Klavidor Server this one is paired with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Peer {
     pub id: ServerId,

@@ -11,7 +11,7 @@ test('first-run setup, from the setup code to a ready server', async ({ page }) 
   // A new server sends everyone to setup, whatever they asked for.
   await page.goto('/vault');
   await expect(page).toHaveURL(/\/setup$/);
-  await expect(page.getByRole('heading', { name: 'Welcome to Kemlock Server' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Welcome to Klavidor Server' })).toBeVisible();
   // localhost is a secure context: the not-HTTPS warning stays hidden.
   await expect(page.getByText(/This address isn't HTTPS or localhost/)).toHaveCount(0);
   await expectAccessible(page);

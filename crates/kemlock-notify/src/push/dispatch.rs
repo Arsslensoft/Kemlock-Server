@@ -11,7 +11,7 @@
 //!   when the operator turned it on; else nothing;
 //! - `unifiedpush`: straight to the endpoint, always, from a task of its own so a slow endpoint
 //!   holds up nothing else;
-//! - `fcm` (an old row): nothing, Kemlock doesn't use Firebase.
+//! - `fcm` (an old row): nothing, Klavidor doesn't use Firebase.
 
 use super::unifiedpush::Subscription;
 use super::{

@@ -1,4 +1,4 @@
-//! The mail about a device that signs in to the Kemlock API for the first time.
+//! The mail about a device that signs in to the Klavidor API for the first time.
 
 mod common;
 

@@ -1,5 +1,5 @@
 // A contact: a person (name, company, email, phone, address) and, optionally, their OpenPGP public
-// key, pasted as ASCII armor. It holds no private key. The Kemlock app's contact is a public key
+// key, pasted as ASCII armor. It holds no private key. The Klavidor app's contact is a public key
 // (kemlock-core `Contact`: `public`, `source`); a contact without a key has neither, and the person
 // fields are additions an app that doesn't know them keeps (docs/crypto.md, "Item bodies").
 import { zodResolver } from '@hookform/resolvers/zod';

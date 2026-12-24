@@ -1,4 +1,4 @@
-//! Kemlock Server's identity adapters: the OpenID Connect relying party and the DNS lookup behind
+//! Klavidor Server's identity adapters: the OpenID Connect relying party and the DNS lookup behind
 //! the domain proof.
 //!
 //! - [`OidcClient`] implements `kemlock_app::sso::OidcProvider` over the `openidconnect` crate:

@@ -32,7 +32,7 @@ pub(crate) struct SsoState {
     pub(crate) redirect: String,
     /// The thumbprint of the DPoP key that signed `start`.
     pub(crate) jkt: String,
-    /// `start` said the device is the Kemlock browser extension: its redirect may be an
+    /// `start` said the device is the Klavidor browser extension: its redirect may be an
     /// extension's, and `finish` must see that kind of device.
     #[serde(default)]
     pub(crate) browser: bool,

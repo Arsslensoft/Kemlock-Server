@@ -4,7 +4,7 @@ use crate::b64url;
 use kemlock_domain::DeviceKind;
 use time::Duration;
 
-/// The redirect the Kemlock apps use: the system browser sheet ends at `kemlock://sso`.
+/// The redirect the Klavidor apps use: the system browser sheet ends at `kemlock://sso`.
 pub const APP_REDIRECT: &str = "kemlock://sso";
 
 /// The paths of an extension's redirect address that the server will end a browser trip at: the
@@ -28,7 +28,7 @@ pub struct SsoConfig {
     pub state_ttl: Duration,
     /// How long the one-time code lives, from the callback to `finish`.
     pub code_ttl: Duration,
-    /// `KEMLOCK_BROWSER_EXTENSION_IDS`: the ids of the Kemlock browser extensions whose redirect
+    /// `KEMLOCK_BROWSER_EXTENSION_IDS`: the ids of the Klavidor browser extensions whose redirect
     /// addresses a `KemlockBrowser` device may use, lower case. Empty: none may.
     pub browser_extension_ids: Vec<String>,
 }
@@ -58,7 +58,7 @@ impl SsoConfig {
         format!("{}{CALLBACK_PATH}", self.domain)
     }
 
-    /// Whether the server may end the browser's trip at `redirect`: the Kemlock apps' own
+    /// Whether the server may end the browser's trip at `redirect`: the Klavidor apps' own
     /// `kemlock://sso`, or a path on this server's own address (the web vault). Nothing else, so
     /// a code can't be sent to a site the attacker chose.
     pub fn redirect_allowed(&self, redirect: &str) -> bool {

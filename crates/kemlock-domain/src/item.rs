@@ -6,7 +6,7 @@ use crate::owner::Owner;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-/// How an item's bytes are laid out. `kem1` is Kemlock's envelope (docs/crypto.md).
+/// How an item's bytes are laid out. `kem1` is Klavidor's envelope (docs/crypto.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ItemFormat {

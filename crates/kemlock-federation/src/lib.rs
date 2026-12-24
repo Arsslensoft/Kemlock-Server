@@ -1,4 +1,4 @@
-//! Kemlock Server federation: servers that pair into a federation and copy chosen vaults between
+//! Klavidor Server federation: servers that pair into a federation and copy chosen vaults between
 //! them as ciphertext.
 //!
 //! The byte formats two implementations must agree on are in `docs/federation.md`; this crate

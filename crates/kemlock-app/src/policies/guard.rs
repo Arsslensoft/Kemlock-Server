@@ -10,7 +10,7 @@
 //!
 //! In a space with a chain, "confirmed" is what the chain says: a row the members table calls
 //! confirmed counts only when the chain holds that member (`spaces::chain_confirmed`), so a change
-//! from outside Kemlock clients that left a row confirmed without a record does not count.
+//! from outside Klavidor clients that left a row confirmed without a record does not count.
 //!
 //! A person joining as an owner or admin is never refused, so someone can always get in to change
 //! the policy. Invitations and revoked memberships don't count as being in a space.

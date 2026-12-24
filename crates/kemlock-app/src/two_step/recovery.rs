@@ -89,7 +89,7 @@ where
         Ok(())
     }
 
-    /// For the Kemlock API when a two-step method is about to be turned on. When it will be the
+    /// For the Klavidor API when a two-step method is about to be turned on. When it will be the
     /// first, whatever code the account has is replaced: one made while no method was on (the
     /// account's owner can ask for one with only the master password) would otherwise survive into
     /// the new setup as a proof that needs no second step. A further method keeps the code, as

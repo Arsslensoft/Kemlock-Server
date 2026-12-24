@@ -1,4 +1,4 @@
-//! Register: OPAQUE registration, start and finish, creating a Kemlock-only account with its
+//! Register: OPAQUE registration, start and finish, creating a Klavidor-only account with its
 //! public bundle, bundle signature, sealed private keys and wrapped root key.
 //!
 //! Allowed while `KEMLOCK_SIGNUPS_ALLOWED`, or with a setup grant, which makes the account the first

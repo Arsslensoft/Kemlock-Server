@@ -185,7 +185,7 @@ describe('contacts', () => {
     expect(groupOf('contact', { sourceEmail: 'a@b.c' }, { sourceEmail: 'a@b.c' })).toBeUndefined();
   });
 
-  it('match on the PGP key they hold, as the Kemlock app does, whoever they are called', () => {
+  it('match on the PGP key they hold, as the Klavidor app does, whoever they are called', () => {
     const a = vaultItem('contact', { name: 'Alex', email: 'alex@work.example', public: 'AAAA' });
     const b = vaultItem('contact', { name: 'A. Chen', email: 'a.chen@home.example', public: 'AAAA' });
     const none = vaultItem('contact', { name: 'Blake', email: 'blake@home.example', public: 'BBBB' });

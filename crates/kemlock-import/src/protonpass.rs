@@ -18,7 +18,7 @@
 //! skipped.
 //!
 //! Proton Pass passkeys: the export's passkey entries are not read. Whether they carry a private
-//! key Kemlock can use is an open question in the design (only a sample export will tell), so each
+//! key Klavidor can use is an open question in the design (only a sample export will tell), so each
 //! is listed as skipped and its login is kept.
 //!
 //! The ZIP's layout is not documented; the data file is found by its name (`data.json`, or a `.pgp`

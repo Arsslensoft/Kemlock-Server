@@ -1,4 +1,4 @@
-//! The federation API of Kemlock Server, `/fed/v1`.
+//! The federation API of Klavidor Server, `/fed/v1`.
 //!
 //! One router, [`router`], serves the signed descriptor at `GET /fed/v1/descriptor` and at
 //! `GET /.well-known/kemlock-federation`, and the peer session at `GET /fed/v1/session`, a

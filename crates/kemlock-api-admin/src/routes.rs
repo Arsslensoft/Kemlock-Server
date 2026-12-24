@@ -38,7 +38,7 @@ use std::sync::{Arc, OnceLock};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-/// Kemlock's own relay, shown as the target when this server has none wired in
+/// Klavidor's own relay, shown as the target when this server has none wired in
 /// (`kemlock_notify::push::DEFAULT_RELAY_URL`).
 const DEFAULT_PUSH_RELAY_URL: &str = "https://push.kemlock.app";
 

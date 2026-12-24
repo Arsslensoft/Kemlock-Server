@@ -1,5 +1,5 @@
 //! `signed_manifests` (the latest signed manifest of each owner) and `device_api_use` (when each
-//! device last used the Kemlock API and the Bitwarden API).
+//! device last used the Klavidor API and the Bitwarden API).
 
 use super::cols::{big_blob, time_col};
 use sea_orm_migration::prelude::*;

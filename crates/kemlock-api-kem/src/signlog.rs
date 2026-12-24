@@ -1,4 +1,4 @@
-//! The sign-in log of the Kemlock API: every sign-in route reports each attempt it answered, with
+//! The sign-in log of the Klavidor API: every sign-in route reports each attempt it answered, with
 //! the client's address, through the privacy port (which truncates the address on write).
 //! `attempt` reads a use case's result as a log row and `log_attempt` writes it, so a route says in
 //! two lines what happened and who it was for.

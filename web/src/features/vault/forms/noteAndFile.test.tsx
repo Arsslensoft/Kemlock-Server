@@ -176,7 +176,7 @@ describe('PasskeyPage', () => {
     renderWithIntl(<PasskeyPage onDone={onDone} />);
     expect(screen.getByText('Passkeys come from websites')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-    expect(screen.getByText(/In a browser, use Kemlock for browsers/)).toBeInTheDocument();
+    expect(screen.getByText(/In a browser, use Klavidor for browsers/)).toBeInTheDocument();
     // Nothing is saved from this page, so it offers no vault to pick.
     expect(screen.queryByText(/you pick/)).not.toBeInTheDocument();
     expect(screen.getByText(/saves it to your vault/)).toBeInTheDocument();

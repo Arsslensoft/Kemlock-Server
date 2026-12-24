@@ -4,7 +4,7 @@
 #
 #   tools/verify.sh v1.4.2                  # the linux/amd64 release archive
 #   tools/verify.sh v1.4.2 --arch arm64     # another architecture
-#   tools/verify.sh v1.4.2 --image          # the binaries inside ghcr.io/arsslensoft/kemlock-server:1.4.2
+#   tools/verify.sh v1.4.2 --image          # the binaries inside ghcr.io/arsslensoft/klavidor-server:1.4.2
 #   tools/verify.sh v1.4.2 --source .       # build from this checkout (at that tag) instead of cloning
 #
 # The rebuild uses what the release used (design, Security: Reproducible builds):
@@ -19,9 +19,9 @@
 # It needs docker with buildx, git, curl, tar and sha256sum. Pass --keep to keep the work folder.
 set -euo pipefail
 
-REPO_URL="${KEMLOCK_REPO_URL:-https://github.com/arsslensoft/kemlock-server.git}"
-RELEASES="${KEMLOCK_RELEASES_URL:-https://github.com/arsslensoft/kemlock-server/releases/download}"
-IMAGE_NAME="${KEMLOCK_IMAGE:-ghcr.io/arsslensoft/kemlock-server}"
+REPO_URL="${KEMLOCK_REPO_URL:-https://github.com/arsslensoft/klavidor-server.git}"
+RELEASES="${KEMLOCK_RELEASES_URL:-https://github.com/arsslensoft/klavidor-server/releases/download}"
+IMAGE_NAME="${KEMLOCK_IMAGE:-}"
 
 tag=""
 arch="amd64"
@@ -45,6 +45,13 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$tag" ] || { usage >&2; exit 2; }
 version="${tag#v}"
+# Releases up to 0.4.1 were published under the image's old name only.
+if [ -z "$IMAGE_NAME" ]; then
+  case "$version" in
+    0.[0-3].* | 0.4.[01]) IMAGE_NAME="ghcr.io/arsslensoft/kemlock-server" ;;
+    *) IMAGE_NAME="ghcr.io/arsslensoft/klavidor-server" ;;
+  esac
+fi
 
 # Architecture -> buildx platform, output folder and Rust target (the same table as release.yml).
 case "$arch" in

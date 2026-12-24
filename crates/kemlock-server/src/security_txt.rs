@@ -3,8 +3,8 @@
 //! RFC 9116 requires `Contact` and `Expires` and recommends an `Expires` under a year away
 //! (<https://www.rfc-editor.org/rfc/rfc9116>). The file has two contacts: the operator's, from the
 //! admin settings `security_contact` (an email address, or a `mailto:`, `tel:` or `https:` address)
-//! and `security_encryption` (where their PGP key is), and Kemlock's own address for flaws in the
-//! software. An operator who set nothing still gets a valid file, with Kemlock's contact only.
+//! and `security_encryption` (where their PGP key is), and Klavidor's own address for flaws in the
+//! software. An operator who set nothing still gets a valid file, with Klavidor's contact only.
 //!
 //! `Expires` is never stale: it is written fresh on each request as midnight UTC 180 days from now,
 //! so a server that is kept running always says it can be trusted for another half year, and one
@@ -22,11 +22,11 @@ use std::sync::Arc;
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime, Time};
 
-/// Where Kemlock takes reports of flaws in the software: a private GitHub security advisory.
+/// Where Klavidor takes reports of flaws in the software: a private GitHub security advisory.
 pub const KEMLOCK_CONTACT: &str =
-    "https://github.com/Arsslensoft/Kemlock-Server/security/advisories/new";
+    "https://github.com/Arsslensoft/Klavidor-Server/security/advisories/new";
 /// The disclosure policy (`SECURITY.md` in the repository).
-pub const POLICY: &str = "https://github.com/Arsslensoft/Kemlock-Server/blob/main/SECURITY.md";
+pub const POLICY: &str = "https://github.com/Arsslensoft/Klavidor-Server/blob/main/SECURITY.md";
 /// How far ahead `Expires` is. RFC 9116 recommends less than a year.
 pub const EXPIRES_IN_DAYS: i64 = 180;
 
@@ -77,7 +77,7 @@ pub fn render(
         text.push_str("# Problems with this server or how it is run:\n");
         text.push_str(&format!("Contact: {contact}\n"));
     }
-    text.push_str("# Flaws in the Kemlock Server software itself:\n");
+    text.push_str("# Flaws in the Klavidor Server software itself:\n");
     text.push_str(&format!("Contact: {KEMLOCK_CONTACT}\n"));
     text.push_str(&format!("Expires: {expires}\n"));
     if let Some(key) = operator_encryption.and_then(encryption_uri) {
@@ -100,7 +100,7 @@ where
     S: SecretSeal + 'static,
     E: EnvSettings + 'static,
 {
-    // A settings table that can't be read is no reason to withhold the file: Kemlock's contact
+    // A settings table that can't be read is no reason to withhold the file: Klavidor's contact
     // alone is still a valid one.
     let contact = read(&shared.settings, "security_contact").await;
     let encryption = read(&shared.settings, "security_encryption").await;

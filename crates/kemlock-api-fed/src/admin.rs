@@ -5,7 +5,7 @@
 //!
 //! The routes are thin: each calls [`Federation`] and maps its answer to JSON. Who may call them is
 //! the server's business, so every handler asks an [`AdminGate`] first; `kemlock-server` provides
-//! one that checks the Kemlock API's access token and the admin role. Promotion also needs the
+//! one that checks the Klavidor API's access token and the admin role. Promotion also needs the
 //! gate's `fresh` flag (a passkey or password check just passed), which the gate decides. Every
 //! write needs a step-up token (the `Step-Up-Token` header), as the writes of `/admin/v1` do.
 //!

@@ -1,4 +1,4 @@
-//! [`PushRelayAdmin`]: Kemlock's optional push relay as the admin console turns it on and off, and
+//! [`PushRelayAdmin`]: Klavidor's optional push relay as the admin console turns it on and off, and
 //! where the server's own pushes stand ([`BuiltInPush`]).
 //!
 //! Turning it on is [`enable_relay`] (register with the relay, seal the key, store both) and

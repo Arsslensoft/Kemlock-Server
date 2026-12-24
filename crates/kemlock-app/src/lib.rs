@@ -1,4 +1,4 @@
-//! Kemlock Server's use cases, one module each, and the ports (traits) they call.
+//! Klavidor Server's use cases, one module each, and the ports (traits) they call.
 //!
 //! Both APIs call these use cases, so a rule lives in one place. Adapters implement the ports:
 //! `kemlock-store-sql` the repositories, `kemlock-crypto` (through `kemlock-server`'s wiring) the

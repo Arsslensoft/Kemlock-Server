@@ -1,9 +1,9 @@
-name: Kemlock Server
-# The Kemlock Server version the add-on is built from: the one its Dockerfile pins.
+name: Klavidor Server
+# The Klavidor Server version the add-on is built from: the one its Dockerfile pins.
 version: "0.4.1"
 slug: kemlock-server
-description: Self-hosted vault server for Kemlock and Amethystora Vault
-url: https://github.com/arsslensoft/kemlock-server
+description: Self-hosted vault server for Klavidor and Amethystora Vault
+url: https://github.com/arsslensoft/klavidor-server
 arch:
   - aarch64
   - amd64

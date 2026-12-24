@@ -63,7 +63,7 @@ export type Dispatcher = <Op extends OpName>(
   args: Ops[Op]['args'],
 ) => Promise<Ops[Op]['result']>;
 
-const DEFAULT_ISSUER = 'Kemlock';
+const DEFAULT_ISSUER = 'Klavidor';
 const DEFAULT_ACCOUNT = 'account';
 
 /** Maps whatever was thrown to a code. The wasm side throws `invalid` or `locked` and nothing

@@ -43,7 +43,7 @@ An answer that can't be had is `502 breach-lookup-unavailable`. A 404 from the s
 empty list.
 
 The outbound call is `GET https://haveibeenpwned.com/api/v3/breachedaccount/{email}?truncateResponse=false`
-with the key in `hibp-api-key` and `User-Agent: Kemlock-Server/<version>`. The address is
+with the key in `hibp-api-key` and `User-Agent: Klavidor-Server/<version>`. The address is
 percent-encoded strictly, no redirect is followed, the call stops after 10 seconds and the answer is
 read to at most 1 MiB. The answer is cut down to the six fields above.
 

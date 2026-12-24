@@ -1,4 +1,4 @@
-//! The security key as the second step of a Kemlock sign-in.
+//! The security key as the second step of a Klavidor sign-in.
 //!
 //! The first step (OPAQUE, or an identity provider) ended in a sealed two-step challenge that names
 //! the account, the device and the DPoP key (`sign_in`). Here that challenge asks for the key's

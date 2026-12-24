@@ -106,7 +106,7 @@ impl<V: AdminEventRepo, U: AdminUserRepo, M: Mailer, C: Clock> Audit<V, U, M, C>
             .filter(|a| actor.is_none_or(|actor| a.id != actor.user))
         {
             let body = format!(
-                "{who} did this on your Kemlock Server:\n\n{summary}\n\n\
+                "{who} did this on your Klavidor Server:\n\n{summary}\n\n\
                  Action: {action}\nTarget: {}\nTime: {when}\nAddress: {}\n\n\
                  If you don't know about this, open the event log in the admin console.\n",
                 target.as_deref().unwrap_or("-"),
@@ -114,7 +114,7 @@ impl<V: AdminEventRepo, U: AdminUserRepo, M: Mailer, C: Clock> Audit<V, U, M, C>
             );
             let notice = Notice {
                 to: admin.email,
-                subject: format!("Kemlock Server admin action: {summary}"),
+                subject: format!("Klavidor Server admin action: {summary}"),
                 body,
             };
             if let Err(e) = self.mail.send(notice).await {

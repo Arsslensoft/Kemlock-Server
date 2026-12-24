@@ -145,7 +145,7 @@ async function keyedDigest(): Promise<(text: string) => Promise<string>> {
 
 /**
  * The whole days since the password of `login` was set, or null when it has no date that counts:
- * `passwordChangedAt`, else `addedAt` for a login made in Kemlock. A floor, so a date after `now` is negative.
+ * `passwordChangedAt`, else `addedAt` for a login made in Klavidor. A floor, so a date after `now` is negative.
  */
 function oldDays(login: ReportLogin, now: number): number | null {
   const date = login.passwordChangedAt ?? (login.imported ? null : login.addedAt);

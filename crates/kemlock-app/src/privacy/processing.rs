@@ -52,7 +52,7 @@ fn recipients(inputs: &ProcessingInputs) -> Vec<Recipient> {
     }
     if inputs.push_relay {
         out.push(Recipient {
-            name: "Kemlock push relay".to_owned(),
+            name: "Klavidor push relay".to_owned(),
             role: "processor, under a DPA",
             data: "device push tokens, the server's installation id, the server's IP address and times; no email, account id or item",
         });
@@ -225,7 +225,7 @@ pub fn render_processing_summary(
         |items: &[&str]| -> String { items.iter().map(|i| format!("- {i}\n")).collect::<String>() };
     let mut md = String::new();
     md.push_str("# Record of processing activities (draft)\n\n");
-    md.push_str("Written from the Kemlock Server's settings for GDPR Art. 30(1). The operator is the controller, checks it and keeps it.\n\n");
+    md.push_str("Written from the Klavidor Server's settings for GDPR Art. 30(1). The operator is the controller, checks it and keeps it.\n\n");
     md.push_str("## Controller\n\n");
     md.push_str(&format!(
         "- Name: {name}\n- Data protection officer or privacy contact: {dpo}\n\n"

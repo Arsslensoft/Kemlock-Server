@@ -190,7 +190,7 @@ impl AdminUserRepo for FakeAdmin {
         if self.store.user(user).is_none() {
             return Err(StoreError::NotFound);
         }
-        // The Kemlock API asks the store, which is where the flag lives in the real server.
+        // The Klavidor API asks the store, which is where the flag lives in the real server.
         self.store.set_account_disabled(user, disabled.is_some());
         let mut g = self.lock();
         match disabled {

@@ -10,7 +10,7 @@ use kemlock_domain::UserId;
 
 /// The secret as RFC 6238 apps take it.
 pub const SECRET_LEN: usize = 20;
-const ISSUER: &str = "Kemlock";
+const ISSUER: &str = "Klavidor";
 
 #[derive(Debug)]
 pub struct EnrolTotp<U, F, S, E> {

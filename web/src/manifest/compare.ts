@@ -1,6 +1,6 @@
 // How a device sorts what the server serves against the signed manifest, after kemlock-core's
 // `manifest_compare.dart` (one item at a time). The manifest is a floor, not a full list: items a
-// device other than this one wrote after the manifest was signed (the Kemlock app, Amethystora
+// device other than this one wrote after the manifest was signed (the Klavidor app, Amethystora
 // Vault) are newer than their entry or unlisted, and that is fine. What is not fine:
 //
 //   rolled-back  the item has a lower revision than its entry;

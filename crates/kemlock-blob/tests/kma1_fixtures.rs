@@ -1,4 +1,4 @@
-//! The header and length checks against the files the Kemlock app wrote.
+//! The header and length checks against the files the Klavidor app wrote.
 //!
 //! `tests/fixtures/` holds `kma1.json` and `two-chunks.kma1` byte for byte as the app's
 //! `test/fixtures/attachments` has them (they pin the format other versions read, and

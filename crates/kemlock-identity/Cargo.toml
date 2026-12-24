@@ -1,6 +1,6 @@
 [package]
 name = "kemlock-identity"
-description = "OpenID Connect relying party and DNS domain proof for Kemlock Server's SSO"
+description = "OpenID Connect relying party and DNS domain proof for Klavidor Server's SSO"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

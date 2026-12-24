@@ -54,7 +54,7 @@ export interface DevicesViewProps {
   onTrust: () => void;
   /** Stops trusting this browser. */
   onUntrust: () => void;
-  /** Stops trusting another Kemlock app of the account. */
+  /** Stops trusting another Klavidor app of the account. */
   onUntrustDevice: (device: DeviceEntryDto) => void;
 }
 

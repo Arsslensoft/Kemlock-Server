@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.18
 #
-# Kemlock Server: one static musl binary per architecture on a scratch base.
+# Klavidor Server: one static musl binary per architecture on a scratch base.
 #
 #   docker buildx build -f docker/Dockerfile --platform linux/amd64,linux/arm64 -t kemlock-server .
 #   docker buildx build -f docker/Dockerfile --target binaries --output type=local,dest=out .
@@ -211,9 +211,9 @@ RUN set -eu; \
 # ---------------------------------------------------------------------------------------------
 FROM scratch AS base
 COPY --from=rootfs /rootfs/ /
-LABEL org.opencontainers.image.title="Kemlock Server" \
-      org.opencontainers.image.description="Self-hosted vault server for Kemlock and Amethystora Vault" \
-      org.opencontainers.image.source="https://github.com/arsslensoft/kemlock-server" \
+LABEL org.opencontainers.image.title="Klavidor Server" \
+      org.opencontainers.image.description="Self-hosted vault server for Klavidor and Amethystora Vault" \
+      org.opencontainers.image.source="https://github.com/arsslensoft/klavidor-server" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 # The licence texts the binary and the web vault require to travel with them.
 COPY --from=notices /out/ /usr/share/doc/kemlock-server/

@@ -56,7 +56,7 @@ export interface PlacementApp {
   name: string;
   /** The server it uses now, by name. */
   server: string;
-  /** ISO time it moved there, for Kemlock apps that switch on their own. */
+  /** ISO time it moved there, for Klavidor apps that switch on their own. */
   since?: string | null;
   /** An app that stays on its address and works from its local copy. */
   localCopy?: boolean;

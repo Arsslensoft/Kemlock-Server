@@ -146,8 +146,8 @@ mod tests {
 
     #[test]
     fn a_fresh_secret_is_160_bits_and_never_repeats() {
-        let a = enrol(None, "Kemlock", "alice@example.com").expect("enrolment");
-        let b = enrol(None, "Kemlock", "alice@example.com").expect("enrolment");
+        let a = enrol(None, "Klavidor", "alice@example.com").expect("enrolment");
+        let b = enrol(None, "Klavidor", "alice@example.com").expect("enrolment");
         assert_eq!(a.secret.len(), 32);
         assert_eq!(base32_decode(&a.secret).expect("base32").len(), SECRET_LEN);
         assert_ne!(a.secret, b.secret);
@@ -157,18 +157,18 @@ mod tests {
     fn the_uri_follows_the_key_uri_format() {
         let e = enrol(
             Some("MZXW6YTBOI======"),
-            "Kemlock Vault",
+            "Klavidor Vault",
             "alice@example.com",
         );
         // Six bytes is under the 80-bit floor.
         assert_eq!(e, Err(Error::Invalid));
         let secret = "JBSWY3DPEHPK3PXP";
-        let e = enrol(Some(secret), "Kemlock Vault", "alice@example.com").expect("enrolment");
+        let e = enrol(Some(secret), "Klavidor Vault", "alice@example.com").expect("enrolment");
         assert_eq!(e.secret, secret);
         assert_eq!(
             e.uri,
-            "otpauth://totp/Kemlock%20Vault:alice%40example.com?secret=JBSWY3DPEHPK3PXP\
-             &issuer=Kemlock%20Vault&algorithm=SHA1&digits=6&period=30"
+            "otpauth://totp/Klavidor%20Vault:alice%40example.com?secret=JBSWY3DPEHPK3PXP\
+             &issuer=Klavidor%20Vault&algorithm=SHA1&digits=6&period=30"
         );
     }
 

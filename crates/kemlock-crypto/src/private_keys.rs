@@ -1,4 +1,4 @@
-//! The account's sealed private keys: what a Kemlock-only account stores as `sealed_private_keys`.
+//! The account's sealed private keys: what a Klavidor-only account stores as `sealed_private_keys`.
 //!
 //! ```text
 //! seal key     = the user key's child "kemlock/v1/private-keys"

@@ -7,7 +7,7 @@
 // AGPL-3.0-only, as the GPL-3.0 permits. See the crate's NOTICE.
 
 //! Writing Bitwarden's password-protected JSON export: the counterpart of [`bitwarden`]'s reader,
-//! so a file made here opens in Bitwarden, and back in Kemlock.
+//! so a file made here opens in Bitwarden, and back in Klavidor.
 //!
 //! The file is what Bitwarden's `buildPasswordExport` writes, byte for byte in layout:
 //!
@@ -28,9 +28,9 @@
 //! `kdfParallelism` are left out for PBKDF2, as Bitwarden leaves them out.
 //!
 //! The plain export inside is Bitwarden's individual-vault JSON (`encrypted: false`, `folders`,
-//! `items`), its keys in the order Bitwarden's exporters print them. A Kemlock export is the same
+//! `items`), its keys in the order Bitwarden's exporters print them. A Klavidor export is the same
 //! file with one more top-level member, `kemlock`, that holds every item of every kind exactly as
-//! Kemlock stores it; Bitwarden ignores it, and Kemlock's own reader restores from it.
+//! Klavidor stores it; Bitwarden ignores it, and Klavidor's own reader restores from it.
 //!
 //! The crate is pure Rust with no source of randomness: the caller hands over an [`Entropy`].
 //!
@@ -49,7 +49,7 @@ use crate::passkey::{decode_base64_any, encode_base64, encode_base64url};
 use crate::util::{civil_from_days, is_blank, jarr, jbool, jint, jstr, scalar_text};
 
 /// The KDF a new export records unless the caller asks for another: Argon2id, 3 passes, 64 MiB,
-/// 4 lanes, which is what a Kemlock account's master key uses and what Bitwarden's Argon2id
+/// 4 lanes, which is what a Klavidor account's master key uses and what Bitwarden's Argon2id
 /// default is.
 pub const DEFAULT_KDF: Kdf = Kdf::Argon2id {
     iterations: 3,
@@ -98,11 +98,11 @@ impl std::fmt::Debug for Entropy {
 pub enum ExportKind {
     /// Bitwarden's password-protected JSON.
     Bitwarden,
-    /// The same file with a `kemlock` member holding every item as Kemlock stores it.
+    /// The same file with a `kemlock` member holding every item as Klavidor stores it.
     Kemlock,
 }
 
-/// One item of a vault as Kemlock holds it: its id, its kind and its plaintext JSON object.
+/// One item of a vault as Klavidor holds it: its id, its kind and its plaintext JSON object.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ExportItem {
     /// The item's id.
@@ -735,7 +735,7 @@ fn history_of(data: &Value) -> Option<Vec<HistoryOut>> {
 
 /// A passkey as Bitwarden's `fido2Credentials` holds it. A 16-byte credential id is written as a
 /// GUID and any other as `b64.` and base64url; the key is PKCS#8 in base64url. Only ES256 keys,
-/// which are the only ones Kemlock keeps.
+/// which are the only ones Klavidor keeps.
 fn passkey_out(p: &Value) -> Option<PasskeyOut> {
     if jint(p, "algorithm").is_some_and(|a| a != -7) {
         return None;
@@ -1714,7 +1714,7 @@ mod tests {
         let bitwarden_only = plain_json(ExportKind::Bitwarden, &items).expect("plain");
         assert!(!bitwarden_only.contains("\"kemlock\""));
 
-        // Kemlock reads the items back whole, not the Bitwarden part.
+        // Klavidor reads the items back whole, not the Bitwarden part.
         let text =
             write_with(ExportKind::Kemlock, &items, PASSWORD, FAST, &entropy()).expect("write");
         let batch = read_back(&text);

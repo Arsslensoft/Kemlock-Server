@@ -10,7 +10,7 @@
 //! `KEMLOCK_APNS_TOPIC` (default `com.arsslensoft.kemlock`) and `KEMLOCK_APNS_SANDBOX` (default false); to
 //! Android phones through UnifiedPush with no setting. The hosted relay is an optional fallback for
 //! iPhones, off unless turned on: `KEMLOCK_PUSH_RELAY` (`true` registers this server with the relay
-//! at start when it hasn't yet) and `KEMLOCK_PUSH_RELAY_URL` (another relay than Kemlock's).
+//! at start when it hasn't yet) and `KEMLOCK_PUSH_RELAY_URL` (another relay than Klavidor's).
 
 use crate::adapters::ServerCrypto;
 use crate::app::RunError;
@@ -49,7 +49,7 @@ pub struct Notifications {
     /// The same SMTP server for the admin console's alerts and invitations to the server; says no
     /// mail is set up without `KEMLOCK_SMTP_HOST`.
     pub admin_mail: AdminMail,
-    /// Shows push for the admin console and turns Kemlock's optional relay on and off
+    /// Shows push for the admin console and turns Klavidor's optional relay on and off
     /// (`/admin/v1/push-relay`).
     pub push_relay: Arc<dyn PushRelayControl>,
     /// Applies the saved push settings to the running relays.
@@ -153,7 +153,7 @@ pub async fn start(
         unified_push: UnifiedPushSender::from_lookup(env).map_err(RunError::Config)?,
     };
 
-    // Kemlock's optional push relay. It does nothing until the server has registered with it.
+    // Klavidor's optional push relay. It does nothing until the server has registered with it.
     let (relay_url, register_again) = relay_at_start(config, env, store).await?;
     let client = RelayClient::new(&relay_url)
         .map_err(|e| RunError::Config(format!("KEMLOCK_PUSH_RELAY_URL: {e}")))?;
@@ -200,7 +200,7 @@ pub async fn start(
 /// environment, the config file, then what the console saved.
 ///
 /// An installation made by an earlier release has no relay recorded. Such a release started with
-/// the environment's address or Kemlock's, and took the file's or the console's only while it was
+/// the environment's address or Klavidor's, and took the file's or the console's only while it was
 /// not registered. So when one of those names another relay there is no telling which issued the
 /// key: it is dropped, and the server registers again with the relay that is set.
 async fn relay_at_start(
@@ -273,8 +273,8 @@ struct Followed {
     registered: bool,
 }
 
-/// Makes the push relay follow the saved settings while the server runs: Kemlock's client is
-/// pointed at the relay address now set, and the server registers with Kemlock's relay the first
+/// Makes the push relay follow the saved settings while the server runs: Klavidor's client is
+/// pointed at the relay address now set, and the server registers with Klavidor's relay the first
 /// time `KEMLOCK_PUSH_RELAY` turns on.
 #[derive(Clone)]
 pub struct PushFollower {
@@ -327,7 +327,7 @@ impl PushFollower {
                 match store.installation().await {
                     Ok(None) => {
                         if let Err(error) = client.set_base(&url) {
-                            tracing::warn!(%error, "the Kemlock push relay address is unusable; the old one stays");
+                            tracing::warn!(%error, "the Klavidor push relay address is unusable; the old one stays");
                             return;
                         }
                     }

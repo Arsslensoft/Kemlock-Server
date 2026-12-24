@@ -784,7 +784,7 @@ export async function saveAsCopies(env: RestoreEnv, offered?: Unsent[]): Promise
   const entries = offered ?? (state ? acceptedOf(state) : []);
   // One the server refuses holds up no other; the first such refusal is thrown at the end.
   const failures: unknown[] = [];
-  // Kemlock's own items are never copied: a second one would be read as the first is.
+  // Klavidor's own items are never copied: a second one would be read as the first is.
   for (const entry of entries.filter((candidate) => candidate.differs && !isHiddenKind(candidate.kind))) {
     try {
       await saveItem(env.deps, env.store, {

@@ -63,7 +63,7 @@ reported to the community leaders responsible for enforcement through the
 contact on the lead maintainer's GitHub profile,
 [github.com/Arsslensoft](https://github.com/Arsslensoft). If that profile shows
 no way to write to them privately, open a post in
-[GitHub Discussions](https://github.com/Arsslensoft/Kemlock-Server/discussions)
+[GitHub Discussions](https://github.com/Arsslensoft/Klavidor-Server/discussions)
 that says only that you have a conduct matter and asks for a private channel,
 without details, and the maintainer will arrange one.
 

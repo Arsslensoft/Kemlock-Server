@@ -1,4 +1,4 @@
-# Kemlock Server on Docker Compose. See docs/self-hosting.md.
+# Klavidor Server on Docker Compose. See docs/self-hosting.md.
 #
 #   docker compose up -d
 #   docker compose logs kemlock     # the one-time setup code is printed on the first run
@@ -7,7 +7,7 @@
 # proxy on the same host (deploy/proxy/ has examples for Caddy, Traefik, nginx and HAProxy).
 services:
   kemlock:
-    image: ghcr.io/arsslensoft/kemlock-server:0.5
+    image: ghcr.io/arsslensoft/klavidor-server:0.5
     restart: unless-stopped
     # A stop waits for the requests in flight and for the mail still to send (30 s each); Docker
     # would kill the server after 10.

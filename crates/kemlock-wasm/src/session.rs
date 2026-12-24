@@ -466,7 +466,7 @@ impl Session {
         Ok((client_mac.to_vec(), self.insert_export(export_key)?))
     }
 
-    /// Makes a Kemlock-only account's keys: a root key, the user key, `kx1` and `sig1` key pairs,
+    /// Makes a Klavidor-only account's keys: a root key, the user key, `kx1` and `sig1` key pairs,
     /// the signed public bundle, the sealed private keys and the password wrap of the root key.
     /// Consumes the export handle and keeps the master one, which the sign-in that follows uses.
     /// Nothing is left unlocked.
@@ -595,7 +595,7 @@ impl Session {
         Ok(())
     }
 
-    /// Makes a `v2` (2SKD) Kemlock-only account's keys, wrapping the root key under `password_key`,
+    /// Makes a `v2` (2SKD) Klavidor-only account's keys, wrapping the root key under `password_key`,
     /// `secret_key`, and `export`. Consumes `export` and keeps `password_key` and `secret_key` for
     /// the immediate sign-in.
     pub(crate) fn new_account_v2(
@@ -725,7 +725,7 @@ impl Session {
         Ok(())
     }
 
-    /// Makes a `v3` (`sk2` + `sig2`) Kemlock account's keys, wrapping the root key under
+    /// Makes a `v3` (`sk2` + `sig2`) Klavidor account's keys, wrapping the root key under
     /// `password_key`, `secret_key` (`sk2`), and `export` using `password_wrap::seal_v3`.
     pub(crate) fn new_account_v3(
         &mut self,

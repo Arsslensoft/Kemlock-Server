@@ -1,4 +1,4 @@
-//! Legacy ids: the stable UUIDs Kemlock gives spaces and items that other systems named with
+//! Legacy ids: the stable UUIDs Klavidor gives spaces and items that other systems named with
 //! something that isn't a UUID (an import, or the app's older ids).
 //!
 //! ```text

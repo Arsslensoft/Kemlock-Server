@@ -1,4 +1,4 @@
-// The card form. Its items are the Kemlock app's own entries (kemlock-core `PaymentCard`). The
+// The card form. Its items are the Klavidor app's own entries (kemlock-core `PaymentCard`). The
 // brand is read from the number as it is typed and shown as a badge in the field, the number is
 // grouped for its brand and checked by length and the Luhn check, and the security code takes 3 or 4
 // digits (4 for American Express). There is no Brand box.

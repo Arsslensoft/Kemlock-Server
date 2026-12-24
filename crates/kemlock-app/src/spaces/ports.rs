@@ -279,7 +279,7 @@ pub trait SpaceRepo: Send + Sync {
         async { Ok(None) }
     }
 
-    /// What happens to a change from outside Kemlock clients on a chained space: the setting
+    /// What happens to a change from outside Klavidor clients on a chained space: the setting
     /// `space_chain_external_changes`, `refuse` unless it says otherwise.
     fn external_change_mode(
         &self,
@@ -287,7 +287,7 @@ pub trait SpaceRepo: Send + Sync {
         async { Ok(ExternalChangeMode::Queue) }
     }
 
-    /// Keeps a change from outside Kemlock clients for the space's admins to sign as a record.
+    /// Keeps a change from outside Klavidor clients for the space's admins to sign as a record.
     fn queue_external(
         &self,
         _change: PendingExternal,

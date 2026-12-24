@@ -326,7 +326,7 @@ where
         }
         let notice = Notice {
             to: invite.email.clone(),
-            subject: "You are invited to Kemlock Server".to_owned(),
+            subject: "You are invited to Klavidor Server".to_owned(),
             body: format!(
                 "You have been invited to make an account on {}.\n\n\
                  Open this link to start (it works for 7 days):\n{link}\n",

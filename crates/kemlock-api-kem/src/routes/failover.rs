@@ -1,6 +1,6 @@
 //! Signing a device in on a replica with its device key.
 //!
-//! When a federated vault's home is away, a Kemlock app moves to a replica. The replica holds the
+//! When a federated vault's home is away, a Klavidor app moves to a replica. The replica holds the
 //! account's members and device registrations (copied from the home, without an OPAQUE record), so
 //! the device signs in with the key its tokens are bound to: a challenge from
 //! `POST /kem/v1/auth/device-key/challenge`, sent back to `POST /kem/v1/auth/device-key/verify`

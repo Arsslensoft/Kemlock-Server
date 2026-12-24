@@ -58,7 +58,7 @@ pub struct BlobConfig {
     pub backend: Backend,
     /// The most bytes one `KMA1` file may have.
     pub max_size: u64,
-    /// Whether to hand out pre-signed bucket URLs on the Kemlock API (a bucket only).
+    /// Whether to hand out pre-signed bucket URLs on the Klavidor API (a bucket only).
     /// Always false: see the module docs. `KEMLOCK_ATTACHMENT_PRESIGN` is read and ignored.
     pub presign: bool,
     pub presign_ttl: Duration,

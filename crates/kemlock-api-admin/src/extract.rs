@@ -17,7 +17,7 @@ use std::net::IpAddr;
 pub const STEP_UP_HEADER: &str = "step-up-token";
 
 /// An authenticated admin: the access token is good, bound to the caller's DPoP key, and the
-/// account has the admin role **and** a confirmed two-step method (the Kemlock API's
+/// account has the admin role **and** a confirmed two-step method (the Klavidor API's
 /// `Actor::admin`). Anyone else gets 403.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Caller {

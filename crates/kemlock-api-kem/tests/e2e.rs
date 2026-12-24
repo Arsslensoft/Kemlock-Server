@@ -96,7 +96,7 @@ async fn setup_code_to_first_admin_to_synced_item() {
     assert!(
         enrol.json()["uri"]
             .as_str()
-            .is_some_and(|u| u.starts_with("otpauth://totp/Kemlock:admin%40example.org"))
+            .is_some_and(|u| u.starts_with("otpauth://totp/Klavidor:admin%40example.org"))
     );
     // A wrong code with a good proof is refused for the code, not the proof
     let wrong_proof = password_proof(&client, "admin@example.org").await;

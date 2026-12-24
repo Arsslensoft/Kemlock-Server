@@ -83,7 +83,7 @@ export async function beginSso(
 export type SsoOutcome =
   /** Tokens are in, the vault is shut: open it with another device's approval. */
   | { status: 'signed-in'; email: string; admin: boolean; next?: string | undefined }
-  /** Kemlock's own second step is owed (the provider did not do multi-factor authentication). */
+  /** Klavidor's own second step is owed (the provider did not do multi-factor authentication). */
   | { status: 'second-step'; email: string; methods: string[] }
   /** The sign-in made the account, which has no keys: tokens are in and this device makes them. */
   | { status: 'new-account'; email: string; admin: boolean; next?: string | undefined }

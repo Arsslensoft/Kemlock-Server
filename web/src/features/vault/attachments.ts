@@ -1,4 +1,4 @@
-// The files an item holds, as the form edits them. The body names each one the way the Kemlock app
+// The files an item holds, as the form edits them. The body names each one the way the Klavidor app
 // writes an attachment (kemlock-core `NoteAttachment`):
 //
 //   { id, name, size, type?, key, addedAt, sha256?, kemlockFile? }
@@ -63,7 +63,7 @@ export const attachmentSchema = z.object({
   copyOf: z.object({ itemId: z.string(), fileId: z.string() }).optional(),
 });
 
-/** How many files a note holds, as the Kemlock app limits it. */
+/** How many files a note holds, as the Klavidor app limits it. */
 export const MAX_ATTACHMENTS = 100;
 
 /** The entry a body's object shows, or undefined for what this form can't show (it stays in the body). */

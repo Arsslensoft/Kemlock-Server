@@ -1,6 +1,6 @@
 [package]
 name = "kemlock-domain"
-description = "Kemlock Server's entities and rules, with no I/O"
+description = "Klavidor Server's entities and rules, with no I/O"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

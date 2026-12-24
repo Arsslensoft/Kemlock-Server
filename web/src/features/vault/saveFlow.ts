@@ -29,7 +29,7 @@ import { type ItemData, type SaveInput, type VaultItem, itemName } from './vault
 export interface FormResult {
   /** The fields to save first. */
   fields: ItemData;
-  /** The item is an entry of the Kemlock app (it carries its own id and `addedAt`). */
+  /** The item is an entry of the Klavidor app (it carries its own id and `addedAt`). */
   entry: boolean;
   /** The ids the form links to now. */
   links: string[];

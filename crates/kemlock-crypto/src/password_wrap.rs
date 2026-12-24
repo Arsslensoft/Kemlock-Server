@@ -1,4 +1,4 @@
-//! The password wrap of the root key on Kemlock-only accounts.
+//! The password wrap of the root key on Klavidor-only accounts.
 //!
 //! ```text
 //! wrap key = HKDF(ikm = master key ‖ OPAQUE export key, salt = absent,

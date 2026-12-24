@@ -1,7 +1,7 @@
 //! Passkeys and WebAuthn security keys, wired: the relying party for the server's own `KEMLOCK_DOMAIN`, and
 //! the runtime the `/kem/v1` passkey routes run on.
 //!
-//! One relying party serves the Kemlock API's passkey sign-in and security-key second step. Its id
+//! One relying party serves the Klavidor API's passkey sign-in and security-key second step. Its id
 //! is the host of `KEMLOCK_DOMAIN` and its only origin the origin of `KEMLOCK_DOMAIN`, so a passkey made at one
 //! address does not work at another.
 //!

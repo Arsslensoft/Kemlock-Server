@@ -1,7 +1,7 @@
 // The websites of an MFA code or a set of backup codes. A code lives beside a login, and the login
 // already says where it is used, so a code linked to an item that has websites shows those
 // read-only ("Change it there"); only the original item edits them. Unlinked, the code has a
-// website field of its own, stored as `websites`, the list of hosts the Kemlock app writes on a
+// website field of its own, stored as `websites`, the list of hosts the Klavidor app writes on a
 // code (kemlock-core `OtpAccount.websites`).
 import { normaliseWebsite } from '@/features/reports/sites';
 import { hostOfWebsite } from '@/lib/psl';

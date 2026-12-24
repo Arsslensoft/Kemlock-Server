@@ -1,4 +1,4 @@
-# Kemlock web vault and admin console
+# Klavidor web vault and admin console
 
 One React 19 and TypeScript (strict) app, built into the server binary. The screens are the ones
 on the design canvas, and its flow map is the route list in `src/app/router.tsx`.
@@ -87,7 +87,7 @@ It runs the setup journey first (SSO signs in as the admin it makes, found by em
 - a new Keycloak user signs in from the web vault: the browser makes the account's keys, keeps its own
   copy of the root key and opens the vault with no password; a second sign-in in the same browser opens
   it again from that copy, with no approval;
-- the admin signs in from a new browser through Keycloak and Kemlock's second step, and another open
+- the admin signs in from a new browser through Keycloak and Klavidor's second step, and another open
   browser approves it;
 - a third user, at protocol level, plays the device itself (`e2e/dpop.ts` signs the DPoP proofs) and
   checks that the tokens `sso/finish` gives work.
@@ -138,7 +138,7 @@ Not built, or not working yet:
 - An SSH key is made in the browser (Ed25519) or pasted as a PKCS#8 key; a PGP key or contact is
   pasted as armor; a certificate needs its key. Their detail pages read the stored halves (a
   certificate's subject and validity come from its PEM).
-- First-run "Server basics": who can join, the email server, Kemlock's push relay and the backups
+- First-run "Server basics": who can join, the email server, Klavidor's push relay and the backups
   (schedule, count, recipient) are saved by the server when setup finishes (as the admin
   Settings, where push and backups also have their own cards), and checked first; a value the
   server's environment sets stays as it is. The address and the files folder are configuration,

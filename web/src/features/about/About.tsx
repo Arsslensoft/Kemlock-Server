@@ -13,7 +13,7 @@ export type AboutConfig = Pick<ConfigResponse, 'version' | 'commit' | 'license' 
 /** How many characters of the commit are shown; the link has the rest. */
 const SHORT_COMMIT = 12;
 
-const CONTRIBUTORS_URL = 'https://github.com/Arsslensoft/Kemlock-Server/graphs/contributors';
+const CONTRIBUTORS_URL = 'https://github.com/Arsslensoft/Klavidor-Server/graphs/contributors';
 
 const external = { target: '_blank', rel: 'noopener noreferrer' } as const;
 

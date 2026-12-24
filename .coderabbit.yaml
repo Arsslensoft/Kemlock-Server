@@ -61,7 +61,7 @@ reviews:
         unchanged (they are generated, never edited by hand).
     - path: "docs/crypto.md"
       instructions: |
-        This is a byte-format contract shared with the Kemlock app and other clients, not prose.
+        This is a byte-format contract shared with the Klavidor app and other clients, not prose.
         Any change to a layout, length, label, algorithm or version is a wire-format change: ask
         whether existing data still decodes, whether the other implementations (the app, the
         WebAssembly module, test-vectors/) change in the same pull request, and whether a version

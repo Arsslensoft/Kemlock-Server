@@ -119,7 +119,7 @@ async fn the_script_can_make_a_credential_for_this_servers_host_only() {
     assert!(script.contains("delete extensions.prf"));
     // What is being made is said on the page, in both cases.
     assert!(script.contains("Creating a passkey for"));
-    assert!(script.contains("Adding a security key to your Kemlock account"));
+    assert!(script.contains("Adding a security key to your Klavidor account"));
     assert!(!script.contains("eval("));
     assert!(!script.contains("innerHTML"));
 }
@@ -147,7 +147,7 @@ async fn the_script_answers_the_apps_callback_and_only_that_exact_address() {
     assert!(script.contains("'&result=' + encode(box.sealed)"));
     assert!(script.contains("kemlock-webauthn-result-v1"));
     // A browser may not open the app by script, so the page also offers a link the person taps.
-    assert!(script.contains("Return to Kemlock"));
+    assert!(script.contains("Return to Klavidor"));
     assert!(script.contains("document.createElement('a')"));
     // Asking, the policy and the delivery to an opener are untouched.
     assert!(script.contains("navigator.credentials.get"));

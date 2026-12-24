@@ -1,4 +1,4 @@
-//! Kemlock Server: configuration, wiring and the HTTP server.
+//! Klavidor Server: configuration, wiring and the HTTP server.
 //!
 //! `config` reads the environment and a TOML file; `keys` makes `server.key` and the secrets
 //! sealed under it; `adapters` implements the crypto and platform ports over `kemlock-crypto`;

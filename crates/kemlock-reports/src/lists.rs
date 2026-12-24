@@ -125,7 +125,7 @@ impl Lists {
     fn build(urls: [String; 3], timeout: Duration) -> Result<Lists, String> {
         let http = reqwest::Client::builder()
             .timeout(timeout)
-            .user_agent(concat!("Kemlock-Server/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Klavidor-Server/", env!("CARGO_PKG_VERSION")))
             // No redirects: the address is the one written here, not wherever a source points.
             .redirect(reqwest::redirect::Policy::none())
             .build()

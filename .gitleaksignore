@@ -166,7 +166,7 @@ f5436182314b32938942d9984053066e0d31d4f9:test-vectors/sk2.json:generic-api-key:2
 # zxcvbn's frequency lists, which the strength estimator ranks guesses against: common words, no secret.
 c97949f31158c0a1fb88f8d74646674395e0d66a:web/src/features/reports/strength/strength_data.json:generic-api-key:1
 
-# Made-up passwords in the security reports' shared test vectors and fixtures (Kemlock-core's docs/security-reports.md).
+# Made-up passwords in the security reports' shared test vectors and fixtures (Klavidor-core's docs/security-reports.md).
 479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors.test.ts:generic-api-key:76
 479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/missing_fields.json:generic-api-key:273
 479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/mixed_phase2.json:generic-api-key:109

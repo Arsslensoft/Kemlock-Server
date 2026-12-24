@@ -1,4 +1,4 @@
-// The files an item holds. The body names each one the way the Kemlock app writes an attachment
+// The files an item holds. The body names each one the way the Klavidor app writes an attachment
 // (kemlock-core `NoteAttachment`): `{ id, name, size, type?, key, addedAt, kemlockFile }`, where
 // `key` is the file's own AES-256 key and `kemlockFile` the id of the file on the server. A File
 // item holds one, in `file`; a secure note holds any number, in `attachments`. The server never

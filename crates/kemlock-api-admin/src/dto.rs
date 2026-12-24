@@ -792,7 +792,7 @@ pub struct UpdateRequestRequest {
 
 // ---- push relay ----
 
-/// Where push stands: the Apple push and UnifiedPush the server sends itself, and Kemlock's
+/// Where push stands: the Apple push and UnifiedPush the server sends itself, and Klavidor's
 /// optional relay.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]

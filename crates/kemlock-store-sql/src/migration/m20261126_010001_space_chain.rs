@@ -1,7 +1,7 @@
 //! The space chain's tables (docs/crypto.md, "Space chain"): `space_chain_records`, the append-only
 //! list of a space's signed records; `space_chain_seals` and `space_chain_names`, the boxes and
 //! sealed names the records committed, by `seq`; `space_chain_pending`, changes from outside
-//! Kemlock clients kept for a space's admins to sign; and `space_held_items`, the live items a
+//! Klavidor clients kept for a space's admins to sign; and `space_held_items`, the live items a
 //! key replacement left held.
 //!
 //! Nothing is ever updated or deleted in the first three while the space exists.

@@ -20,7 +20,7 @@ trap cleanup EXIT
 cleanup
 docker network create "$net" >/dev/null
 
-# The stand-in upstream has the name the examples use for Kemlock.
+# The stand-in upstream has the name the examples use for Klavidor.
 docker run -d --name "$net-stub" --network "$net" --network-alias kemlock \
   -v "$here/stub.mjs":/stub.mjs:ro "$node_image" node /stub.mjs >/dev/null
 

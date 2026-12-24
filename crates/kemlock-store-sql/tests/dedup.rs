@@ -175,7 +175,7 @@ async fn any_write_clears_the_tags(store: &SqlStore) {
     let b = tagged(store, owner, 1, &[1]).await;
     assert_eq!(store.groups(owner, 1).await.expect("groups").len(), 1);
 
-    // A new revision with no tags, as the Kemlock API writes one.
+    // A new revision with no tags, as the Klavidor API writes one.
     put(store, draft(a, owner, Some(1), 2)).await;
     assert!(store.groups(owner, 1).await.expect("groups").is_empty());
     assert_eq!(store.waiting(owner, 1).await.expect("waiting"), 1);

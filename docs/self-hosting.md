@@ -1,12 +1,17 @@
-# Self-hosting Kemlock Server
+# Self-hosting Klavidor Server
 
-Kemlock Server is one static binary and one multi-arch image. Only the container and its `/data`
+Klavidor Server is one static binary and one multi-arch image. Only the container and its `/data`
 volume are required. This page installs it on each platform, covers reverse proxies and checks
 what you downloaded.
 
-The image is `ghcr.io/arsslensoft/kemlock-server` (also on docker.io and quay.io when those
+The image is `ghcr.io/arsslensoft/klavidor-server` (also on docker.io and quay.io when those
 mirrors are enabled). It runs as user 65532 on port 8080 with a read-only root filesystem, and
 writes only to `/data`.
+
+Up to 0.4.1 the server was called Kemlock Server and the image was
+`ghcr.io/arsslensoft/kemlock-server`. New releases are still published under that name too, for now,
+with the same digest: move to `klavidor-server` when convenient. Your data and `KEMLOCK_*` settings
+stay as they are.
 
 | Tag | Moves | Use it for |
 |---|---|---|
@@ -57,7 +62,7 @@ and Duo are not supported. Use a YubiKey as a security key (FIDO2) instead.
 
 ### Browser extension sign-in (`KEMLOCK_BROWSER_EXTENSION_IDS`)
 
-Single sign-on for the Kemlock browser extension ends at the extension's own address, which only
+Single sign-on for the Klavidor browser extension ends at the extension's own address, which only
 that extension can read: Chrome, Edge and Opera give it `https://<extension id>.chromiumapp.org/`
 (checked on Opera 142), Firefox `https://<hash>.extensions.allizom.org/`. The server hands a sign-in code to that address only for
 an extension you name, because any other installed extension could otherwise read the code. Set
@@ -78,9 +83,9 @@ also makes a security key or an account passkey for the extension (`mode=create`
 beside `options`, `state` and `redirect`; `prf=0` for a security key): WebAuthn binds a new
 credential to the origin of the page that makes it, so an extension page could not make one for
 this server. The page refuses creation options that name a relying party id other than this
-server's host, and answers only the extension addresses above and the Kemlock app's own callback.
+server's host, and answers only the extension addresses above and the Klavidor app's own callback.
 
-The Kemlock app opens the same page to make a passkey or a security key, in the system's auth
+The Klavidor app opens the same page to make a passkey or a security key, in the system's auth
 session (an `ASWebAuthenticationSession` on iOS, a Custom Tab on Android), with `redirect=kemlock://sso`
 and `mode=create`. That one address is accepted as exact text, with no setting: a different case, a
 path, a query or a fragment on it is refused. The answer goes to it in the query, not the fragment,
@@ -130,7 +135,7 @@ name or a link that opens anything without signing in.
 |---|---|---|
 | `KEMLOCK_SMTP_HOST` | unset | the SMTP server; mail is on only when it is set |
 | `KEMLOCK_SMTP_FROM` | required with the host | the sender address |
-| `KEMLOCK_SMTP_FROM_NAME` | `Kemlock` | the sender's name |
+| `KEMLOCK_SMTP_FROM_NAME` | `Klavidor` | the sender's name |
 | `KEMLOCK_SMTP_SECURITY` | `starttls` | `starttls` (port 587), `force_tls` (port 465) or `off` (port 25, for a relay on your own network) |
 | `KEMLOCK_SMTP_PORT` | by `KEMLOCK_SMTP_SECURITY` | the port, if not the usual one |
 | `KEMLOCK_SMTP_USERNAME`, `KEMLOCK_SMTP_PASSWORD` | unset | the login; set both or neither |
@@ -144,7 +149,7 @@ their devices is never warned, so their contact gets no access by the timer. Set
 emergency access has to work for people who are away from their devices.
 
 A bad value stops the start and names the setting. The admin console shows whether mail is set up.
-The Kemlock API mails from a task of its own, so a slow SMTP server does not hold up a sign-in.
+The Klavidor API mails from a task of its own, so a slow SMTP server does not hold up a sign-in.
 
 ### Open sign-ups tell whether an address has an account (`KEMLOCK_SIGNUPS_ALLOWED`)
 
@@ -168,11 +173,11 @@ If who has an account is private, keep sign-ups closed and invite people.
 
 Off by default. When it is on and the server can send mail (`KEMLOCK_SMTP_HOST` is set), an account made on
 a sign-up is held back until the link mailed to its address is opened: it can't sign in or be used,
-the Kemlock API answers `email-not-confirmed` (403), and single sign-on does not link to it by
+the Klavidor API answers `email-not-confirmed` (403), and single sign-on does not link to it by
 email. The link opens a page with a Confirm button (a mail scanner that fetches the link spends nothing; the button posts the token); it works once and runs out in 24 hours; `POST /kem/v1/accounts/confirm-email/resend`
 (the sign-in screen's "send it again") mails a new one, at most one in five minutes. An account made
 from an invitation (its token was mailed to the address) or as the first admin is not held, and
-accounts that existed before the setting was turned on are confirmed. The hold only counts while the setting is on and mail works: turning it off (or losing `KEMLOCK_SMTP_HOST`) releases every held account. The Kemlock API's
+accounts that existed before the setting was turned on are confirmed. The hold only counts while the setting is on and mail works: turning it off (or losing `KEMLOCK_SMTP_HOST`) releases every held account. The Klavidor API's
 `register/finish` answer then carries `"emailConfirmationRequired": true`; with the setting off it
 is the answer it always was.
 
@@ -189,7 +194,7 @@ person's first sign-in with the provider link to the account that already has th
 vouches for. A new install also asks for a proven domain (`KEMLOCK_SSO_REQUIRE_VERIFIED_DOMAIN`, default
 `true`; the console's "Only accept people whose email domain is verified here"). A server whose settings
 are stored already keeps the values it has. That is the risk to weigh: whoever controls an address at the provider (an open sign-up, an alias, a mail domain the
-provider doesn't check) gets the Kemlock account of that address. Kemlock narrows it:
+provider doesn't check) gets the Klavidor account of that address. Klavidor narrows it:
 
 - the provider's `email_verified` must be true (`KEMLOCK_SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION` accepts a
   token with no such claim only where the domain is proven by DNS in the console);
@@ -224,15 +229,15 @@ and the domain is checked in the console. Accounts that SSO made have no master 
 
 ### Push to phones
 
-The server wakes the Kemlock apps itself, with a push that says only its type: `sync`, or
+The server wakes the Klavidor apps itself, with a push that says only its type: `sync`, or
 `approval` when a new device asks to sign in, so a locked phone can show a notification. It carries
-no email, account id, item or name, and nothing passes through Kemlock. An account with a sign-in
+no email, account id, item or name, and nothing passes through Klavidor. An account with a sign-in
 request among the changes of one second gets one `approval` push and no `sync` beside it. The admin
 console's Push card shows where each stands.
 
 Only the first three sign-in requests an account gets in an hour ring a locked phone and send a
 mail, and any from an address the account approved within that hour. Later ones ring nothing, so that
-someone who knows an email can't keep that phone ringing. They show as soon as Kemlock is opened. On
+someone who knows an email can't keep that phone ringing. They show as soon as Klavidor is opened. On
 Android a request that comes while the notification of another still stands makes no new sound.
 
 **iPhone (Apple push), `KEMLOCK_APNS_*`.** Make a key for the Apple Push Notification service in
@@ -260,7 +265,7 @@ Apple answers `BadDeviceToken` to a token from the wrong environment, so a wrong
 `KEMLOCK_APNS_SANDBOX` fails every push and logs one warning per send. The tokens are kept; fix the
 setting. Only a token Apple calls unregistered (410) is forgotten.
 
-**Android (UnifiedPush).** Kemlock uses no Firebase. A phone with a UnifiedPush distributor (ntfy,
+**Android (UnifiedPush).** Klavidor uses no Firebase. A phone with a UnifiedPush distributor (ntfy,
 Gotify, NextPush and others) registers the endpoint URL the distributor gave it, with the
 endpoint's Web Push keys, and the server posts to it (RFC 8030) a body encrypted for those keys
 (RFC 8291). Only the app can read the type in it, and the distributor sees the same headers and the
@@ -282,7 +287,7 @@ logged), and the next one looks the name up again. An endpoint written as an add
 allowed is forgotten. An account may register at most 20 UnifiedPush endpoints; the 21st is refused
 with a 400.
 
-**Kemlock's hosted relay, optional, `KEMLOCK_PUSH_RELAY*`.** A fallback for iPhones on a server
+**Klavidor's hosted relay, optional, `KEMLOCK_PUSH_RELAY*`.** A fallback for iPhones on a server
 that has no Apple key (`docs/push-relay.md` is its contract). It is off unless you turn it on, and a
 server with an Apple key never uses it. It receives only a device's push token, this server's
 installation id and the nudge. Turn it on or off in the admin console's Push card (or
@@ -366,7 +371,7 @@ accounts: no password would work again. Get those back from a backup.
 ## Docker and Compose
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/arsslensoft/kemlock-server/main/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/arsslensoft/klavidor-server/main/compose.yaml
 mkdir -p kemlock-data && sudo chown 65532:65532 kemlock-data   # the container's user writes here
 $EDITOR compose.yaml                                            # set KEMLOCK_DOMAIN
 docker compose up -d
@@ -451,7 +456,7 @@ the appdata folder.
 
 `deploy/truenas/kemlock-server/` is the app in the apps catalog's layout. Until it is in the
 catalog, add it to a catalog of your own or use Custom App with the image,
-`ghcr.io/arsslensoft/kemlock-server:0.5`, port 8080, a dataset mounted at `/data` that user 568
+`ghcr.io/arsslensoft/klavidor-server:0.5`, port 8080, a dataset mounted at `/data` that user 568
 can write, and `KEMLOCK_DOMAIN` set.
 
 ## Proxmox VE
@@ -459,7 +464,7 @@ can write, and `KEMLOCK_DOMAIN` set.
 On the Proxmox host, as root:
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/arsslensoft/kemlock-server/main/deploy/proxmox/kemlock-lxc.sh)" \
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/arsslensoft/klavidor-server/main/deploy/proxmox/kemlock-lxc.sh)" \
   -- --domain https://vault.example.com
 ```
 
@@ -469,14 +474,20 @@ and its cosign signature against this repository's `release.yml` at the release 
 that is missing or does not verify stops the install. cosign is in no Debian package, so the script
 downloads a pinned cosign release from Sigstore and checks it against that release's checksum file
 (`/usr/local/lib/kemlock` in the container). Update later with `kemlock-lxc.sh --update <ctid>`,
-which checks the same way. The community-scripts version (`deploy/proxmox/`, see its README) does
+which checks the same way. A copy of `kemlock-lxc.sh` saved before 0.5.0 refuses releases after
+0.4.1, because their signature names the renamed repository: download the script again. The
+community-scripts version (`deploy/proxmox/`, see its README) does
 the same check, with the same pinned cosign, on install and on update.
 
 ## Home Assistant
 
-Add `https://github.com/arsslensoft/kemlock-server` under Settings, Add-ons, Add-on Store, Repositories (the
-add-on repository is `deploy/home-assistant/`). Install Kemlock Server, set the `domain` option and
+Add `https://github.com/arsslensoft/klavidor-server` under Settings, Add-ons, Add-on Store, Repositories (the
+add-on repository is `deploy/home-assistant/`). Install Klavidor Server, set the `domain` option and
 start it. Stop the add-on while taking a backup (the add-on sets `backup: cold`).
+
+If you added the repository as `https://github.com/arsslensoft/kemlock-server`, leave that entry as
+it is: GitHub forwards it, and Home Assistant treats an add-on from a different repository address
+as a new add-on, which starts without your data.
 
 The add-on starts as root only to read its options and take ownership of its data, then runs the
 server as an unprivileged user (uid 10001) that owns `/data/kemlock`. On every start it gives any
@@ -533,7 +544,7 @@ There is no `s390x` build: Rust ships no prebuilt standard library for `s390x-un
 ## Reverse proxies
 
 `deploy/proxy/` has examples for Caddy, Traefik, nginx and HAProxy, each tested in CI by opening a
-WebSocket through it. Kemlock serves the API, the web vault and both WebSocket routes,
+WebSocket through it. Klavidor serves the API, the web vault and both WebSocket routes,
 `/notifications/hub` and `/kem/v1/live`, on one port.
 
 | Proxy | What it needs |
@@ -548,17 +559,17 @@ WebSocket through it. Kemlock serves the API, the web vault and both WebSocket r
   without them every client looks like the proxy and shares one budget, so a few slow requests
   from one person can lock everyone out. `KEMLOCK_TRUSTED_PROXIES` takes addresses and blocks of
   them (`10.0.0.1, 10.244.0.0/16, fd00::/8`; `/0` is refused), and when
-  `KEMLOCK_IP_HEADER` is set with no trusted proxy, Kemlock still starts but ignores the header and logs a warning at start . `compose.yaml` trusts `X-Forwarded-For` from
+  `KEMLOCK_IP_HEADER` is set with no trusted proxy, Klavidor still starts but ignores the header and logs a warning at start . `compose.yaml` trusts `X-Forwarded-For` from
   `172.16.0.0/12`, the Docker bridge networks the host's proxy arrives from; the Helm chart does
   the same from the private ranges when the ingress is on (set `ipHeader` and `trustedProxies` to
-  narrow it to your controller). Kemlock reads every line of the header and takes
+  narrow it to your controller). Klavidor reads every line of the header and takes
   the right-most address that is not a trusted proxy; have the outermost proxy drop any
   `X-Forwarded-For` the client sent (the HAProxy example does).
 - Private only. Bind the port to a Tailscale or WireGuard address, or run Tailscale as a sidecar
   with `tailscale serve`, and nothing is open to the internet. A Cloudflare Tunnel needs no open
   port either, but Cloudflare then sees decrypted requests: vault data stays end-to-end encrypted
   and OPAQUE never sends the password.
-- No TLS of its own. Kemlock listens on plain HTTP only and gets no certificate itself, so put one
+- No TLS of its own. Klavidor listens on plain HTTP only and gets no certificate itself, so put one
   of the proxies above, or a tunnel, in front of any address that isn't on a network you trust.
   A `KEMLOCK_DOMAIN` that starts with `http://` and isn't `localhost` or a loopback address makes the
   server log a warning at start-up.
@@ -582,7 +593,7 @@ WebSocket through it. Kemlock serves the API, the web vault and both WebSocket r
   Docker). An HTTP/2 connection is pinged every 30 seconds and dropped when the peer doesn't
   answer within 20, is held to 100 streams and 32 KiB of request headers, and is ended gracefully
   once it has had no request in flight for 125 seconds.
-- IPv6. Kemlock listens dual-stack on `[::]` by default. Rate limits count an IPv6 client by its
+- IPv6. Klavidor listens dual-stack on `[::]` by default. Rate limits count an IPv6 client by its
   /56 (the failed-password limit per account counts by /64), so a host that rotates through the
   /64s of its site shares one count.
 
@@ -638,7 +649,7 @@ holds keys only.
   hear about a problem with your server in the console (Settings, Security) or with
   `KEMLOCK_SECURITY_CONTACT` (an email address, or a `mailto:`, `tel:` or `https:` address)
   and, if you have a PGP key, `KEMLOCK_SECURITY_ENCRYPTION` (an `https:` or `openpgp4fpr:`
-  address). The file always also lists where flaws in Kemlock Server itself are reported, and its
+  address). The file always also lists where flaws in Klavidor Server itself are reported, and its
   `Expires` is always 180 days ahead.
 - Upgrades: migrations run forward at start-up and can't be undone. An older release does not
   start on a database a newer one has migrated, so putting the previous image tag back is not
@@ -661,7 +672,7 @@ The server deletes what has outlived its retention period once a day, on one rep
 
 The trash needs one rule stated plainly: the trash flag and date are inside the item's ciphertext,
 which the server cannot open. It sees a live item, so it **never purges an item's trash**. The
-Kemlock apps empty their own trash on their own schedule; the server only ever sees that as an
+Klavidor apps empty their own trash on their own schedule; the server only ever sees that as an
 ordinary delete. An operator who must delete items on a schedule has to rely on the apps, or on the
 person erasing their account.
 
@@ -672,7 +683,7 @@ hourly file job. Backups age out under the backup setting.
 
 A person who deletes their own account may be given a grace period (the retention setting
 "Deleted accounts", 0 to 30 days; 0 erases at once). While it runs the account is refused at
-sign-in, with an answer that says the account is being deleted (the Kemlock API's
+sign-in, with an answer that says the account is being deleted (the Klavidor API's
 `account-being-deleted` problem, 403), and only
 to someone who proved the password, so a stranger learns nothing. Signing in does not undo the
 deletion. Only an admin can: `POST /admin/v1/users/{id}/cancel-erasure` takes the account off the
@@ -720,14 +731,27 @@ to this repository's release workflow, logged in Rekor. The identity to expect i
 `release.yml` at a version tag, run by GitHub Actions:
 
 ```bash
-cosign verify ghcr.io/arsslensoft/kemlock-server:1.4.2 \
-  --certificate-identity-regexp '^https://github\.com/Arsslensoft/Kemlock-Server/\.github/workflows/release\.yml@refs/tags/v1\.4\.2$' \
+cosign verify ghcr.io/arsslensoft/klavidor-server:1.4.2 \
+  --certificate-identity-regexp '^https://github\.com/Arsslensoft/Klavidor-Server/\.github/workflows/release\.yml@refs/tags/v1\.4\.2$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 Use the exact version in the identity as above, or `v[0-9].*` to accept any release. The
 `edge` and `testing` tags are signed by the same workflow at `@refs/heads/main`. For the FIPS image use the
 `-fips` tag with the same identity.
+
+The identity carries the name the repository had when it signed. Releases up to 0.4.1 were signed
+as `Arsslensoft/Kemlock-Server` and exist under the image's old name only, so for them use
+`kemlock-server` in the image and `Kemlock-Server` in the identity, for the commands below too:
+
+```bash
+cosign verify ghcr.io/arsslensoft/kemlock-server:0.4.1 \
+  --certificate-identity-regexp '^https://github\.com/Arsslensoft/Kemlock-Server/\.github/workflows/release\.yml@refs/tags/v0\.4\.1$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+From 0.5.0 they are signed as `Arsslensoft/Klavidor-Server`, under both image names. If an admission
+policy or a script of yours checks the old identity, change it before you move to 0.5.0.
 
 A release is a version tag on a commit of the default branch (`main`). `release.yml` fails a tag on
 any other commit before it builds anything, but that is only a guard against a slip: a tag on an old
@@ -742,7 +766,7 @@ Binaries, with the bundle that sits beside each file:
 ```bash
 cosign verify-blob kemlock-1.4.2-x86_64-unknown-linux-musl.tar.gz \
   --bundle kemlock-1.4.2-x86_64-unknown-linux-musl.tar.gz.sigstore.json \
-  --certificate-identity-regexp '^https://github\.com/Arsslensoft/Kemlock-Server/\.github/workflows/release\.yml@refs/tags/v1\.4\.2$' \
+  --certificate-identity-regexp '^https://github\.com/Arsslensoft/Klavidor-Server/\.github/workflows/release\.yml@refs/tags/v1\.4\.2$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 sha256sum -c --ignore-missing SHA256SUMS
 ```
@@ -751,8 +775,8 @@ The SBOMs (CycloneDX, for the Rust tree and the web vault's npm tree) are attach
 and to the image as attestations:
 
 ```bash
-cosign verify-attestation --type cyclonedx ghcr.io/arsslensoft/kemlock-server:1.4.2 \
-  --certificate-identity-regexp '^https://github\.com/Arsslensoft/Kemlock-Server/\.github/workflows/release\.yml@refs/tags/v1\.4\.2$' \
+cosign verify-attestation --type cyclonedx ghcr.io/arsslensoft/klavidor-server:1.4.2 \
+  --certificate-identity-regexp '^https://github\.com/Arsslensoft/Klavidor-Server/\.github/workflows/release\.yml@refs/tags/v1\.4\.2$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -760,12 +784,12 @@ SLSA Build L3 provenance for the image and for the files in `SHA256SUMS`, with
 [slsa-verifier](https://github.com/slsa-framework/slsa-verifier):
 
 ```bash
-digest=$(docker buildx imagetools inspect ghcr.io/arsslensoft/kemlock-server:1.4.2 --format '{{json .Manifest}}' | jq -r .digest)
-slsa-verifier verify-image "ghcr.io/arsslensoft/kemlock-server@$digest" \
-  --source-uri github.com/arsslensoft/kemlock-server --source-tag v1.4.2
+digest=$(docker buildx imagetools inspect ghcr.io/arsslensoft/klavidor-server:1.4.2 --format '{{json .Manifest}}' | jq -r .digest)
+slsa-verifier verify-image "ghcr.io/arsslensoft/klavidor-server@$digest" \
+  --source-uri github.com/arsslensoft/klavidor-server --source-tag v1.4.2
 slsa-verifier verify-artifact kemlock-1.4.2-x86_64-unknown-linux-musl.tar.gz \
   --provenance-path multiple.intoto.jsonl \
-  --source-uri github.com/arsslensoft/kemlock-server --source-tag v1.4.2
+  --source-uri github.com/arsslensoft/klavidor-server --source-tag v1.4.2
 ```
 
 ### Rebuild a release

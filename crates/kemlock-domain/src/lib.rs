@@ -1,4 +1,4 @@
-//! Kemlock Server's domain: entities and the rules they keep, with no I/O.
+//! Klavidor Server's domain: entities and the rules they keep, with no I/O.
 //!
 //! Everything here is plain data and pure functions, so use cases in
 //! `kemlock-app` can be tested without a database, a network or a clock.

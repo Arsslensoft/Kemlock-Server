@@ -1071,7 +1071,7 @@ pub trait OpaqueEpochRepo: Send + Sync {
     ) -> impl Future<Output = Result<u64, StoreError>> + Send;
 }
 
-/// What a Kemlock API access token says. Lives 10 minutes and is bound to a DPoP key.
+/// What a Klavidor API access token says. Lives 10 minutes and is bound to a DPoP key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccessClaims {
     pub user: UserId,
@@ -1116,7 +1116,7 @@ pub enum TwoFactorMethod {
 }
 
 impl TwoFactorMethod {
-    /// The name the Kemlock API and the store use.
+    /// The name the Klavidor API and the store use.
     pub fn as_str(self) -> &'static str {
         match self {
             TwoFactorMethod::Totp => "totp",

@@ -1,11 +1,11 @@
-# Kemlock crypto formats, version 1
+# Klavidor crypto formats, version 1
 
-This file fixes the bytes every Kemlock client and the server agree on. `kemlock-crypto` implements
+This file fixes the bytes every Klavidor client and the server agree on. `kemlock-crypto` implements
 it, and `test-vectors/` (CC0) pins each format with generated vectors. The Flutter app copies those
 vectors and holds its Dart code to them; it never links this AGPL code. Change a format here only
 with a new version label: released bytes never change.
 
-The design behind it is "Kemlock Server: design and architecture", End-to-end encryption, and its
+The design behind it is "Klavidor Server: design and architecture", End-to-end encryption, and its
 Decisions table.
 
 ## Conventions
@@ -65,7 +65,7 @@ inputs.
 ## Account keys
 
 - **Root key**: 64 random bytes, the one key an account's other keys come from.
-- **Kemlock user key**: `HKDF(ikm = root, salt = absent, info = "kemlock/v1/user", L = 32)`.
+- **Klavidor user key**: `HKDF(ikm = root, salt = absent, info = "kemlock/v1/user", L = 32)`.
 - **Child keys** of the user key (or of a space key), each with its own label:
   `HKDF(ikm = user key, salt = absent, info = label, L = 32)`.
 
@@ -266,7 +266,7 @@ into 3 pieces, any 2 of which rebuild it, and the root key is wrapped under the 
 and the wrap happen inside the key worker (`kemlock-wasm`); the page shows the pieces once and never
 holds the root key.
 
-The pieces are the Kemlock app's, byte for byte (`recovery_shares.dart`, `shamir.dart`):
+The pieces are the Klavidor app's, byte for byte (`recovery_shares.dart`, `shamir.dart`):
 
 ```
 piece = "BMCKIT1-" ‖ kit id ‖ "-" ‖ needed ‖ made ‖ index ‖ "-" ‖ share ‖ "-" ‖ check
@@ -335,7 +335,7 @@ nonce, root key, that aad)`, with the AES-GCM output as `nonce(12) ‖ ciphertex
 `aad` as given above. The web vault keeps that key in IndexedDB as a key object, in the crypto
 worker, which is also the only place the root key is ever in JavaScript for this copy.
 
-The Kemlock browser extension's copy (`0x04`, protection `browser`) has the same layout as
+The Klavidor browser extension's copy (`0x04`, protection `browser`) has the same layout as
 WebCrypto's, with `0x04` as the platform byte, so the
 web vault never opens the extension's copy and the extension never opens the web vault's. Its
 wrapping key is a non-extractable key kept in the extension's IndexedDB, which pages and content
@@ -677,7 +677,7 @@ deletion carries no sealed value and is not checked.
 opens the vault with the new keys can finish the spaces: it opens `sealedPreviousPrivateKeys` with
 `R′`'s user key (`aad` with `u32be(previous version)`).
 
-**What a client must do** (the Kemlock app, the browser extension and any other):
+**What a client must do** (the Klavidor app, the browser extension and any other):
 
 - Offer rotation only to an unlocked account; say that it signs every
   other device out and needs each passkey's use and each emergency contact's current bundle; ask
@@ -729,7 +729,7 @@ the previous private keys sealed under `R′` at `N`.
   4. the ciphertext is `ct_m (1568) ‖ ct_x (32)`, 1600 bytes.
 
   This is X-Wing's construction (draft-connolly-cfrg-xwing-kem) over ML-KEM-1024, with one
-  deliberate difference: Kemlock's label comes **first**, as a domain-separation prefix, where
+  deliberate difference: Klavidor's label comes **first**, as a domain-separation prefix, where
   X-Wing's later drafts put their label last. The order is part of the format; don't "fix" it.
   `ct_m` stays out of the hash because ML-KEM's implicit rejection already binds it.
 - Decapsulation recomputes `ss` the same way, and also refuses an all-zero `ss_x`. It never reports
@@ -811,7 +811,7 @@ phrase = the five words, lower case, joined by single spaces
   afterwards means a forged bundle cannot have been made to agree in the groups asked. A mismatch,
   or no answer, locks the vault and ends the session. A server that forged the bundle too is caught
   only by this comparison.
-- **What the approving device shows.** Every client that can approve (the Kemlock app, the browser
+- **What the approving device shows.** Every client that can approve (the Klavidor app, the browser
   extension, the web vault) shows the fingerprint of its own account's bundle, worked out from its own
   unlocked keys and never taken from the server, on a screen of its own that is reachable at any
   time: at least on its devices screen, whether or not a request is pending, and not only inside the
@@ -840,7 +840,7 @@ for several keys, one of them with a group that wraps the list.
 ### Ed25519 verification rule
 
 Every implementation of `sig1` (the server on aws-lc-rs or RustCrypto, the web vault in
-WebAssembly, the Kemlock app, the browser extension) must verify the Ed25519 half by this one rule,
+WebAssembly, the Klavidor app, the browser extension) must verify the Ed25519 half by this one rule,
 so that a record the server accepts is a record every client accepts. It is RFC 8032's check without
 the cofactor, plus the checks that make it strict. With `p = 2^255 - 19` and `L` the order of the
 base point, `Ed25519.Verify(A, m', R ‖ S)` passes only when all of these hold:
@@ -1159,10 +1159,10 @@ item_key   = AES-256-GCM(wrap key, nonce, item key, wrap aad)
 
 ## Item bodies
 
-The item JSON sealed in `ciphertext` is a body whose members depend on the kind. The Kemlock app
+The item JSON sealed in `ciphertext` is a body whose members depend on the kind. The Klavidor app
 writes most of them (`kemlock-core`, one JSON object for each entry), and the web vault writes the
-same keys. The members below are the **additions** of Kemlock Server's web vault. They follow these
-rules, so the Kemlock app and every older client keep working:
+same keys. The members below are the **additions** of Klavidor Server's web vault. They follow these
+rules, so the Klavidor app and every older client keep working:
 
 - Every member here is **optional**. A body that has none of them is exactly the body an earlier
   version wrote: an item the web vault doesn't edit is never rewritten, and one it edits gains a
@@ -1191,7 +1191,7 @@ An item the web vault imported holds `importedFrom`, 32 hexadecimal characters w
 bytes of the file, the format it was read as and the entry. An import skips an entry whose value an
 item of the same owner already has, in the Trash or not, so an import that stopped half-way can be
 run again. A client keeps it as it keeps every member it doesn't read. An export to
-another app's format leaves it out; a Kemlock export keeps it, as it keeps every member.
+another app's format leaves it out; a Klavidor export keeps it, as it keeps every member.
 
 ### `fields`: custom fields
 
@@ -1223,7 +1223,7 @@ A login's websites are written three ways in step, so an older client reads the 
 - `urls`: the addresses, in order, without the regular expressions (the web vault's own key, always
   written, `[]` for none).
 - `websites`: the hosts the websites fill on, each once, without the regular expressions and the
-  Never rule (the key the Kemlock app reads on a login and on a code).
+  Never rule (the key the Klavidor app reads on a login and on a code).
 
 A login written before `uris` has `urls` alone, and every address in it is on the default rule.
 
@@ -1250,7 +1250,7 @@ doesn't know the kind lists it as an item of an unknown kind and keeps its body.
 ### Attachments
 
 A file is stored as a `KMA1` file (see "Files" under "Sends") under **its own random 256-bit key**,
-which the body holds, so the server holds only ciphertext. The body names it the way the Kemlock
+which the body holds, so the server holds only ciphertext. The body names it the way the Klavidor
 app names an attachment (`kemlock-core` `NoteAttachment`):
 
 | member | meaning |
@@ -1305,7 +1305,7 @@ A contact is a person, with an optional OpenPGP public key:
 ```
 
 `company`, `email`, `phone` and `address` (free text, with line breaks) are additions. `public` is
-the binary transferable public key in base64, as the Kemlock app writes it; a contact with no key
+the binary transferable public key in base64, as the Klavidor app writes it; a contact with no key
 has no `public` and `source` is `manual`. An app that expects a key reads `public` as empty for such
 a contact.
 
@@ -1382,7 +1382,7 @@ per route in the server's OpenAPI spec (`/kem/v1/openapi.json`); for registratio
 
 ## Legacy ids
 
-The server keys items and spaces by UUID, but the Kemlock app holds older ids it can't change,
+The server keys items and spaces by UUID, but the Klavidor app holds older ids it can't change,
 because sync pairs copies of an entry across WebDAV and the server by them: 0.1.0
 entries such as `acc-1`, 16-hex entry ids such as `3f2c9a71e4b0d856`, and space ids of 1 to 64
 characters of `[A-Za-z0-9_-]`. A client maps any id that isn't a hyphenated lower-case UUID to a
@@ -1677,7 +1677,7 @@ A client takes a manifest in this order:
 3. a former-signed list is refused (*former signer*) by a client that holds none when keys have been
    replaced since and any item of the space it reads is under one of the newer keys: a list made with
    an old key can't have been made for those. The client says who can fix it: any member who can
-   edit opens Kemlock and syncs a change.
+   edit opens Klavidor and syncs a change.
 
 A blank entry names an item at a revision and vouches for no copy of it. A served revision below it
 is rolled back and an item not served at all is missing, as for any entry; a copy at its revision or
@@ -1710,12 +1710,12 @@ takes a former member's, and only as former-signed.
 
 ### The signed-only flag
 
-An older Kemlock client and the import tools can't sign. So the server keeps,
+An older Klavidor client and the import tools can't sign. So the server keeps,
 per owner, a flag **signed-only**:
 
 - it is set only when the owner asks: `PUT /kem/v1/owners/{owner}/signed-writes` (`204`), by the
   account for its own vault, or by an owner or admin of a space for that space. A signed write does
-  not set it, because the Kemlock app doesn't sign yet and one device that does must not lock out
+  not set it, because the Klavidor app doesn't sign yet and one device that does must not lock out
   the others. The same people clear it with `DELETE` on the same path, which asks for the password
   again (the OPAQUE messages of a fresh login, and a fresh proof beside them when a second step is
   on), as erasing the account does, because clearing it lets a stolen session write what the
@@ -2868,7 +2868,7 @@ The server refuses a record unless all of these hold:
      copy and their client doesn't stop at a missing item. It is not served to anyone who isn't a
      confirmed member. A member who joins later receives the held items, as "Sync cursor" says.
 
-### Changes from outside Kemlock clients
+### Changes from outside Klavidor clients
 
 The server's SSO group sync and a server admin's change of a space's owner in the admin console
 change members and groups without anyone's signing key, which S2 forbids on a space with a chain. The server setting
@@ -3140,7 +3140,7 @@ sealedKey = u32be(key version) ‖ AES-256-GCM(owner's "kemlock/v1/item-wrap" ch
 
 ### Files
 
-A file Send's bytes are one `KMA1` file, the format the Kemlock app writes attachments in, under the
+A file Send's bytes are one `KMA1` file, the format the Klavidor app writes attachments in, under the
 payload key:
 
 ```
@@ -3246,11 +3246,11 @@ The server's OPAQUE setup (OPRF seed and server key pair) is sealed with `server
 
 ## Password-protected exports
 
-Kemlock writes a vault out as a password-protected JSON export in the file format Bitwarden uses
+Klavidor writes a vault out as a password-protected JSON export in the file format Bitwarden uses
 (`kemlock-import`'s `bitwarden_export`; the web vault runs it in the browser as WebAssembly), so
-the file reads back into Kemlock and into other password managers that read that format. It is
-a file format, not a Kemlock one, and the server never sees it; it is written down here because a
-Kemlock client must write and read it byte for byte. Two variants exist: `bitwarden-json`, which is exactly Bitwarden's file, and
+the file reads back into Klavidor and into other password managers that read that format. It is
+a file format, not a Klavidor one, and the server never sees it; it is written down here because a
+Klavidor client must write and read it byte for byte. Two variants exist: `bitwarden-json`, which is exactly Bitwarden's file, and
 `kemlock-json`, which is the same file with one more member, `kemlock`, inside the encrypted data.
 
 ### The file
@@ -3274,7 +3274,7 @@ Two-space indented JSON, members in this order:
 - `kdfType` is 0 for PBKDF2-HMAC-SHA256 and 1 for Argon2id. A PBKDF2 file has no `kdfMemory` and no
   `kdfParallelism`. `kdfMemory` is in MiB.
 - **Defaults of a new export**: Argon2id, 3 passes (`kdfIterations`), 64 MiB, 4 lanes: the
-  parameters of a Kemlock master key (above). A writer and a reader both hold the cost to
+  parameters of a Klavidor master key (above). A writer and a reader both hold the cost to
   Bitwarden's import bounds: PBKDF2 5,000 to 2,000,000 rounds; Argon2id 2 to 10 passes, 16 MiB to
   1 GiB, 1 to 16 lanes. A file outside them is refused before any work, so what is written can
   always be read back.
@@ -3315,7 +3315,7 @@ One JSON object, two-space indented, members in this order:
 ```
 
 - `folders` and `items` are Bitwarden's individual-vault JSON, each item's members in the order
-  Bitwarden's exporters print them, so a Bitwarden client reads it unchanged. A Kemlock item maps to
+  Bitwarden's exporters print them, so a Bitwarden client reads it unchanged. A Klavidor item maps to
   Bitwarden `type` 1 (login), 2 (secure note), 3 (card), 4 (identity) or 5 (SSH key); an item
   kind Bitwarden has no type for becomes a secure note, and a member Bitwarden has no place for
   becomes a custom field. A one-time-password item of a login that has no code of its own becomes
@@ -3328,8 +3328,8 @@ One JSON object, two-space indented, members in this order:
   same.
 - `kemlock` is present in the `kemlock-json` variant only, and Bitwarden ignores it. `version` is 1;
   `items` lists every item of the export, of every kind and in the vault's order, each as
-  `{ "id", "kind", "data" }` with `data` the item's plaintext JSON object exactly as Kemlock stores
-  it. Kemlock's own reader (`kemlock-import`) reads this member when `version` is 1 and `items`
+  `{ "id", "kind", "data" }` with `data` the item's plaintext JSON object exactly as Klavidor stores
+  it. Klavidor's own reader (`kemlock-import`) reads this member when `version` is 1 and `items`
   holds anything, and then nothing of the Bitwarden part: restoring an export gives every item back
   as it was, under new ids. The export holds no file bytes, so attachments and File items' files
   are not restored.

@@ -551,7 +551,7 @@ impl MigrationTrait for Migration {
         // Changes that came from the Bitwarden routes stay queued for an Admin's app to sign, as
         // changes a server admin asked for.
         retag_pending_changes(manager).await?;
-        // File Sends whose bytes Kemlock does not check (the `opaque` layout only Bitwarden apps
+        // File Sends whose bytes Klavidor does not check (the `opaque` layout only Bitwarden apps
         // wrote). The files they named are orphans, like the others above.
         delete_where(manager, "sends", "file_format", "opaque").await?;
         clean_settings(manager).await?;

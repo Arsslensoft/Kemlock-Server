@@ -3,7 +3,7 @@
 # Copyright (c) 2021-2026 community-scripts ORG
 # Author: Arsslensoft
 # License: MIT | https://github.com/community-scripts/ProxmoxVE/raw/main/LICENSE
-# Source: https://github.com/Arsslensoft/Kemlock-Server
+# Source: https://github.com/Arsslensoft/Klavidor-Server
 
 source /dev/stdin <<<"$FUNCTIONS_FILE_PATH"
 color
@@ -13,7 +13,7 @@ setting_up_container
 network_check
 update_os
 
-REPO="Arsslensoft/Kemlock-Server"
+REPO="Arsslensoft/Klavidor-Server"
 APP_DIR="/opt/kemlock-server"
 
 # The address clients will use. First-run setup works only over HTTPS (or from localhost), so
@@ -44,9 +44,9 @@ container_ip() {
 write_fetch_helper() {
   cat <<'EOT' >/usr/local/bin/kemlock-fetch-release
 #!/bin/sh
-# Usage: kemlock-fetch-release STAGE_DIR   (prints the version; Kemlock Server's release verifier)
+# Usage: kemlock-fetch-release STAGE_DIR   (prints the version; Klavidor Server's release verifier)
 set -eu
-REPO="Arsslensoft/Kemlock-Server"
+REPO="Arsslensoft/Klavidor-Server"
 # The cosign that checks the release signature. Keep it at a release of the cosign major the
 # release workflow signs with (sigstore/cosign-installer in .github/workflows/release.yml).
 COSIGN_VERSION="v3.0.2"
@@ -67,7 +67,7 @@ aarch64 | arm64)
   cosign_arch="arm64"
   ;;
 *)
-  echo "no Kemlock Server release binary for $(uname -m)" >&2
+  echo "no Klavidor Server release binary for $(uname -m)" >&2
   exit 1
   ;;
 esac
@@ -128,11 +128,16 @@ if [ ! -x "$cosign" ] || [ "$(sha256sum "$cosign" | awk '{print $1}')" != "$cosi
 fi
 # The signature: the archive must be signed by this repository's release workflow at this tag (a
 # short-lived Fulcio certificate, logged in Rekor). No bundle, or one that does not verify, stops
-# the install or update.
+# the install or update. The certificate has the name the repository had when it signed: releases
+# up to 0.4.1 were signed as Arsslensoft/Kemlock-Server, later ones as Arsslensoft/Klavidor-Server.
+case "$version" in
+0.[0-3].* | 0.4.[01]) cert_repo="Arsslensoft/Kemlock-Server" ;;
+*) cert_repo="Arsslensoft/Klavidor-Server" ;;
+esac
 curl -fsSL -o "${tmp}/${asset}.sigstore.json" "${base}/${asset}.sigstore.json"
 if ! "$cosign" verify-blob "${tmp}/${asset}" \
   --bundle "${tmp}/${asset}.sigstore.json" \
-  --certificate-identity "https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${tag}" \
+  --certificate-identity "https://github.com/${cert_repo}/.github/workflows/release.yml@refs/tags/${tag}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null; then
   echo "the cosign signature of ${asset} does not verify, or cosign could not fetch Sigstore's trusted root: the container must reach https://tuf-repo-cdn.sigstore.dev (deploy/proxmox/README.md)" >&2
   exit 1
@@ -148,16 +153,16 @@ EOT
 install_release() {
   local stage version f
   write_fetch_helper
-  msg_info "Downloading Kemlock Server"
+  msg_info "Downloading Klavidor Server"
   stage="$(mktemp -d)"
   if ! version="$(/usr/local/bin/kemlock-fetch-release "$stage")"; then
     rm -rf "$stage"
-    msg_error "Could not download and verify Kemlock Server"
+    msg_error "Could not download and verify Klavidor Server"
     exit 1
   fi
-  msg_ok "Downloaded Kemlock Server ${version} (SHA-256 and cosign signature checked)"
+  msg_ok "Downloaded Klavidor Server ${version} (SHA-256 and cosign signature checked)"
 
-  msg_info "Installing Kemlock Server"
+  msg_info "Installing Klavidor Server"
   install -d -m 0755 "${APP_DIR}/bin"
   install -m 0755 "${stage}/kemlock-server" "${APP_DIR}/bin/kemlock-server"
   install -m 0755 "${stage}/kemlock-cli" "${APP_DIR}/bin/kemlock-cli"
@@ -168,14 +173,14 @@ install_release() {
   rm -rf "$stage"
   # check_for_gh_release in the update script compares against this file.
   echo "$version" >"$HOME/.kemlock-server"
-  msg_ok "Installed Kemlock Server ${version}"
+  msg_ok "Installed Klavidor Server ${version}"
 }
 
 # Settings are read as crates/kemlock-server/src/config.rs describes. The server listens on
 # loopback only; Caddy is the HTTPS front, and the one address trusted to name the client.
 configure_server() {
   local ip="$1"
-  msg_info "Configuring Kemlock Server"
+  msg_info "Configuring Klavidor Server"
   mkdir -p "${APP_DIR}/data"
   cat <<EOT >"${APP_DIR}/.env"
 KEMLOCK_DOMAIN=https://${ip}:8443
@@ -190,7 +195,7 @@ EOT
   chmod 0700 "${APP_DIR}/data"
   chown root:kemlock "${APP_DIR}/.env"
   chmod 0640 "${APP_DIR}/.env"
-  msg_ok "Configured Kemlock Server"
+  msg_ok "Configured Klavidor Server"
 }
 
 # The server speaks plain HTTP, so Caddy terminates TLS on :8443
@@ -226,7 +231,7 @@ print_setup_code() {
   if [ -n "$code" ]; then
     echo -e "${INFO}${YW}The one-time setup code (the setup page asks for it):${CL} ${BGN}${code}${CL}"
   else
-    echo -e "${INFO}${YW}Kemlock Server didn't print a setup code within 30 seconds; read it from its log:${CL}"
+    echo -e "${INFO}${YW}Klavidor Server didn't print a setup code within 30 seconds; read it from its log:${CL}"
   fi
   echo -e "${TAB}${YW}A restart makes a new code until the first admin exists. Read the current one with:${CL}"
   echo -e "${TAB}${BGN}${log_cmd} | grep -i 'setup code' | tail -n 1${CL}"
@@ -255,8 +260,8 @@ setup_deb_based() {
   msg_info "Creating Service"
   cat <<EOT >/etc/systemd/system/kemlock-server.service
 [Unit]
-Description=Kemlock Server
-Documentation=https://github.com/Arsslensoft/Kemlock-Server/blob/main/docs/self-hosting.md
+Description=Klavidor Server
+Documentation=https://github.com/Arsslensoft/Klavidor-Server/blob/main/docs/self-hosting.md
 Wants=network-online.target
 After=network-online.target
 
@@ -332,8 +337,8 @@ setup_alpine() {
   cat <<'EOT' >/etc/init.d/kemlock-server
 #!/sbin/openrc-run
 
-name="Kemlock Server"
-description="Kemlock Server, a self-hosted password manager"
+name="Klavidor Server"
+description="Klavidor Server, a self-hosted password manager"
 command="/opt/kemlock-server/bin/kemlock-server"
 command_user="kemlock:kemlock"
 command_background=true

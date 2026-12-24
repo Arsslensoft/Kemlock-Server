@@ -94,7 +94,7 @@ impl KdfParams {
             && self.salt.len() == Self::SALT_LEN
     }
 
-    /// Whether these are exactly the settings of a new Kemlock-only account: the defaults and a
+    /// Whether these are exactly the settings of a new Klavidor-only account: the defaults and a
     /// 16-byte salt. Registration requires them. Prelogin answers an unknown email with these
     /// same defaults, so any other value would prove the account exists.
     pub fn is_account_default(&self) -> bool {

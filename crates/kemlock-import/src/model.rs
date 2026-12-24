@@ -1,6 +1,6 @@
 //! The neutral batch every parser returns.
 //!
-//! It is what the web vault shows in its preview and what the client turns into Kemlock items:
+//! It is what the web vault shows in its preview and what the client turns into Klavidor items:
 //! logins, codes, notes, cards, identities, keys and files, in folders nested as in the source,
 //! plus the shared vaults the export named and each entry that was left out, with its reason. It
 //! carries plaintext secrets, so a caller holds it only as long as the import runs.
@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The COSE number of ES256, the only passkey algorithm Kemlock keeps today.
+/// The COSE number of ES256, the only passkey algorithm Klavidor keeps today.
 pub const COSE_ES256: i32 = -7;
 
 /// An export format this crate reads.
@@ -515,9 +515,9 @@ pub struct ImportFile {
 pub enum SkipReason {
     /// In the trash.
     Trashed,
-    /// A kind of item Kemlock doesn't have (the detail names it).
+    /// A kind of item Klavidor doesn't have (the detail names it).
     UnsupportedKind,
-    /// A passkey whose algorithm Kemlock doesn't keep.
+    /// A passkey whose algorithm Klavidor doesn't keep.
     UnsupportedPasskey,
     /// A passkey or key that is damaged or missing what it needs.
     BadKey,
@@ -548,7 +548,7 @@ pub struct Skipped {
     pub count: usize,
 }
 
-/// An item of a Kemlock export, as the vault stored it.
+/// An item of a Klavidor export, as the vault stored it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KemlockItem {
     /// The id it had, which other items of the export may name.
@@ -584,7 +584,7 @@ pub struct ImportBatch {
     pub files: Vec<ImportFile>,
     /// Entries left out.
     pub skipped: Vec<Skipped>,
-    /// The items of a Kemlock export, whole. When there are any, the lists above but `skipped`
+    /// The items of a Klavidor export, whole. When there are any, the lists above but `skipped`
     /// are empty: the Bitwarden part of the file says the same with less.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kemlock: Vec<KemlockItem>,
@@ -609,7 +609,7 @@ impl ImportBatch {
         }
     }
 
-    /// Logins, codes, notes, cards, identities, keys and Kemlock items together.
+    /// Logins, codes, notes, cards, identities, keys and Klavidor items together.
     pub fn entry_count(&self) -> usize {
         self.logins.len()
             + self.codes.len()

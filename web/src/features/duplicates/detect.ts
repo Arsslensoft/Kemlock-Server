@@ -167,7 +167,7 @@ export function tagsOf(item: VaultItem, facts?: DerivedFacts): Tag[] {
       if (email !== '' || phone !== '') {
         tags.push({ name: 'contact', input: canonicalInput('contact', [email, phone]) });
       }
-      // A contact that holds a PGP key is told by the key too, as the Kemlock app does.
+      // A contact that holds a PGP key is told by the key too, as the Klavidor app does.
       const fingerprint = text(data, 'public') === '' ? '' : normaliseFingerprint(fingerprintOf(item, facts));
       if (fingerprint !== '') tags.push({ name: 'key', input: canonicalInput('key', [fingerprint]) });
       break;

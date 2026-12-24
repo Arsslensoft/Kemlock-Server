@@ -1,4 +1,4 @@
-//! What the admin routes need beyond the Kemlock API's own state: the admin repositories, the
+//! What the admin routes need beyond the Klavidor API's own state: the admin repositories, the
 //! space and SSO stores, DNS, mail and the environment, wired once by the server.
 
 use kemlock_api_kem::{Api, Crypto, Store};
@@ -29,7 +29,7 @@ pub struct AdminRuntime<R, Sp, So, D, M> {
     /// The passkey step-up, when the server has a WebAuthn relying party. Without it the passkey
     /// routes answer that they are not set up.
     pub passkeys: Option<Arc<dyn PasskeyStepper>>,
-    /// Kemlock's push relay, when the server has one to turn on and off (see
+    /// Klavidor's push relay, when the server has one to turn on and off (see
     /// [`AdminRuntime::with_push_relay`]).
     pub push_relay: Option<Arc<dyn PushRelayControl>>,
     /// What deletes an account for an admin: privacy's whole erasure (see
@@ -80,7 +80,7 @@ impl<R, Sp, So, D, M> AdminRuntime<R, Sp, So, D, M> {
         self
     }
 
-    /// Lets the console turn Kemlock's push relay on and off and show where it stands
+    /// Lets the console turn Klavidor's push relay on and off and show where it stands
     /// (`/admin/v1/push-relay`). Without it those routes answer 409.
     #[must_use]
     pub fn with_push_relay(mut self, relay: Arc<dyn PushRelayControl>) -> Self {
@@ -114,7 +114,7 @@ impl<R, Sp, So, D, M> std::fmt::Debug for AdminRuntime<R, Sp, So, D, M> {
     }
 }
 
-/// The router's state: the Kemlock API's and the admin runtime.
+/// The router's state: the Klavidor API's and the admin runtime.
 pub(crate) struct Env<S, P, K, R, Sp, So, D, M> {
     pub(crate) api: Api<S, P, K>,
     pub(crate) rt: Arc<AdminRuntime<R, Sp, So, D, M>>,

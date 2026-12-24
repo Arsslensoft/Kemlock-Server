@@ -141,7 +141,7 @@ impl SmtpConfig {
             username,
             password,
             from,
-            from_name: non_empty("KEMLOCK_SMTP_FROM_NAME").unwrap_or_else(|| "Kemlock".to_owned()),
+            from_name: non_empty("KEMLOCK_SMTP_FROM_NAME").unwrap_or_else(|| "Klavidor".to_owned()),
             timeout,
             accept_invalid_certs: parse_flag("KEMLOCK_SMTP_ACCEPT_INVALID_CERTS")?,
             accept_invalid_hostnames: parse_flag("KEMLOCK_SMTP_ACCEPT_INVALID_HOSTNAMES")?,
@@ -266,7 +266,7 @@ mod tests {
         .expect("on");
         assert_eq!(config.port, 587);
         assert_eq!(config.security, SmtpSecurity::StartTls);
-        assert_eq!(config.from_name, "Kemlock");
+        assert_eq!(config.from_name, "Klavidor");
         assert_eq!(config.timeout, Duration::from_secs(15));
         assert!(!config.accept_invalid_certs);
         assert_eq!(config.username, None);
@@ -404,7 +404,7 @@ mod tests {
             username: None,
             password: None,
             from: "vault@example.com".to_owned(),
-            from_name: "Kemlock".to_owned(),
+            from_name: "Klavidor".to_owned(),
             timeout: Duration::from_secs(10),
             accept_invalid_certs: false,
             accept_invalid_hostnames: false,
@@ -413,7 +413,7 @@ mod tests {
         mailer
             .send(Mail {
                 to: "ada@example.com".to_owned(),
-                subject: "Your Kemlock sign-in code".to_owned(),
+                subject: "Your Klavidor sign-in code".to_owned(),
                 text: "Your sign-in code is 123456".to_owned(),
                 html: "<p>Your sign-in code is 123456</p>".to_owned(),
             })
@@ -423,7 +423,7 @@ mod tests {
         assert!(seen.contains("MAIL FROM:<vault@example.com>"), "{seen}");
         assert!(seen.contains("RCPT TO:<ada@example.com>"), "{seen}");
         assert!(
-            seen.contains("DATA Subject: Your Kemlock sign-in code"),
+            seen.contains("DATA Subject: Your Klavidor sign-in code"),
             "{seen}"
         );
         assert!(seen.contains("multipart/alternative"), "{seen}");
@@ -445,7 +445,7 @@ mod tests {
             username: None,
             password: None,
             from: "vault@example.com".to_owned(),
-            from_name: "Kemlock".to_owned(),
+            from_name: "Klavidor".to_owned(),
             timeout: Duration::from_secs(2),
             accept_invalid_certs: false,
             accept_invalid_hostnames: false,
@@ -471,7 +471,7 @@ mod tests {
             username: None,
             password: None,
             from: "vault@example.com".to_owned(),
-            from_name: "Kemlock".to_owned(),
+            from_name: "Klavidor".to_owned(),
             timeout: Duration::from_secs(1),
             accept_invalid_certs: false,
             accept_invalid_hostnames: false,

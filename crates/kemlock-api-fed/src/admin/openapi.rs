@@ -592,7 +592,7 @@ doc!(
 #[derive(OpenApi)]
 #[openapi(
     info(
-        title = "Kemlock Server federation admin API",
+        title = "Klavidor Server federation admin API",
         description = "The admin routes of federation the web vault's screens use beyond the \
                        first version: the vaults that may be federated, reaching peers and \
                        comparing hash trees now, a peer's keys and descriptor, this server's own \

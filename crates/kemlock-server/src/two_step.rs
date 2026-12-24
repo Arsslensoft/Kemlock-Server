@@ -89,7 +89,7 @@ impl std::fmt::Debug for TwoStepWiring {
 }
 
 impl TwoStepWiring {
-    /// For the Kemlock API's routes.
+    /// For the Klavidor API's routes.
     pub fn runtime(&self, store: SqlStore) -> TwoStepRuntime<SqlStore> {
         TwoStepRuntime {
             challenges: store,

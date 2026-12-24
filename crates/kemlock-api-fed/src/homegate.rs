@@ -1,4 +1,4 @@
-//! The fence at the Kemlock API: what only a federated space's home may change.
+//! The fence at the Klavidor API: what only a federated space's home may change.
 //!
 //! Members, roles, policies, groups, collections, grants and key replacement are home-only writes
 //! (`docs/federation.md`, "Home epochs, promotion and the fence"). [`home_gate`] is a middleware for
@@ -231,7 +231,7 @@ fn refusal(home: ServerId, address: Option<String>, read: bool) -> Response {
     response
 }
 
-/// The middleware. Layer it on the router that serves the Kemlock API with
+/// The middleware. Layer it on the router that serves the Klavidor API with
 /// `axum::middleware::from_fn_with_state(gate, home_gate::<S>)`.
 pub async fn home_gate<S: FedStore + 'static>(
     State(gate): State<HomeGate<S>>,

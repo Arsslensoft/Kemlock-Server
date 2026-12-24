@@ -1,4 +1,4 @@
-//! Kemlock Server: configuration, wiring and the HTTP server.
+//! Klavidor Server: configuration, wiring and the HTTP server.
 //!
 //! `kemlock-server healthcheck` asks the running server's `/alive` and exits 0 or 1: the image's
 //! `HEALTHCHECK`, so the image needs no second binary. Any other argument is refused.

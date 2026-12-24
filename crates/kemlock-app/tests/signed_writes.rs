@@ -47,7 +47,7 @@ async fn a_signed_write_does_not_make_an_owner_signed_only() {
         .await
         .expect("a signed one is too");
     assert!(signed_write.signature.is_some());
-    // The Kemlock app does not sign yet: one device that does must not lock the others out.
+    // The Klavidor app does not sign yet: one device that does must not lock the others out.
     world
         .put_item()
         .execute(&who, write(user, id, Some(2), 3))

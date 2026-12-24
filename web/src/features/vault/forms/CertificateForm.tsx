@@ -1,5 +1,5 @@
 // A certificate: a PEM `CERTIFICATE` block, with its PKCS#8 private key when it has one. The
-// vault holds it as a key entry that carries a `certificate` (the PEM text), the shape the Kemlock
+// vault holds it as a key entry that carries a `certificate` (the PEM text), the shape the Klavidor
 // app's sync reads as the `certificate` kind.
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useEffect, useMemo } from 'react';

@@ -1,7 +1,7 @@
 //! Moves "Require single sign-on" of Bitwarden organizations into `space_policy_settings`.
 //!
 //! The Bitwarden API used to keep the policy of type 4 only as a document in `bw_docs`, and the
-//! Kemlock sign-in checks read only `space_policy_settings`, so a member bound on one side signed in
+//! Klavidor sign-in checks read only `space_policy_settings`, so a member bound on one side signed in
 //! through the other. The Bitwarden API now writes and reads the table, which is the one place the
 //! setting lives. Every organization whose type 4 document says `enabled` gets Require SSO turned on
 //! in the table: a space with no row gets one with every other policy off, and a space that has one

@@ -16,7 +16,7 @@
 //! log (filters, pages, CSV, addresses cut to /24 or /48); the account report (accounts without
 //! two-step sign-in or a Recovery Kit, or with a stale device; a page and a step-up gated CSV); typed settings (SMTP, sign-ups, file
 //! limits, trash days, retention, rate limits) with secrets sealed and environment-set values
-//! read-only; the SSO provider and its domains; the privacy requests queue; and Kemlock's
+//! read-only; the SSO provider and its domains; the privacy requests queue; and Klavidor's
 //! push relay (show where it stands, turn it on or off). Every write goes to the event log and is
 //! mailed to the other admins.
 //!

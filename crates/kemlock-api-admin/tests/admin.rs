@@ -360,7 +360,7 @@ async fn step_up_codes_and_the_second_step_at_sign_in_keep_separate_counts() {
     use kemlock_app::second_step_guard::{Reservation, SecondStepGuard};
     let rig = Rig::new();
     let root = rig.admin(ADMIN).await;
-    // Five attempts at the second step of a sign-in, counted in the store as the Kemlock API
+    // Five attempts at the second step of a sign-in, counted in the store as the Klavidor API
     // counts them: the sign-in count is at its limit and waits.
     for _ in 0..5 {
         let reserved =
@@ -2887,7 +2887,7 @@ async fn an_admin_cancels_the_pending_deletion_of_an_account() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Kemlock's push relay
+// Klavidor's push relay
 
 /// A relay the console turns on and off, with no network. `unreachable` makes turning it on fail
 /// the way an unreachable relay does.

@@ -1,6 +1,6 @@
 [package]
 name = "kemlock-federation"
-description = "Kemlock Server federation: signed descriptors, the post-quantum peer session, pairing and replication"
+description = "Klavidor Server federation: signed descriptors, the post-quantum peer session, pairing and replication"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,5 +1,5 @@
 // Key material for the ssh-key, pgp-key, certificate and contact items. The shapes are the
-// Kemlock app's `VaultKey` and `Contact` JSON (kemlock-core models): halves are standard base64,
+// Klavidor app's `VaultKey` and `Contact` JSON (kemlock-core models): halves are standard base64,
 // an SSH key's private half is PKCS#8 DER and its public half SPKI DER, a PGP key's halves are the
 // binary transferable keys. No function here logs or keeps what it is given.
 

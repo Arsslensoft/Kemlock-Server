@@ -106,7 +106,7 @@
   "detail.key.title": "Key",
   "detail.keyOtp.title": "Code on a security key",
   "detail.keyOtp.key": "Security key",
-  "detail.keyOtp.note": "The secret stays on the security key. The Kemlock app shows the code with the key at hand.",
+  "detail.keyOtp.note": "The secret stays on the security key. The Klavidor app shows the code with the key at hand.",
   "detail.passkey.title": "Passkey",
   "detail.passkey.site": "Website",
   "detail.passkey.siteName": "Website name",

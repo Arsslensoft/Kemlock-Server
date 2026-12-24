@@ -1,6 +1,6 @@
 //! The `KMA1` header and size shape, checked without decrypting anything.
 //!
-//! `KMA1` is the format the Kemlock app writes a file attached to a note in (the comment in the
+//! `KMA1` is the format the Klavidor app writes a file attached to a note in (the comment in the
 //! app's `attachment_format.dart` pins it, and `tests/fixtures/` holds its files):
 //!
 //! ```text

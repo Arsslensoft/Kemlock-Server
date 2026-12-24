@@ -1,4 +1,4 @@
-# Podman Quadlet unit for Kemlock Server, rootless.
+# Podman Quadlet unit for Klavidor Server, rootless.
 #
 #   mkdir -p ~/.config/containers/systemd
 #   cp kemlock.container kemlock-data.volume ~/.config/containers/systemd/
@@ -9,12 +9,12 @@
 # The first run prints a one-time setup code: journalctl --user -u kemlock
 
 [Unit]
-Description=Kemlock Server
+Description=Klavidor Server
 Wants=network-online.target
 After=network-online.target
 
 [Container]
-Image=ghcr.io/arsslensoft/kemlock-server:0.5
+Image=ghcr.io/arsslensoft/klavidor-server:0.5
 ContainerName=kemlock
 AutoUpdate=registry
 PublishPort=127.0.0.1:8080:8080

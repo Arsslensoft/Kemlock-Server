@@ -1,4 +1,4 @@
-//! What the Kemlock API needs to know about federation, and nothing more.
+//! What the Klavidor API needs to know about federation, and nothing more.
 //!
 //! `/kem/v1/config` lists a vault's servers (the home first, then its replicas), `/kem/v1/sync`
 //! lists the siblings of an item (versions that two servers accepted apart), and a replica signs a
@@ -159,7 +159,7 @@ pub enum CancelOutcome {
     Unknown,
 }
 
-/// Read access to federation state for the Kemlock API, and the one write a device may make: saying
+/// Read access to federation state for the Klavidor API, and the one write a device may make: saying
 /// it merged an item's siblings.
 pub trait FederationView: Send + Sync {
     /// The servers `vault` is held on, or `None` when it isn't federated (or this server doesn't

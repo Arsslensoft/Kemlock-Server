@@ -1,6 +1,6 @@
 # Governance
 
-Kemlock Server is a maintainer-led project. This page says who decides what, and how that can
+Klavidor Server is a maintainer-led project. This page says who decides what, and how that can
 grow. It is short because the project is small; it will change as the project does.
 
 ## Roles

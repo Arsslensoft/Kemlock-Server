@@ -67,7 +67,7 @@ describe('StorageView', () => {
     const placement: Placement = {
       ...PLACEMENT,
       apps: [
-        { name: 'Kemlock on iPhone 16', server: 'VPS', since: '2026-11-22T09:07:00Z' },
+        { name: 'Klavidor on iPhone 16', server: 'VPS', since: '2026-11-22T09:07:00Z' },
         { name: 'Amethystora Vault', server: 'Home server', localCopy: true, address: 'nas.example.org' },
       ],
     };

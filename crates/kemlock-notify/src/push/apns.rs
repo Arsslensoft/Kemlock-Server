@@ -3,7 +3,7 @@
 //! The operator makes a key for the Apple Push Notification service in their own Apple developer
 //! account and gives the server its `.p8` file, key id and team id. The server signs a short-lived
 //! token with it (ES256, a JWT) and posts to Apple's HTTP/2 API for each iPhone. Nothing
-//! passes through Kemlock's servers. The push carries its type (`sync` or `approval`) and nothing
+//! passes through Klavidor's servers. The push carries its type (`sync` or `approval`) and nothing
 //! else: `content-available` wakes the app, which then syncs or reads the sign-in requests.
 //!
 //! Settings: `KEMLOCK_APNS_KEY_FILE`, `KEMLOCK_APNS_KEY_ID` and `KEMLOCK_APNS_TEAM_ID` (all three
@@ -25,7 +25,7 @@ use tokio::task::JoinSet;
 pub const PRODUCTION_HOST: &str = "https://api.push.apple.com";
 /// Apple's sandbox push host, for development builds of the app.
 pub const SANDBOX_HOST: &str = "https://api.sandbox.push.apple.com";
-/// The Kemlock app's bundle id, which is the `apns-topic` unless `KEMLOCK_APNS_TOPIC` says
+/// The Klavidor app's bundle id, which is the `apns-topic` unless `KEMLOCK_APNS_TOPIC` says
 /// otherwise.
 pub const DEFAULT_TOPIC: &str = "com.arsslensoft.kemlock";
 
