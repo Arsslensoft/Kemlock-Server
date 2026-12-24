@@ -1,5 +1,5 @@
 #!/usr/bin/with-contenv bashio
-# Turns the add-on's options into Kemlock Server's settings and starts it.
+# Turns the add-on's options into Klavidor Server's settings and starts it.
 
 domain="$(bashio::config 'domain')"
 if [ -z "${domain}" ]; then
@@ -31,6 +31,6 @@ if bashio::config.has_value 'database_url'; then
   export KEMLOCK_DATABASE_URL="$(bashio::config 'database_url')"
 fi
 
-bashio::log.info "Starting Kemlock Server for ${KEMLOCK_DOMAIN}"
+bashio::log.info "Starting Klavidor Server for ${KEMLOCK_DOMAIN}"
 # Not as root: su-exec drops to the kemlock user and replaces this shell, so signals reach the server.
 exec su-exec kemlock:kemlock /usr/local/bin/kemlock-server

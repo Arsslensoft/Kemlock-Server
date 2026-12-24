@@ -122,7 +122,7 @@ impl SendKind {
 /// How a file Send's bytes are laid out, which decides what storage checks on upload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SendFileFormat {
-    /// `KMA1` chunked AES-256-GCM, as Kemlock's own clients write it. Storage checks the header
+    /// `KMA1` chunked AES-256-GCM, as Klavidor's own clients write it. Storage checks the header
     /// and the length.
     Kma1,
 }

@@ -85,11 +85,11 @@ if (missing.length > 0) {
 
 process.stdout.write(
   [
-    'KEMLOCK SERVER: THIRD-PARTY NOTICES, WEB VAULT DEPENDENCIES',
+    'KLAVIDOR SERVER: THIRD-PARTY NOTICES, WEB VAULT DEPENDENCIES',
     '==========================================================',
     '',
     `The web vault is built from the ${sections.length} npm packages below (runtime dependencies in`,
-    'web/package-lock.json, with their own dependencies). Kemlock Server\'s own licence is in LICENSE.',
+    'web/package-lock.json, with their own dependencies). Klavidor Server\'s own licence is in LICENSE.',
     '',
     '',
     sections.join('\n'),

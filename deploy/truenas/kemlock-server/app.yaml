@@ -5,27 +5,27 @@ capabilities: []
 categories:
   - security
 description: >-
-  Kemlock Server is a self-hosted vault server for Kemlock and Amethystora Vault: one
+  Klavidor Server is a self-hosted vault server for Klavidor and Amethystora Vault: one
   small static binary, SQLite by default, post-quantum key exchange and OPAQUE sign-in.
-home: https://github.com/arsslensoft/kemlock-server
+home: https://github.com/arsslensoft/klavidor-server
 host_mounts: []
 lib_version: 2.1.0
 lib_version_hash: ""
 maintainers:
   - email: maintainers@example.invalid
-    name: Kemlock
+    name: Klavidor
     url: https://github.com/arsslensoft
 name: kemlock-server
 run_as_context:
-  - description: Kemlock Server runs as a non-root user and writes only to its data folder.
+  - description: Klavidor Server runs as a non-root user and writes only to its data folder.
     gid: 568
     group_name: kemlock
     uid: 568
     user_name: kemlock
 screenshots: []
 sources:
-  - https://github.com/arsslensoft/kemlock-server
-  - https://github.com/arsslensoft/kemlock-server/pkgs/container/kemlock-server
-title: Kemlock Server
+  - https://github.com/arsslensoft/klavidor-server
+  - https://github.com/arsslensoft/klavidor-server/pkgs/container/klavidor-server
+title: Klavidor Server
 train: community
 version: 0.4.0

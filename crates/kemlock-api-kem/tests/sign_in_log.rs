@@ -1,4 +1,4 @@
-//! Every sign-in attempt on the Kemlock API writes a sign-in log row through the privacy port,
+//! Every sign-in attempt on the Klavidor API writes a sign-in log row through the privacy port,
 //! with the client's address (the store cuts it to its /24 or /48 on write; the fake does the
 //! same), success or failure, and the account and device when the attempt names them.
 

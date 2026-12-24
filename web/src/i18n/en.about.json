@@ -1,6 +1,6 @@
 {
-  "about.title": "About Kemlock Server",
-  "about.lede": "A self-hosted vault server for Kemlock and Amethystora Vault.",
+  "about.title": "About Klavidor Server",
+  "about.lede": "A self-hosted vault server for Klavidor and Amethystora Vault.",
   "about.version": "Version",
   "about.commit": "Commit",
   "about.licence": "Licence",

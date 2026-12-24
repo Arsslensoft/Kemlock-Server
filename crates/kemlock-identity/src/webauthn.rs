@@ -39,7 +39,7 @@ use webauthn_rs_core::proto::{
 const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The name the relying party gives itself, which an authenticator may show.
-const RP_NAME: &str = "Kemlock";
+const RP_NAME: &str = "Klavidor";
 
 /// The members of `response` whose letter case clients vary, as the core reads them.
 const RESPONSE_MEMBERS: [&str; 6] = [

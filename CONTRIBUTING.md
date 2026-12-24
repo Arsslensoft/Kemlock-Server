@@ -1,4 +1,4 @@
-# Contributing to Kemlock Server
+# Contributing to Klavidor Server
 
 Thank you for helping. This page covers how to set up, what to run before you open a pull request,
 how to write commits and what happens next. Everything here is licensed like the rest of the
@@ -9,10 +9,10 @@ an issue or a pull request: follow the [security policy](SECURITY.md).
 
 ## Before you start
 
-- For a bug, search the [issues](https://github.com/Arsslensoft/Kemlock-Server/issues) first, then
+- For a bug, search the [issues](https://github.com/Arsslensoft/Klavidor-Server/issues) first, then
   open one with the bug form.
 - For a feature or a change in behaviour, open an issue or a
-  [discussion](https://github.com/Arsslensoft/Kemlock-Server/discussions) before you write code.
+  [discussion](https://github.com/Arsslensoft/Klavidor-Server/discussions) before you write code.
   The design decisions are settled by the maintainer (see [GOVERNANCE.md](GOVERNANCE.md)), and a
   pull request that departs from them is likely to be declined, however good the code.
 - Small fixes, tests and documentation need no discussion first.
@@ -26,8 +26,8 @@ runs cargo in a Rust container (the toolchain in `rust-toolchain.toml`), and kee
 the build output in Docker volumes, not in your checkout.
 
 ```sh
-git clone https://github.com/Arsslensoft/Kemlock-Server.git
-cd Kemlock-Server
+git clone https://github.com/Arsslensoft/Klavidor-Server.git
+cd Klavidor-Server
 
 tools/cargo.sh build                      # the server and every crate
 tools/cargo.sh test --workspace           # the Rust tests
@@ -160,7 +160,7 @@ A good pull request:
 - does one thing, and is small enough to review in one sitting;
 - links its issue, and says what changed and why, not only how;
 - has tests, and the docs it changes;
-- says whether it changes a byte format in `docs/crypto.md` or an answer of the Kemlock API;
+- says whether it changes a byte format in `docs/crypto.md` or an answer of the Klavidor API;
 - passes CI, and contains no unrelated formatting or refactoring.
 
 Reviews are done by volunteers. If a pull request has had no answer for two weeks, a polite comment
@@ -168,5 +168,5 @@ is welcome.
 
 ## Questions
 
-Ask in [GitHub Discussions](https://github.com/Arsslensoft/Kemlock-Server/discussions); see
+Ask in [GitHub Discussions](https://github.com/Arsslensoft/Klavidor-Server/discussions); see
 [SUPPORT.md](SUPPORT.md).

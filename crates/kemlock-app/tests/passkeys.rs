@@ -1165,7 +1165,7 @@ async fn a_security_key_challenge_expires_and_an_account_with_no_key_has_none() 
 }
 
 // ---------------------------------------------------------------------------------------------
-// The second step of a Kemlock sign-in.
+// The second step of a Klavidor sign-in.
 
 async fn password_step(fx: &Fx, jkt: &str) -> kemlock_app::SecondStep {
     match sign_in_with(&fx.world, EMAIL, &PASSWORD, device("Pixel"), jkt)

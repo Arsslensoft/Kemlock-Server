@@ -120,7 +120,7 @@ describe('SettingsView', () => {
     expect(screen.queryByText('allow_web_vault')).toBeNull();
   });
 
-  it('words the setting for changes from outside Kemlock apps', () => {
+  it('words the setting for changes from outside Klavidor apps', () => {
     const chained = setting({
       key: 'space_chain_external_changes',
       group: 'security',
@@ -129,7 +129,7 @@ describe('SettingsView', () => {
       value: 'queue',
     });
     view({ settings: [chained] });
-    const select = within(screen.getByLabelText('Member changes from outside Kemlock apps on a chained space'));
+    const select = within(screen.getByLabelText('Member changes from outside Klavidor apps on a chained space'));
     expect(select.getAllByRole('option').map((option) => option.textContent)).toEqual([
       'Keep for an Owner or Admin to sign',
       'Refuse them',
@@ -342,11 +342,11 @@ describe('the hint under each switch', () => {
     expect(screen.getAllByRole('switch')).toHaveLength(SWITCHES.length);
   });
 
-  it("says the server pushes itself and the relay is only a fallback, for Kemlock's relay", () => {
+  it("says the server pushes itself and the relay is only a fallback, for Klavidor's relay", () => {
     view({ settings: SWITCHES });
-    const relay = screen.getByRole('switch', { name: "Register with Kemlock's push relay" });
+    const relay = screen.getByRole('switch', { name: "Register with Klavidor's push relay" });
     expect(relay).toHaveAccessibleDescription(
-      /pushes to Kemlock's iPhones \(Apple push\) and Android phones \(UnifiedPush\) itself/,
+      /pushes to Klavidor's iPhones \(Apple push\) and Android phones \(UnifiedPush\) itself/,
     );
     expect(relay).toHaveAccessibleDescription(/only an optional fallback for iPhones on a server with no Apple key/);
     expect(relay).toHaveAccessibleDescription(/never an item or an email/);

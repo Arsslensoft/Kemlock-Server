@@ -4,7 +4,7 @@
 //! request from the device in front of them from one an attacker made. The phrase comes from the
 //! request's one-time public key: the first 65 bits of
 //! `SHA-256("kemlock approval v1" ‖ public key)`, cut into five 13-bit groups, each taken modulo
-//! 7776 as an index into EFF's large word list (the same list the Kemlock app's password
+//! 7776 as an index into EFF's large word list (the same list the Klavidor app's password
 //! generator bundles). A 13-bit group has 8192 values, so the first 416 words come up a little
 //! more often than the rest; with five words that costs about a tenth of a bit.
 //!

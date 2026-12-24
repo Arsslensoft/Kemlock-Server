@@ -1,4 +1,4 @@
-//! The Kemlock API, `/kem/v1`: an axum router over the use cases of `kemlock-app`.
+//! The Klavidor API, `/kem/v1`: an axum router over the use cases of `kemlock-app`.
 //!
 //! A handler parses the request into a use-case input, calls the use case and maps its result or
 //! error to JSON; errors leave as RFC 9457 `application/problem+json`. Every call except the

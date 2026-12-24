@@ -4,7 +4,7 @@ import type { VaultItem } from './vault';
 
 /**
  * Every kind of item, in the order the sidebar, the filters and the New menu list them. `otp` is
- * the MFA code: the id stays `otp` because that is what the Kemlock app and every stored item call it.
+ * the MFA code: the id stays `otp` because that is what the Klavidor app and every stored item call it.
  */
 export const KIND_ORDER = [
   'login',

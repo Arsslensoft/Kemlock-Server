@@ -107,10 +107,10 @@ describe.skipIf(!built)('the WebAssembly module', () => {
   });
 
   it('enrols TOTP with a 160-bit secret and a key URI', async () => {
-    const fresh = await dispatch('totpUri', [undefined, { issuer: 'Kemlock Vault', account: 'alice@example.com' }]);
+    const fresh = await dispatch('totpUri', [undefined, { issuer: 'Klavidor Vault', account: 'alice@example.com' }]);
     expect(fresh.secret).toMatch(/^[A-Z2-7]{32}$/);
     expect(fresh.uri).toBe(
-      `otpauth://totp/Kemlock%20Vault:alice%40example.com?secret=${fresh.secret}&issuer=Kemlock%20Vault&algorithm=SHA1&digits=6&period=30`,
+      `otpauth://totp/Klavidor%20Vault:alice%40example.com?secret=${fresh.secret}&issuer=Klavidor%20Vault&algorithm=SHA1&digits=6&period=30`,
     );
     const known = await dispatch('totpUri', ['jbsw y3dp ehpk 3pxp']);
     expect(known.secret).toBe('JBSWY3DPEHPK3PXP');

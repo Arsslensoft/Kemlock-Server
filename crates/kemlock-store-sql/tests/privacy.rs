@@ -602,7 +602,7 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
     let ada_email = ada.user.email.as_str().to_owned();
 
     // Ada's data: a device with a token, items (one with a file), a file row
-    // of the Kemlock API, logs, a scheduled erasure.
+    // of the Klavidor API, logs, a scheduled erasure.
     let phone = device(ada_id, "Pixel", MADE_AT);
     DeviceRepo::upsert(&store, &phone).await.expect("device");
     TokenRepo::insert(

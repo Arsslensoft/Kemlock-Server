@@ -126,7 +126,7 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// Adds an item of a Kemlock export; dropped and counted when the batch is full.
+    /// Adds an item of a Klavidor export; dropped and counted when the batch is full.
     pub fn kemlock_item(&mut self, item: KemlockItem) {
         if self.room() {
             self.batch.kemlock.push(item);

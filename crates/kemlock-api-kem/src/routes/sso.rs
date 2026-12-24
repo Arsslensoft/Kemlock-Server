@@ -1,7 +1,7 @@
 //! Single sign-on: `POST /kem/v1/auth/sso/start`, `GET /kem/v1/auth/sso/callback`,
 //! `POST /kem/v1/auth/sso/finish` and `POST /kem/v1/auth/sso/backchannel-logout`.
 //!
-//! The flow is the Kemlock app's plan (decision 9 of `add-kemlock-server-sync`): the phone sends
+//! The flow is the Klavidor app's plan (decision 9 of `add-kemlock-server-sync`): the phone sends
 //! a PKCE challenge, a state of its own and a DPoP proof to `start` and opens the provider's
 //! address in the system browser; the provider redirects to `callback`, which ends the browser's
 //! trip at `kemlock://sso` with a one-time code; the phone sends the code, its PKCE verifier and a
@@ -119,7 +119,7 @@ pub(crate) struct FinishResponse {
     pub methods: Option<Vec<String>>,
     /// This sign-in made the account. Its device makes its keys now.
     pub new_account: bool,
-    /// The provider did multi-factor authentication, so Kemlock's own second step was skipped:
+    /// The provider did multi-factor authentication, so Klavidor's own second step was skipped:
     /// show "Via SSO".
     pub mfa_via_sso: bool,
 }

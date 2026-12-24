@@ -1,4 +1,4 @@
-# Kemlock Server on TrueNAS
+# Klavidor Server on TrueNAS
 
 This folder is the app as the TrueNAS apps catalog (github.com/truenas/apps) lays one out, under
 `ix-dev/community/kemlock-server/`:

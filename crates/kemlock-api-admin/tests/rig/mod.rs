@@ -1,4 +1,4 @@
-//! The admin API under test: the Kemlock API's router over its fakes with the admin router
+//! The admin API under test: the Klavidor API's router over its fakes with the admin router
 //! merged in, people who sign in with real OPAQUE and DPoP, and the helpers to make one an admin.
 #![allow(dead_code, unused_imports)]
 
@@ -49,7 +49,7 @@ impl Rig {
         Rig::build(mail, env, None)
     }
 
-    /// A rig whose console can turn Kemlock's push relay on and off through `relay`.
+    /// A rig whose console can turn Klavidor's push relay on and off through `relay`.
     pub(crate) fn with_push_relay(relay: Arc<dyn PushRelayControl>) -> Rig {
         Rig::build(true, &[], Some(relay))
     }

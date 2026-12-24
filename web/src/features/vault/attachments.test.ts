@@ -27,7 +27,7 @@ const STORED = {
 };
 
 describe('reading the files of a body', () => {
-  it('reads the attachments of a note the way the Kemlock app writes them', () => {
+  it('reads the attachments of a note the way the Klavidor app writes them', () => {
     const [entry] = readAttachments({ attachments: [STORED, 'junk', null, { size: 3 }] });
     expect(entry).toMatchObject({
       id: 'abcdefghijklmnopqrstuv',

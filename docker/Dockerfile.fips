@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.18
 #
-# Kemlock Server, FIPS image: linux/amd64 and linux/arm64, aws-lc-rs pinned to 1.17.x on its FIPS
+# Klavidor Server, FIPS image: linux/amd64 and linux/arm64, aws-lc-rs pinned to 1.17.x on its FIPS
 # module (the AWS-LC FIPS module, built from source by aws-lc-fips-sys) through kemlock-crypto's
 # `fips` cargo feature.
 #
@@ -115,9 +115,9 @@ RUN set -eu; \
     cp LICENSE NOTICE THIRD-PARTY-NOTICES.txt /out/
 
 FROM ${RUNTIME_IMAGE} AS image
-LABEL org.opencontainers.image.title="Kemlock Server (FIPS)" \
-      org.opencontainers.image.description="Kemlock Server built on the AWS-LC FIPS module (aws-lc-rs 1.17.x)" \
-      org.opencontainers.image.source="https://github.com/arsslensoft/kemlock-server" \
+LABEL org.opencontainers.image.title="Klavidor Server (FIPS)" \
+      org.opencontainers.image.description="Klavidor Server built on the AWS-LC FIPS module (aws-lc-rs 1.17.x)" \
+      org.opencontainers.image.source="https://github.com/arsslensoft/klavidor-server" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 COPY --from=build /out/kemlock-server /usr/local/bin/
 COPY --from=notices /out/ /usr/share/doc/kemlock-server/

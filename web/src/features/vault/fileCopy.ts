@@ -5,7 +5,7 @@
 // item (docs/crypto.md, "Files"), so they open with the same key under the new item. Nothing is
 // decrypted and the key in the body does not change; only the server's file id does.
 //
-// A body names a file by `kemlockFile` (what the Kemlock app writes) or `fileId`, in `file` for a
+// A body names a file by `kemlockFile` (what the Klavidor app writes) or `fileId`, in `file` for a
 // File item and in each entry of `attachments` for a note. An entry that was never uploaded has
 // neither and is left as it is. No React in here: it is tested with a fake files client.
 import type { ItemData } from './vault';

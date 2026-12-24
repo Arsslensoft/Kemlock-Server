@@ -1,4 +1,4 @@
-// Restoring a Kemlock export: its `kemlock` member holds every item as the vault stores it, so the
+// Restoring a Klavidor export: its `kemlock` member holds every item as the vault stores it, so the
 // items are taken as they are rather than through the Bitwarden part of the file, which has no
 // place for much of what they hold. Each gets a new id, and what names another item of the export
 // is renamed with it. An export holds no file bytes, so attachments and File items' files can't

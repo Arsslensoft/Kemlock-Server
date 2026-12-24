@@ -565,7 +565,7 @@ describe('the copy edited last, at a lower revision', () => {
     expect(run.puts).toHaveLength(1);
   });
 
-  it('says so where Kemlock’s own data differs, rather than dropping the copy', async () => {
+  it('says so where Klavidor’s own data differs, rather than dropping the copy', async () => {
     const run = setup();
     run.store.items.set('h', { ...item('h', 3, 'theirs'), kind: 'space-anchors' });
     const copy: Unsent = { ...unsent('h', 2, 'mine'), kind: 'space-anchors' };

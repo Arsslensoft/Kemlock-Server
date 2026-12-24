@@ -1,4 +1,4 @@
-// A client of the Kemlock API for a journey that has no browser session: it signs the DPoP proofs
+// A client of the Klavidor API for a journey that has no browser session: it signs the DPoP proofs
 // (RFC 9449, crates/kemlock-api-kem/src/dpop.rs) with a key of its own, the way a phone does. The
 // proof is an ES256 JWS with `typ: dpop+jwt` and the public key as `jwk`; its claims are the method,
 // the URL without its query, the time, a fresh id, the hash of the access token on an

@@ -14,7 +14,7 @@
   "clients": [
     {
       "clientId": "kemlock",
-      "name": "Kemlock Server",
+      "name": "Klavidor Server",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,

@@ -1,5 +1,5 @@
-// An import batch as Kemlock items: the plaintext JSON each one is sealed from. The member names are
-// those of the Kemlock app's models (kemlock-core lib/models), which the web vault reads too: a
+// An import batch as Klavidor items: the plaintext JSON each one is sealed from. The member names are
+// those of the Klavidor app's models (kemlock-core lib/models), which the web vault reads too: a
 // note's name is `title` (and `name`), item notes are `note`, a favourite is `pinned`, old
 // passwords are `previousPasswords`, and `addedAt` is in epoch ms.
 import type { SshMaterial } from '@/features/vault/forms/keyMaterial';
@@ -22,7 +22,7 @@ export interface NewItem {
   id: string;
   kind: string;
   data: ItemData;
-  /** The id it has in a Kemlock export, which says the same entry on every reading. */
+  /** The id it has in a Klavidor export, which says the same entry on every reading. */
   origin?: string;
 }
 
@@ -96,7 +96,7 @@ const SOURCE_NAME: Record<ImportFormat, string> = {
 };
 
 /**
- * The `source` of a login made from a file of `format`, as the Kemlock app writes it: a login read
+ * The `source` of a login made from a file of `format`, as the Klavidor app writes it: a login read
  * from a CSV file is `csv`, any other is named for the app it came from. It is never `autofill`, which
  * says a login was saved by AutoFill: the security reports count every other source as imported.
  */
@@ -226,7 +226,7 @@ export function batchToItems(
   now: Date = new Date(),
   keys: ReadonlyArray<SshMaterial | undefined> = [],
 ): Conversion {
-  // A Kemlock export holds its items whole, and the reader then reads nothing else.
+  // A Klavidor export holds its items whole, and the reader then reads nothing else.
   if (batch.kemlock && batch.kemlock.length > 0) {
     const restored = restoreItems(batch.kemlock, newId);
     const fit = fitting(restored.items, restored.left);

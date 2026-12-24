@@ -1,4 +1,4 @@
-# Kemlock Post-Quantum Authentication Specification (`opaque2`)
+# Klavidor Post-Quantum Authentication Specification (`opaque2`)
 
 > **Status:** Proposed Design Specification  
 > **Date:** 2026-12-03  
@@ -11,7 +11,7 @@
 
 ## 1. Purpose & Motivation
 
-After upgrading key exchange (`kx1`: `ML-KEM-1024 + X25519`), vault encryption (`kem1`: `AES-256-GCM`), and signatures (`sig2`: `ML-DSA-87 + Ed25519`), the **only remaining classical-only asymmetric primitive** in Kemlock's core protocol is **`opaque1`** (`crates/kemlock-crypto/src/opaque.rs`), which uses **OPAQUE-3DH (RFC 9807) over Ristretto255**.
+After upgrading key exchange (`kx1`: `ML-KEM-1024 + X25519`), vault encryption (`kem1`: `AES-256-GCM`), and signatures (`sig2`: `ML-DSA-87 + Ed25519`), the **only remaining classical-only asymmetric primitive** in Klavidor's core protocol is **`opaque1`** (`crates/kemlock-crypto/src/opaque.rs`), which uses **OPAQUE-3DH (RFC 9807) over Ristretto255**.
 
 ### 1.1 Concrete Quantum Threats Against `opaque1`
 
@@ -29,7 +29,7 @@ After upgrading key exchange (`kx1`: `ML-KEM-1024 + X25519`), vault encryption (
 While **ML-KEM-1024** (FIPS 203) and **ML-DSA-87** (FIPS 204) are standardized, **no IETF/CFRG or NIST post-quantum OPRF is standardized yet**. Rolling a custom lattice- or isogeny-based OPRF would introduce unacceptable cryptographic risk.
 
 Instead, **`opaque2`** uses a **two-stage, crypto-agile design**:
-* **Stage 2A (`opaque2`, implementable immediately using Kemlock's existing standardized primitives):**
+* **Stage 2A (`opaque2`, implementable immediately using Klavidor's existing standardized primitives):**
   1. Replaces Ristretto255 TripleDH with a **Hybrid PQ-KEM Authenticated Key Exchange (`kx1` = ML-KEM-1024 + X25519)** plus **`sig2` server identity binding**.
   2. Runs the OPRF inside the **`kx1`-encrypted, transcript-bound channel**, completely eliminating HNDL exposure of the Ristretto255 OPRF transcript.
   3. Introduces **`sk2` (256-bit Secret Key)** so `authSecret` and `wrapKey` retain full **128-bit post-quantum (Grover-resistant)** offline security even if a CRQC completely breaks the OPRF key $k_s$.

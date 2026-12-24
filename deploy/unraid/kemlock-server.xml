@@ -1,28 +1,28 @@
 <?xml version="1.0"?>
 <!--
-  Unraid Community Apps template for Kemlock Server. Submit it to the Community Applications
+  Unraid Community Apps template for Klavidor Server. Submit it to the Community Applications
   repository, or add this file's raw URL under Docker > Add Container > Template repositories.
   It points at the official image and only sets what the image needs.
 -->
 <Container version="2">
   <Name>kemlock-server</Name>
-  <Repository>ghcr.io/arsslensoft/kemlock-server:0.5</Repository>
-  <Registry>https://github.com/arsslensoft/kemlock-server/pkgs/container/kemlock-server</Registry>
+  <Repository>ghcr.io/arsslensoft/klavidor-server:0.5</Repository>
+  <Registry>https://github.com/arsslensoft/klavidor-server/pkgs/container/klavidor-server</Registry>
   <Network>bridge</Network>
   <MyIP/>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
-  <Support>https://github.com/arsslensoft/kemlock-server/issues</Support>
-  <Project>https://github.com/arsslensoft/kemlock-server</Project>
-  <Overview>Self-hosted password vault server for Kemlock and Amethystora Vault. One small static binary, SQLite by default, post-quantum key exchange and OPAQUE sign-in.&#xD;
+  <Support>https://github.com/arsslensoft/klavidor-server/issues</Support>
+  <Project>https://github.com/arsslensoft/klavidor-server</Project>
+  <Overview>Self-hosted password vault server for Klavidor and Amethystora Vault. One small static binary, SQLite by default, post-quantum key exchange and OPAQUE sign-in.&#xD;
 &#xD;
 First start: there is no admin token. The server prints a one-time setup code in its log (click the container, then Logs); its setup page asks for that code before it makes the first admin account.&#xD;
 &#xD;
 Put it behind a reverse proxy with TLS (Nginx Proxy Manager, SWAG, Caddy or Traefik) and set Domain to the public address: DPoP proofs are checked against it. The WebSocket route is /kem/v1/live.</Overview>
   <Category>Security: Tools: Network:Web</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
-  <TemplateURL>https://raw.githubusercontent.com/arsslensoft/kemlock-server/main/deploy/unraid/kemlock-server.xml</TemplateURL>
-  <Icon>https://raw.githubusercontent.com/arsslensoft/kemlock-server/main/deploy/unraid/kemlock-server.png</Icon>
+  <TemplateURL>https://raw.githubusercontent.com/arsslensoft/klavidor-server/main/deploy/unraid/kemlock-server.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/arsslensoft/klavidor-server/main/deploy/unraid/kemlock-server.png</Icon>
   <!-- The image runs as a non-root user on a read-only root filesystem. Unraid's appdata belongs
        to nobody:users (99:100), so the container runs as that user to write /data. -->
   <ExtraParams>--read-only --user 99:100 --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs /tmp --stop-timeout=70</ExtraParams>

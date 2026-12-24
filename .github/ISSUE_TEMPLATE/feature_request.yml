@@ -1,14 +1,14 @@
 name: Feature request
-description: Suggest a change or addition to Kemlock Server.
+description: Suggest a change or addition to Klavidor Server.
 title: "feat: "
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        Kemlock Server follows a settled design (see the README and `docs/`). A request that departs
+        Klavidor Server follows a settled design (see the README and `docs/`). A request that departs
         from it, or from the byte formats in `docs/crypto.md`, needs a good reason. If you are not sure it fits, start in
-        [Discussions](https://github.com/Arsslensoft/Kemlock-Server/discussions).
+        [Discussions](https://github.com/Arsslensoft/Klavidor-Server/discussions).
   - type: checkboxes
     id: checks
     attributes:
@@ -69,7 +69,7 @@ body:
     attributes:
       label: Client
       options:
-        - Kemlock app
+        - Klavidor app
         - Amethystora Vault
         - Web vault
         - Admin console

@@ -1,5 +1,5 @@
 //! Wires federation: this server's identity on disk, the replication engine over the store, the
-//! per-peer replication job, the pairing and admin routes, and what the Kemlock API reads of it.
+//! per-peer replication job, the pairing and admin routes, and what the Klavidor API reads of it.
 //!
 //! The `/fed/v1` routes (the signed descriptor, the peer session and the two public pairing
 //! routes) and `/admin/v1/federation` are served from the state built here. The identity key and
@@ -49,8 +49,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-/// The operator name in the descriptor until the admin console sets one.
-const DEFAULT_OPERATOR: &str = "Kemlock Server";
+/// The operator name in every server's descriptor. It keeps the product's old name: the name is
+/// signed in the descriptor and two servers compare it to tell whether they have the same operator,
+/// so a new value would split a pairing with a server that has the old one.
+pub const DEFAULT_OPERATOR: &str = "Kemlock Server";
 /// How often the running server checks whether its descriptor is due for a refresh.
 const REFRESH_CHECK: Duration = Duration::from_secs(60 * 60);
 /// How often the identity files and their database copies are compared: short, so a key the
@@ -234,11 +236,11 @@ fn refresh(
 pub struct Federated {
     /// The routes: `/fed/v1` (descriptor, session, pairing) and `/admin/v1/federation`.
     pub router: Router,
-    /// What the Kemlock API reads: layer it on the router as a request extension.
+    /// What the Klavidor API reads: layer it on the router as a request extension.
     pub view: SharedView,
     pub replica: Arc<Replica<SqlStore>>,
     pub replication: Arc<dyn Replication>,
-    /// The fence at the Kemlock API: layer it on the merged router (see `kemlock_api_fed::home_gate`).
+    /// The fence at the Klavidor API: layer it on the merged router (see `kemlock_api_fed::home_gate`).
     pub home_gate: HomeGate<SqlStore>,
     fetcher: Arc<dyn BlobFetcher>,
 }
@@ -370,7 +372,7 @@ where
     Arc::new(StoreFiles(blobs))
 }
 
-// ---- what the Kemlock API reads ----
+// ---- what the Klavidor API reads ----
 
 /// What the view reads of the replication job, without naming the connector it was built with.
 trait RunnerOps: Send + Sync {
@@ -668,7 +670,7 @@ impl FederationView for View {
 
 // ---- who may use the admin routes ----
 
-/// The admin gate: a Kemlock API access token (with its DPoP proof) of an effective admin. An
+/// The admin gate: a Klavidor API access token (with its DPoP proof) of an effective admin. An
 /// admin is "fresh" when the sign-in the session began with was in the last five minutes: a refresh
 /// renews the token, not that time.
 #[derive(Debug)]
@@ -701,7 +703,7 @@ fn copy_head(parts: &Parts) -> Result<Parts, GateRefusal> {
     Ok(request.into_parts().0)
 }
 
-/// The gate's answer to a request the Kemlock API's extractor turned away. A refused access token
+/// The gate's answer to a request the Klavidor API's extractor turned away. A refused access token
 /// stays marked as one, so the client renews it and asks again.
 fn refusal_of(problem: &Problem) -> GateRefusal {
     let refused_token = problem.headers.iter().any(|(name, value)| {

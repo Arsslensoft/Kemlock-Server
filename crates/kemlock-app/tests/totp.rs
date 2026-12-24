@@ -26,10 +26,10 @@ async fn enrolling_stores_a_sealed_secret_that_is_not_yet_enabled() {
     assert!(
         enrolment
             .uri
-            .starts_with("otpauth://totp/Kemlock:sam%40example.org?secret=")
+            .starts_with("otpauth://totp/Klavidor:sam%40example.org?secret=")
     );
     assert!(enrolment.uri.contains(&enrolment.secret));
-    assert!(enrolment.uri.contains("issuer=Kemlock"));
+    assert!(enrolment.uri.contains("issuer=Klavidor"));
 
     let rows = world.store.two_factor_of(user);
     assert_eq!(rows.len(), 1);

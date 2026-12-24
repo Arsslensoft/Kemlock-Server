@@ -622,7 +622,7 @@ async fn a_browser_extension_on_the_list_signs_in_through_its_own_address() {
             json!({
                 "code": code_of(location),
                 "verifier": sso.verifier,
-                "device": {"name": "Kemlock", "kind": "kemlock-browser", "deviceType": 2},
+                "device": {"name": "Klavidor", "kind": "kemlock-browser", "deviceType": 2},
             }),
         )
         .await;

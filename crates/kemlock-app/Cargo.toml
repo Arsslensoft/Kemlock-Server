@@ -1,6 +1,6 @@
 [package]
 name = "kemlock-app"
-description = "Kemlock Server's use cases and the port traits they call"
+description = "Klavidor Server's use cases and the port traits they call"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

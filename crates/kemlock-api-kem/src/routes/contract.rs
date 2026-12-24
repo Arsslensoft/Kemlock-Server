@@ -1,4 +1,4 @@
-//! What the Kemlock app's sync client needs beyond items and sync: the signed manifest, the device
+//! What the Klavidor app's sync client needs beyond items and sync: the signed manifest, the device
 //! list, and the account's keys.
 //!
 //! - `PUT` and `GET /kem/v1/manifests/{owner}`: the signed manifest of an owner's items (the routes
@@ -340,7 +340,7 @@ fn doc_devices_list() {}
     security(("dpop" = [])),
     responses(
         (status = 200, description = "The account's wrapped and public key material", body = AccountKeysResponse),
-        (status = 404, description = "The account has no Kemlock keys yet", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "The account has no Klavidor keys yet", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]

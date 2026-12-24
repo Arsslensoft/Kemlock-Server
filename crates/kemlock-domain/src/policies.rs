@@ -1,7 +1,7 @@
 //! Space policies: the rules an owner or admin sets for everyone in a space.
 //!
 //! Policies are typed settings, one set per space ([`SpacePolicies`]), not a list of loose
-//! records. Each is one [`PolicyType`], which Kemlock apps enforce from `GET /kem/v1/policies`.
+//! records. Each is one [`PolicyType`], which Klavidor apps enforce from `GET /kem/v1/policies`.
 //!
 //! The server enforces what it can see: who may join a space (two-step login, one space per
 //! member), what Sends a member may make, and which sign-in ways Require SSO closes (that part

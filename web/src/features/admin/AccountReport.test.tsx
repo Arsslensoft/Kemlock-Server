@@ -198,7 +198,7 @@ describe('downloadAccountsCsv', () => {
     });
     try {
       downloadAccountsCsv('user_id,email\n');
-      expect(name).toMatch(/^kemlock-accounts-\d{4}-\d{2}-\d{2}\.csv$/);
+      expect(name).toMatch(/^klavidor-accounts-\d{4}-\d{2}-\d{2}\.csv$/);
       expect(revokeUrl).not.toHaveBeenCalled();
       vi.advanceTimersByTime(10_000);
       expect(revokeUrl).toHaveBeenCalledWith('blob:accounts');

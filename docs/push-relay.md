@@ -1,10 +1,10 @@
-# The Kemlock push relay: HTTP contract
+# The Klavidor push relay: HTTP contract
 
 The relay is **optional**, and off unless the operator turns it on. `kemlock-server` sends pushes
 itself: to iPhones through Apple with the operator's own key (`KEMLOCK_APNS_*`), and to Android
-phones through UnifiedPush, with no relay (see `docs/self-hosting.md`). Kemlock runs a small hosted
-relay only as a fallback for iPhones on a server that has no Apple key: the Apple key in Kemlock's
-app belongs to Kemlock, so a server without its own can't push to the app without it. A server that
+phones through UnifiedPush, with no relay (see `docs/self-hosting.md`). Klavidor runs a small hosted
+relay only as a fallback for iPhones on a server that has no Apple key: the Apple key in Klavidor's
+app belongs to Klavidor, so a server without its own can't push to the app without it. A server that
 holds an Apple key never uses the relay. The relay is a separate service; this page is the contract
 between it and `kemlock-server` (`crates/kemlock-notify/src/push`).
 
@@ -22,8 +22,8 @@ the app is open with the vault unlocked. The relay receives:
 
 It never receives an email, an account id, a device name, a space or an item. It can't tell which
 tokens belong to one person, and the server can't read what the push services do with a token.
-Kemlock is the operator's processor of the device tokens only, under the DPA and privacy notice
-Kemlock publishes for the relay. An operator who wants no relay leaves it off, and sets an Apple key
+Klavidor is the operator's processor of the device tokens only, under the DPA and privacy notice
+Klavidor publishes for the relay. An operator who wants no relay leaves it off, and sets an Apple key
 instead for iPhones: the apps otherwise sync when opened and over `/kem/v1/live`.
 
 The relay keeps, per installation: its id, a hash of its key, the time it was made and the time of
@@ -84,7 +84,7 @@ Wakes devices. Basic authentication.
 
 - `type` is `sync`, the only value. The server sends it for a sign-in request too, so the relay
   never learns that someone is signing in.
-- `kind` is `apns`. (`fcm` is gone: Kemlock uses no Firebase, and the server sends no token of that
+- `kind` is `apns`. (`fcm` is gone: Klavidor uses no Firebase, and the server sends no token of that
   kind.) A token is 1 to 512 characters with no whitespace.
 - At most 500 tokens per call; the server sends larger sets in several calls.
 

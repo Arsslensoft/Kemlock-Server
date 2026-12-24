@@ -1,11 +1,11 @@
-// The /kem/v1/webauthn connector page's script. A Kemlock client that isn't a page of this server
+// The /kem/v1/webauthn connector page's script. A Klavidor client that isn't a page of this server
 // (the browser extension) opens the page with the request in the URL fragment, which never goes to
 // a server; the page asks the person's passkey or security key for an answer, for this server's
 // relying party, and hands the answer back to the extension, never anywhere else:
 //
 //   #options=<base64url JSON of the server's PublicKeyCredentialRequestOptions>
 //   &state=<what the caller wants echoed, up to 256 URL-safe characters>
-//   &redirect=<the extension's own redirect address, on the server's allowlist, or the Kemlock app's
+//   &redirect=<the extension's own redirect address, on the server's allowlist, or the Klavidor app's
 //              own callback, exactly `kemlock://sso`: the app is not a page and opens this page in the
 //              system's auth session (ASWebAuthenticationSession on iOS, a Custom Tab on Android).
 //              That callback only ever carries the result of `mode=create`: on Android any app
@@ -52,7 +52,7 @@
   var CHROMIUM_HOST = '.chromiumapp.org';
   var FIREFOX_HOST = '.extensions.allizom.org';
   var REDIRECT_PATHS = ['/', '/sso'];
-  // The Kemlock app's callback. It is compared as text, never parsed: only these exact characters.
+  // The Klavidor app's callback. It is compared as text, never parsed: only these exact characters.
   var APP_REDIRECT = 'kemlock://sso';
   var PRF_SALT = 'kemlock/v1/prf-salt';
   var SEAL_INFO = 'kemlock-webauthn-result-v1';
@@ -91,7 +91,7 @@
     return out;
   }
 
-  // Whether `text` is exactly the Kemlock app's callback, or an extension's redirect address that the admin named: https, the
+  // Whether `text` is exactly the Klavidor app's callback, or an extension's redirect address that the admin named: https, the
   // Chromium or Firefox host of an id on the list, the path / or /sso, and nothing else. Anything
   // else, an unlisted id included, gets no answer, so another extension can't read it.
   // The address is rebuilt from the list's own id, host and path, never the caller's text, so
@@ -360,7 +360,7 @@
           var box = await seal(delivery.key, state, text);
           tail = 'epk=' + encode(box.epk) + '&result=' + encode(box.sealed) + (state ? '&state=' + encodeURIComponent(state) : '');
         } catch (e) {
-          say('The result could not be sealed for Kemlock, so it was not sent. Close this window and try again.');
+          say('The result could not be sealed for Klavidor, so it was not sent. Close this window and try again.');
           return;
         }
       } else {
@@ -372,11 +372,11 @@
         // A browser may refuse to open an app by script once the person's touch is old: a link they tap is theirs
         var back = document.createElement('a');
         back.href = address;
-        back.textContent = 'Return to Kemlock';
+        back.textContent = 'Return to Klavidor';
         document.body.appendChild(back);
         // A refusal is sent back too, so the app can say so: it is not "Done".
         var done = body.error ? 'That did not work.' : 'Done.';
-        say(done + ' If Kemlock does not open by itself, tap the link below.');
+        say(done + ' If Klavidor does not open by itself, tap the link below.');
         // The result is in the link: it does not stay there once the page is left or a minute has passed
         var clearBack = function () {
           back.removeAttribute('href');
@@ -398,8 +398,8 @@
   function creatingText(withPrf) {
     var host = window.location.hostname;
     return withPrf
-      ? 'Creating a passkey for ' + host + ' in your Kemlock account. Follow your browser\'s prompt.'
-      : 'Adding a security key to your Kemlock account on ' + host + '. Follow your browser\'s prompt.';
+      ? 'Creating a passkey for ' + host + ' in your Klavidor account. Follow your browser\'s prompt.'
+      : 'Adding a security key to your Klavidor account on ' + host + '. Follow your browser\'s prompt.';
   }
 
   async function attempt(params, delivery, state) {
@@ -435,7 +435,7 @@
   var state = params.get('state') || '';
   var delivery = deliveryOf(params);
   if (!delivery || !STATE_PATTERN.test(state)) {
-    say('This page was opened without a valid way back to Kemlock (for the app, without its one-time key), so it does nothing.');
+    say('This page was opened without a valid way back to Klavidor (for the app, without its one-time key), so it does nothing.');
   } else {
     attempt(params, delivery, state);
   }

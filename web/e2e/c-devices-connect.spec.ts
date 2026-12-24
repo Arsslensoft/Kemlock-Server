@@ -22,7 +22,7 @@ test('Devices & apps: Connect, and trust in the table', async ({ page, context }
   const config = (await (await page.request.get('/kem/v1/config')).json()) as { domain: string };
   expect(config.domain).toMatch(/^https?:\/\//);
 
-  // Other devices: a trusted Kemlock app, one that is not trusted, and two apps that never used the Kemlock API.
+  // Other devices: a trusted Klavidor app, one that is not trusted, and two apps that never used the Klavidor API.
   let phoneTrusted = true;
   const untrusted: string[] = [];
   await page.route('**/kem/v1/devices', (route) => {
@@ -97,7 +97,7 @@ test('Devices & apps: Connect, and trust in the table', async ({ page, context }
   const connect = page.getByRole('dialog', { name: 'Connect an app or device' });
   await expect(connect.getByText(config.domain, { exact: true })).toBeVisible();
   await expect(connect.locator('.stack-steps > p')).toHaveText([
-    'Kemlock: Settings, Sync, Kemlock Server, then sign in.',
+    'Klavidor: Settings, Sync, Klavidor Server, then sign in.',
     'Amethystora Vault: the Sync page, with this address as the server.',
   ]);
   await expectAccessible(page);
@@ -125,7 +125,7 @@ test('Devices & apps: Connect, and trust in the table', async ({ page, context }
   await page.getByRole('button', { name: "Actions for Sam's iPhone 16" }).click();
   await expect(page.getByRole('menuitem')).toHaveText(['Stop trusting', 'Sign out']);
   await page.keyboard.press('Escape');
-  const reason = 'Only that device can turn this on: open Kemlock on it.';
+  const reason = 'Only that device can turn this on: open Klavidor on it.';
   for (const name of ['Pixel 9', 'Workstation', 'Build server']) {
     await page.getByRole('button', { name: `Actions for ${name}` }).click();
     await expect(page.getByRole('menuitem')).toHaveText(['Trust this device', 'Sign out']);

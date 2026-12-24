@@ -426,7 +426,7 @@ mod tests {
                 expires_at: 5,
                 user: UserId::random(),
                 device: DeviceId::random(),
-                device_name: "Kemlock for browsers, Chrome".into(),
+                device_name: "Klavidor for browsers, Chrome".into(),
                 device_kind: kind,
                 jkt: "abc".into(),
                 stamp: Uuid::from_u128(5),

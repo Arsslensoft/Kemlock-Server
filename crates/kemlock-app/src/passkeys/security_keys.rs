@@ -107,7 +107,7 @@ impl From<StoreError> for SecurityKeyError {
     }
 }
 
-/// The error a Kemlock registration call answers with.
+/// The error a Klavidor registration call answers with.
 impl From<SecurityKeyError> for AppError {
     fn from(e: SecurityKeyError) -> Self {
         match e {
@@ -397,7 +397,7 @@ where
     /// exclude the keys the account has, so a key is not enrolled twice.
     ///
     /// Whether a registration may start beside another method that is on is for the caller to
-    /// decide: the Kemlock routes ask for a fresh proof before the method is turned on.
+    /// decide: the Klavidor routes ask for a fresh proof before the method is turned on.
     pub async fn start_registration(&self, user: UserId) -> Result<Value, AppError> {
         let account = self
             .users

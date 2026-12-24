@@ -181,7 +181,7 @@ mod tests {
         Owner::user([0x22; 16])
     }
 
-    /// Every kind the web vault and the Kemlock app make, in the order the vault lists them. The
+    /// Every kind the web vault and the Klavidor app make, in the order the vault lists them. The
     /// server checks the alphabet and the length only, so a kind added later needs no change here.
     #[test]
     fn every_kind_of_item_is_a_valid_kind() {

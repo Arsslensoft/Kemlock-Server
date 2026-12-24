@@ -55,7 +55,7 @@ impl Hibp {
     fn build(base: String, timeout: Duration) -> Result<Hibp, String> {
         let http = reqwest::Client::builder()
             .timeout(timeout)
-            .user_agent(concat!("Kemlock-Server/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Klavidor-Server/", env!("CARGO_PKG_VERSION")))
             // A redirect would carry the key somewhere the operator never chose.
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -333,7 +333,7 @@ mod tests {
         assert_eq!(headers["hibp-api-key"], "the-key");
         assert_eq!(
             headers[header::USER_AGENT],
-            concat!("Kemlock-Server/", env!("CARGO_PKG_VERSION"))
+            concat!("Klavidor-Server/", env!("CARGO_PKG_VERSION"))
         );
     }
 

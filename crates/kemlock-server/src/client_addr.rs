@@ -1,6 +1,6 @@
 //! The client address of each request, settled once for the whole server.
 //!
-//! The layer works out who the client is the way the Kemlock API's rate limits do: the peer that
+//! The layer works out who the client is the way the Klavidor API's rate limits do: the peer that
 //! opened the connection, or, when that peer is a trusted proxy (`KEMLOCK_TRUSTED_PROXIES`) and
 //! `KEMLOCK_IP_HEADER` names the client, the address in that header. It puts the answer in the request's
 //! extensions as [`ClientAddr`] and runs the rest

@@ -1,4 +1,4 @@
-// The backup codes form. Its items are the Kemlock app's own entries (kemlock-core
+// The backup codes form. Its items are the Klavidor app's own entries (kemlock-core
 // `BackupService`): `serviceName` and `codes`, a list of `{ code, used, usedAt? }`.
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';

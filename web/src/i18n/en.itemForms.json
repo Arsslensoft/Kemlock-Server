@@ -76,9 +76,9 @@
   "itemForm.error.fileTooLarge": "That file is larger than this server takes.",
 
   "itemForm.passkey.title": "Passkeys come from websites",
-  "itemForm.passkey.body": "A passkey is made when a website asks for one, so there is nothing to type here. Sign up or add a passkey on the website, and Kemlock saves it to your vault.",
-  "itemForm.passkey.browser": "In a browser, use Kemlock for browsers.",
-  "itemForm.passkey.phone": "On a phone, choose Kemlock as the passkey provider in the system settings.",
+  "itemForm.passkey.body": "A passkey is made when a website asks for one, so there is nothing to type here. Sign up or add a passkey on the website, and Klavidor saves it to your vault.",
+  "itemForm.passkey.browser": "In a browser, use Klavidor for browsers.",
+  "itemForm.passkey.phone": "On a phone, choose Klavidor as the passkey provider in the system settings.",
   "itemForm.passkey.hint": "The passkey's private key is sealed in the vault like everything else; the website only ever sees the public key.",
   "itemForm.passkey.done": "Done",
 
@@ -94,7 +94,7 @@
   "itemForm.card.tooMany": "Too many digits for {brand}.",
   "itemForm.card.luhn": "This number doesn't pass the card check. Look for a mistyped digit.",
   "itemForm.card.valid": "Valid {brand} number.",
-  "itemForm.card.validUnknown": "Valid card number. The brand is not one Kemlock knows, so none is shown.",
+  "itemForm.card.validUnknown": "Valid card number. The brand is not one Klavidor knows, so none is shown.",
   "itemForm.card.length": "That is not a length this card number can have.",
   "itemForm.card.cvc.four": "4 digits, on the front of the card.",
   "itemForm.card.cvc.three": "3 digits, on the back of the card.",

@@ -259,7 +259,7 @@ export function downloadAccountsCsv(text: string): void {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = `kemlock-accounts-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.download = `klavidor-accounts-${new Date().toISOString().slice(0, 10)}.csv`;
   link.rel = 'noopener';
   document.body.append(link);
   link.click();

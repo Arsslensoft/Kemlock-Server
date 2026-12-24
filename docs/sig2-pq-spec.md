@@ -1,4 +1,4 @@
-# Kemlock Post-Quantum Signature Upgrade (`sig2`) & Backend Hardening Specification
+# Klavidor Post-Quantum Signature Upgrade (`sig2`) & Backend Hardening Specification
 
 > **Status:** Proposed Design Specification  
 > **Date:** 2026-12-03  
@@ -8,7 +8,7 @@
 
 ## 1. Purpose & Motivation
 
-Kemlock's asymmetric key-exchange layer (`kx1`) already operates at **NIST Category 5** (`ML-KEM-1024 + X25519`), and vault encryption (`kem1` / `aead1`) uses **256-bit symmetric keys** (`AES-256-GCM`), which retain ~128-bit security against Grover's algorithm.
+Klavidor's asymmetric key-exchange layer (`kx1`) already operates at **NIST Category 5** (`ML-KEM-1024 + X25519`), and vault encryption (`kem1` / `aead1`) uses **256-bit symmetric keys** (`AES-256-GCM`), which retain ~128-bit security against Grover's algorithm.
 
 However, the hybrid signature layer (`sig1`) currently pairs **ML-DSA-65** (NIST Category 3) with Ed25519. To achieve uniform **NIST Category 5** post-quantum strength across all asymmetric primitives (key exchange, identity bundles, manifests, member confirmations, key boxes, space chains, signed item writes, and federation descriptors), this specification defines:
 
@@ -22,7 +22,7 @@ However, the hybrid signature layer (`sig1`) currently pairs **ML-DSA-65** (NIST
 
 ### 2.1 Algorithms & Parameters
 
-`sig2` combines **ML-DSA-87** (FIPS 204, NIST Category 5) and **Ed25519** (RFC 8032, subject to Kemlock's canonical/non-small-order Ed25519 verification rule in `backend/ed25519_rule.rs`). Both signatures MUST verify for a `sig2` signature to be valid.
+`sig2` combines **ML-DSA-87** (FIPS 204, NIST Category 5) and **Ed25519** (RFC 8032, subject to Klavidor's canonical/non-small-order Ed25519 verification rule in `backend/ed25519_rule.rs`). Both signatures MUST verify for a `sig2` signature to be valid.
 
 | Component | `sig1` (`ML-DSA-65 + Ed25519`) | `sig2` (`ML-DSA-87 + Ed25519`) | Delta |
 | --- | ---: | ---: | ---: |
@@ -124,7 +124,7 @@ sealed       = AES-256-GCM(seal key, nonce, plaintext, aad)                (189 
 
 ### 4.3 Signed Statements & Consumers
 
-Every signed object in Kemlock is already verified against a specific signer's `Bundle` at `(account_id, key_version)`. Because the `Bundle` uniquely pins `Sig1` vs `Sig2`, **no inner statement byte layouts need to change**:
+Every signed object in Klavidor is already verified against a specific signer's `Bundle` at `(account_id, key_version)`. Because the `Bundle` uniquely pins `Sig1` vs `Sig2`, **no inner statement byte layouts need to change**:
 
 | Artifact | Module | Statement Format | Signature Size (`sig1` / `sig2`) |
 | --- | --- | --- | --- |

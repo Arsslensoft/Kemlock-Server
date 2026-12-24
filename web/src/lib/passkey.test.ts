@@ -115,7 +115,7 @@ describe('decodeCreationOptions', () => {
   it('turns the challenge, the user id and each excluded id into bytes, wrapped or not', () => {
     const publicKey = {
       challenge: encodeB64(new Uint8Array([1, 2])),
-      rp: { id: 'vault.example.org', name: 'Kemlock' },
+      rp: { id: 'vault.example.org', name: 'Klavidor' },
       user: { id: encodeB64(new Uint8Array([5, 6, 7])), name: 'sam@example.co', displayName: 'Sam' },
       excludeCredentials: [{ type: 'public-key', id: encodeB64(new Uint8Array([9])) }],
     };

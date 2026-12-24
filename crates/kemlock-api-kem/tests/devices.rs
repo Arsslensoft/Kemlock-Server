@@ -979,7 +979,7 @@ async fn the_extension_is_a_device_of_its_own_kind_named_for_its_browser() {
                 json!({
                     "email": EMAIL,
                     "publicKey": b64(&[9u8; 1600]),
-                    "device": {"name": "Kemlock", "kind": "kemlock-browser", "deviceType": device_type},
+                    "device": {"name": "Klavidor", "kind": "kemlock-browser", "deviceType": device_type},
                 }),
             )
             .await;
@@ -996,33 +996,40 @@ async fn the_extension_is_a_device_of_its_own_kind_named_for_its_browser() {
             .expect("the request is listed")
             .clone();
         assert_eq!(entry["deviceKind"], "kemlock-browser");
-        assert_eq!(entry["deviceName"], format!("Kemlock, {browser}"));
+        assert_eq!(entry["deviceName"], format!("Klavidor, {browser}"));
     }
 }
 
 #[tokio::test]
 async fn the_browser_is_not_added_twice_to_a_name_that_has_it() {
-    let (app, open, session) = open_device().await;
-    let asked = app
-        .client()
-        .post(
-            "/kem/v1/auth/device/request",
-            json!({
-                "email": EMAIL,
-                "publicKey": b64(&[9u8; 1600]),
-                "device": {"name": "Kemlock for browsers, firefox", "kind": "kemlock-browser", "deviceType": 3},
-            }),
-        )
-        .await;
-    assert_eq!(asked.status, StatusCode::CREATED);
-    let listed = open
-        .get_authed("/kem/v1/devices/approvals", &session.access_token)
-        .await
-        .json();
-    assert_eq!(
-        listed["approvals"][0]["deviceName"],
-        "Kemlock for browsers, firefox"
-    );
+    // Clients of both of the product's names are in use.
+    for (name, device_type) in [
+        ("Klavidor for browsers, firefox", 3),
+        ("Klavidor · Chrome", 2),
+        ("Kemlock · Chrome", 2),
+        ("Klavidor, Firefox", 3),
+        ("Kemlock, Firefox", 3),
+    ] {
+        // An app per name: one account's device requests are rate limited.
+        let (app, open, session) = open_device().await;
+        let asked = app
+            .client()
+            .post(
+                "/kem/v1/auth/device/request",
+                json!({
+                    "email": EMAIL,
+                    "publicKey": b64(&[9u8; 1600]),
+                    "device": {"name": name, "kind": "kemlock-browser", "deviceType": device_type},
+                }),
+            )
+            .await;
+        assert_eq!(asked.status, StatusCode::CREATED);
+        let listed = open
+            .get_authed("/kem/v1/devices/approvals", &session.access_token)
+            .await
+            .json();
+        assert_eq!(listed["approvals"][0]["deviceName"], name);
+    }
 }
 
 #[tokio::test]
@@ -1031,9 +1038,9 @@ async fn a_device_type_goes_only_with_the_browser_kind_and_a_browser_number() {
     for device in [
         json!({"name": "Web", "kind": "kemlock-web", "deviceType": 2}),
         json!({"name": "Anything", "deviceType": 3}),
-        json!({"name": "Kemlock", "kind": "kemlock-browser", "deviceType": 6}),
-        json!({"name": "Kemlock", "kind": "kemlock-browser", "deviceType": 0}),
-        json!({"name": "Kemlock", "kind": "kemlock-browser", "deviceType": 9}),
+        json!({"name": "Klavidor", "kind": "kemlock-browser", "deviceType": 6}),
+        json!({"name": "Klavidor", "kind": "kemlock-browser", "deviceType": 0}),
+        json!({"name": "Klavidor", "kind": "kemlock-browser", "deviceType": 9}),
     ] {
         let reply = app
             .client()

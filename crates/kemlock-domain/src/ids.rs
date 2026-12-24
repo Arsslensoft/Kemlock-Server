@@ -61,7 +61,7 @@ id_type!(
     SpaceId
 );
 id_type!(
-    /// A Kemlock Server installation. Every change carries the id of the server that accepted it,
+    /// A Klavidor Server installation. Every change carries the id of the server that accepted it,
     /// so federation needs no migration of items later.
     ServerId
 );

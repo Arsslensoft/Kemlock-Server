@@ -127,8 +127,8 @@ describe('exportItemsOf', () => {
 
 describe('exportFilename', () => {
   it('carries the date', () => {
-    expect(exportFilename('kemlock-export', 'csv', new Date('2026-11-22T23:00:00Z'))).toBe(
-      'kemlock-export-2026-11-22.csv',
+    expect(exportFilename('klavidor-export', 'csv', new Date('2026-11-22T23:00:00Z'))).toBe(
+      'klavidor-export-2026-11-22.csv',
     );
   });
 });

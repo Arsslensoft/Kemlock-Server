@@ -3,7 +3,7 @@
 # repository admin after the CI files land, and again whenever it changes: every step sets the
 # wanted state, so a second run changes nothing.
 #
-#   tools/repo-settings.sh                       # Arsslensoft/Kemlock-Server
+#   tools/repo-settings.sh                       # Arsslensoft/Klavidor-Server
 #   tools/repo-settings.sh --dry-run             # print what it would send, change nothing
 #   tools/repo-settings.sh --repo owner/name
 #
@@ -31,7 +31,7 @@
 # Needs the GitHub CLI, logged in (`gh auth login`) as an admin of the repository.
 set -euo pipefail
 
-repo="Arsslensoft/Kemlock-Server"
+repo="Arsslensoft/Klavidor-Server"
 dry=0
 approvals="${REQUIRED_APPROVALS:-1}"
 signed="${REQUIRE_SIGNED_COMMITS:-0}"

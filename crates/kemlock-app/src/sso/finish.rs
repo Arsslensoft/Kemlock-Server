@@ -70,7 +70,7 @@ pub struct SsoSignedIn {
     pub user: UserId,
     /// This sign-in made the account.
     pub new_account: bool,
-    /// Kemlock's own two-step check was skipped because the ID token's `amr` shows the provider
+    /// Klavidor's own two-step check was skipped because the ID token's `amr` shows the provider
     /// did multi-factor authentication ("Via SSO").
     pub mfa_via_sso: bool,
 }
@@ -200,7 +200,7 @@ where
             }
         }
 
-        // 5. Kemlock's own second step, unless the provider did multi-factor authentication.
+        // 5. Klavidor's own second step, unless the provider did multi-factor authentication.
         // Any method that is on is a second step, even one this server can't answer: the list the
         // person is shown keeps to what it can (and may be empty, the recovery code being the way
         // in).
@@ -212,7 +212,7 @@ where
             .filter(|t| t.enabled)
             .collect();
         // What the provider's `amr` says is how the provider's user signed in, not that they own this
-        // account: it is taken in place of Kemlock's own second step only for a confirmed identity.
+        // account: it is taken in place of Klavidor's own second step only for a confirmed identity.
         // One made by linking to an account that has a second step never is, so the account's own
         // second step is asked at every sign-in with it, not only at the one that linked it (which
         // may have been abandoned at the challenge, leaving the link behind).

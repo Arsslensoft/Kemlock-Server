@@ -1,4 +1,4 @@
-//! Kemlock Server's backups (design, "Self-hosting and homelab", Operations).
+//! Klavidor Server's backups (design, "Self-hosting and homelab", Operations).
 //!
 //! An archive is a tar, compressed with zstd and encrypted to an age recipient, holding the
 //! database as plain rows (so it restores into SQLite, PostgreSQL or MySQL), the attachment

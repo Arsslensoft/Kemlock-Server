@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Until this script lives in community-scripts/ProxmoxVE, take the install script from this
 # repository. Dropped when submitting upstream (see deploy/proxmox/README.md).
-export COMMUNITY_SCRIPTS_URL="${COMMUNITY_SCRIPTS_URL:-https://raw.githubusercontent.com/Arsslensoft/Kemlock-Server/main/deploy/proxmox}"
+export COMMUNITY_SCRIPTS_URL="${COMMUNITY_SCRIPTS_URL:-https://raw.githubusercontent.com/Arsslensoft/Klavidor-Server/main/deploy/proxmox}"
 # build.func runs as root on the Proxmox host. Once both pin values below are set, it is fetched
 # from that one commit of community-scripts/core and checked against its SHA-256, never from a
 # moving branch, and the script stops if it cannot be fetched or does not match. A pin with only one
@@ -68,10 +68,11 @@ fi
 # Copyright (c) 2021-2026 community-scripts ORG
 # Author: Arsslensoft
 # License: MIT | https://github.com/community-scripts/ProxmoxVE/raw/main/LICENSE
-# Source: https://github.com/Arsslensoft/Kemlock-Server
+# Source: https://github.com/Arsslensoft/Klavidor-Server
 
 # The hyphen is deliberate: the engine derives the install script (install/kemlock-server-install.sh),
 # the website slug and the `update` command's script name from APP, lower-cased with spaces removed.
+# So APP keeps the old name: the files, and containers already installed, are kemlock-server.
 APP="Kemlock-Server"
 var_tags="${var_tags:-password-manager}"
 var_arm64="${var_arm64:-yes}"
@@ -433,7 +434,7 @@ update_deb_based() {
     exit
   fi
 
-  if check_for_gh_release "kemlock-server" "Arsslensoft/Kemlock-Server"; then
+  if check_for_gh_release "kemlock-server" "Arsslensoft/Klavidor-Server"; then
     kemlock_stage_release
     # Before the swap overwrites ~/.kemlock-server, and before the service is stopped, so nothing
     # in it can leave the service down. The running server keeps the environment it started with.
@@ -481,7 +482,7 @@ update_alpine() {
     exit
   fi
 
-  if check_for_gh_release "kemlock-server" "Arsslensoft/Kemlock-Server"; then
+  if check_for_gh_release "kemlock-server" "Arsslensoft/Klavidor-Server"; then
     kemlock_stage_release
     # Before the swap overwrites ~/.kemlock-server, and before the service is stopped, so nothing
     # in it can leave the service down. The running server keeps the environment it started with.

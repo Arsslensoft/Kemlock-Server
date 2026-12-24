@@ -17,7 +17,7 @@ const utf8 = (text: string) => new Uint8Array(new TextEncoder().encode(text));
 
 const CURVE = { name: 'ECDH', namedCurve: 'P-256' };
 const OPTIONS = {
-  rp: { name: 'Kemlock', id: 'vault.example.com' },
+  rp: { name: 'Klavidor', id: 'vault.example.com' },
   user: { id: 'dXNlcg', name: 'ada@example.com' },
   challenge: 'Y2hhbGxlbmdl',
 };

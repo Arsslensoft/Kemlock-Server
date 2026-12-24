@@ -927,7 +927,7 @@ describe('the dispatcher', () => {
     const { dispatch } = setup([vault]);
     const enrolment = await dispatch('totpUri', []);
     expect(enrolment.secret).toBe('JBSWY3DPEHPK3PXP');
-    expect(vault.totpEnrol).toHaveBeenLastCalledWith(undefined, 'Kemlock', 'account');
+    expect(vault.totpEnrol).toHaveBeenLastCalledWith(undefined, 'Klavidor', 'account');
     await dispatch('totpUri', ['JBSWY3DPEHPK3PXP', { issuer: 'Acme', account: 'a@b.co' }]);
     expect(vault.totpEnrol).toHaveBeenLastCalledWith('JBSWY3DPEHPK3PXP', 'Acme', 'a@b.co');
   });

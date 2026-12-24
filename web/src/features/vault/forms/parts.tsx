@@ -1,4 +1,4 @@
-// What the otp, backup-codes, card and identity forms share. Their items are the Kemlock app's
+// What the otp, backup-codes, card and identity forms share. Their items are the Klavidor app's
 // own entries (kemlock-core `OtpAccount`, `BackupService`, `PaymentCard`, `Identity`): the item's
 // plaintext is the entry's JSON, so the keys here are the app's (`note`, `pinned`, `addedAt`),
 // not the login's. Keys the form doesn't own stay, because `saveItem` merges over `existing.data`.

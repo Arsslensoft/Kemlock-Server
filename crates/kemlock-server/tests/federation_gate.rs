@@ -2814,7 +2814,7 @@ async fn a_replica_cannot_delete_or_replay_what_the_account_signed() {
 }
 
 /// KS-5: `sends_router` in `kemlock-server` must receive `Extension(federated.view)` so that a
-/// federated replica refuses `maxAccess`-limited Kemlock Sends with `503 send-home-unavailable`.
+/// federated replica refuses `maxAccess`-limited Klavidor Sends with `503 send-home-unavailable`.
 #[tokio::test]
 async fn replica_refuses_view_limited_kemlock_send_with_503_through_server_router() {
     use axum::body::Body;

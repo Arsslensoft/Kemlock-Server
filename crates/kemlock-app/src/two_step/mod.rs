@@ -2,7 +2,7 @@
 //!
 //! It is one `two_factor` row (method `email`) whose data is JSON sealed under `server.key`
 //! ([`data`]). [`TwoStep`] is the use case for setting a method up and taking it off, and
-//! checking its code at sign-in. [`TwoStepSignIn`] is the Kemlock API's second step with them.
+//! checking its code at sign-in. [`TwoStepSignIn`] is the Klavidor API's second step with them.
 //!
 //! - **Email**: a code of `email_token_size` digits goes to the address through the notice
 //!   sender (so through the mailer), lives `email_expiration_secs` seconds and survives
@@ -139,7 +139,7 @@ pub fn usable_with<S: SecretSeal>(
     }
 }
 
-/// How the Kemlock API's sign-in, SSO and enrolment use cases tell the second step they ask for:
+/// How the Klavidor API's sign-in, SSO and enrolment use cases tell the second step they ask for:
 /// only the methods this server can answer are listed, so a client is never offered an emailed
 /// code the server can't mail. The account still owes a
 /// second step while any method is on, listed or not: with none listed, the recovery code is the

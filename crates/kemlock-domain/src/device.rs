@@ -11,18 +11,18 @@ pub enum DeviceKind {
     KemlockAndroid,
     KemlockIos,
     KemlockWeb,
-    /// The Kemlock browser extension, not the web vault: the Devices screen tells them apart.
+    /// The Klavidor browser extension, not the web vault: the Devices screen tells them apart.
     KemlockBrowser,
     KemlockCli,
     Amethystora,
     Other,
 }
 
-/// The device types the Kemlock browser extension sends at sign-in: Chrome 2, Firefox 3, Opera 4,
+/// The device types the Klavidor browser extension sends at sign-in: Chrome 2, Firefox 3, Opera 4,
 /// Edge 5 and Safari 20.
 pub const BROWSER_DEVICE_TYPES: [i32; 5] = [2, 3, 4, 5, 20];
 
-/// The browser a Kemlock extension runs in, from the device type it sends; `None` for any other
+/// The browser a Klavidor extension runs in, from the device type it sends; `None` for any other
 /// number.
 pub fn browser_name(device_type: i32) -> Option<&'static str> {
     match device_type {

@@ -1,4 +1,4 @@
-// A stand-in for Kemlock's WebSocket route, for testing proxies: it answers an upgrade on
+// A stand-in for Klavidor's WebSocket route, for testing proxies: it answers an upgrade on
 // /kem/v1/live with one text frame, "sync now", and the plain GET /alive with 200. Node only, no packages.
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';

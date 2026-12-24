@@ -174,7 +174,7 @@ async fn the_source_and_the_licence_are_offered_to_anyone() {
     assert_eq!(config["license"], "AGPL-3.0-only");
     let source = config["sourceUrl"].as_str().expect("a source address");
     assert!(
-        source.starts_with("https://github.com/Arsslensoft/Kemlock-Server"),
+        source.starts_with("https://github.com/Arsslensoft/Klavidor-Server"),
         "{source}"
     );
 
@@ -183,7 +183,7 @@ async fn the_source_and_the_licence_are_offered_to_anyone() {
     assert!(licence.contains("GNU AFFERO GENERAL PUBLIC LICENSE"));
     let (status, notice) = get_text(&built.router, "/NOTICE.txt").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(notice.contains("Kemlock Server"));
+    assert!(notice.contains("Klavidor Server"));
     // Written at release time, so a test build has none beside it.
     let (status, _) = get_text(&built.router, "/THIRD-PARTY-NOTICES.txt").await;
     assert!(

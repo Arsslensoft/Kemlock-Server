@@ -121,7 +121,7 @@ describe('parseEnvelope', () => {
         kemlockSend: 1,
         kind: 'note',
         name: 'n',
-        fields: { text: 'a', 'Kemlock: verify at evil.example': 'click here' },
+        fields: { text: 'a', 'Klavidor: verify at evil.example': 'click here' },
       }),
     );
     expect(parsed?.fields).toEqual({ text: 'a' });

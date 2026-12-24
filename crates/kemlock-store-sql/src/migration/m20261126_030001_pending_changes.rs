@@ -1,4 +1,4 @@
-//! `space_pending_changes`: member and grant changes that came from outside Kemlock clients (the
+//! `space_pending_changes`: member and grant changes that came from outside Klavidor clients (the
 //! Bitwarden-compatible routes, SSO group sync) for a space that has a chain, kept for an Owner's
 //! or Admin's app to sign as records. It replaces the first, plainer `space_chain_pending`, which
 //! no release wrote to.

@@ -593,7 +593,7 @@ export function ImportExportScreen({ deps }: { deps: ImportFlowDeps }) {
       }
       if (options.format === 'csv') {
         const { csv } = toCsv(items, { protectFormulas: options.protectFormulas });
-        const name = exportFilename('kemlock-export', 'csv', now);
+        const name = exportFilename('klavidor-export', 'csv', now);
         (deps.save ?? download)(csv, name, 'text/csv');
         setExportState({ done: name });
         return;

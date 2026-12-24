@@ -28,7 +28,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The project's repository.
-pub const REPOSITORY: &str = "https://github.com/Arsslensoft/Kemlock-Server";
+pub const REPOSITORY: &str = "https://github.com/Arsslensoft/Klavidor-Server";
 /// The licence's SPDX identifier.
 pub const LICENSE_ID: &str = "AGPL-3.0-only";
 /// The file name of the dependencies' licence texts.
@@ -158,7 +158,7 @@ mod tests {
         let commit = "0123456789abcdef0123456789abcdef01234567";
         assert_eq!(
             source_url(None, Some(commit)),
-            format!("https://github.com/Arsslensoft/Kemlock-Server/tree/{commit}")
+            format!("https://github.com/Arsslensoft/Klavidor-Server/tree/{commit}")
         );
     }
 
@@ -166,7 +166,7 @@ mod tests {
     fn the_source_is_the_repository_when_the_commit_is_not_known() {
         assert_eq!(
             source_url(None, None),
-            "https://github.com/Arsslensoft/Kemlock-Server"
+            "https://github.com/Arsslensoft/Klavidor-Server"
         );
     }
 

@@ -1,4 +1,4 @@
-//! The two-step recovery code on the Kemlock API: made when the authenticator is confirmed, shown
+//! The two-step recovery code on the Klavidor API: made when the authenticator is confirmed, shown
 //! to a signed-in device, and entered as the second step, which switches every method off.
 
 mod common;

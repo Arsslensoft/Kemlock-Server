@@ -521,7 +521,7 @@ function PasskeyDetail({ data }: { data: ItemData | null }) {
   );
 }
 
-/** A key of another use than SSH or PGP (signing, exchange, or one Kemlock doesn't know): read-only here. */
+/** A key of another use than SSH or PGP (signing, exchange, or one Klavidor doesn't know): read-only here. */
 function KeyDetail({ data }: { data: ItemData | null }) {
   const t = useT();
   const algorithm = text(data, 'algorithm');

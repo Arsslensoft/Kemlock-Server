@@ -2,7 +2,7 @@
 // two-way (each names the other), so when the items that go to the Trash are folded into the kept one,
 // every item that named one of them must name the kept one instead, and every item the kept one now
 // links to must link back; an MFA code's `linkedLoginId` and a login's `accountId` follow the item
-// that stayed. The Kemlock app does the same for a login's `accountId` (kemlock-core
+// that stayed. The Klavidor app does the same for a login's `accountId` (kemlock-core
 // duplicate_merge.dart) and puts it back on Undo only while it still holds what the merge wrote.
 // Pure, like merge.ts: the writes go in the merge's own batch.
 import type { ItemData, VaultItem } from '@/features/vault/vault';

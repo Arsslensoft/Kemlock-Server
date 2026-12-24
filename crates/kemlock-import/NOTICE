@@ -1,7 +1,7 @@
 kemlock-import
 ==============
 
-kemlock-import is licensed AGPL-3.0-only, like the rest of Kemlock Server (see ../../LICENSE).
+kemlock-import is licensed AGPL-3.0-only, like the rest of Klavidor Server (see ../../LICENSE).
 
 Parts of it are ported from the importers of Bitwarden's clients,
 https://github.com/bitwarden/clients, directory libs/importer/src/importers, at commit
@@ -11,8 +11,8 @@ Copyright (C) Bitwarden Inc. and licensed under the GNU General Public License, 
 bitwarden_license/, and libs/importer is not in it). The GPL-3.0 permits combining its code into
 an AGPL-3.0 work; the combined crate is distributed under the AGPL-3.0, and the GPL-3.0 notice
 and attribution below stay with the ported code. Each ported file begins with a comment naming
-its Bitwarden source files and this commit. The ports are rewrites in Rust, adapted to Kemlock's
-neutral batch (cards, identities, keys, folders and shared vaults are Kemlock kinds), not
+its Bitwarden source files and this commit. The ports are rewrites in Rust, adapted to Klavidor's
+neutral batch (cards, identities, keys, folders and shared vaults are Klavidor kinds), not
 transliterations; they keep Bitwarden's field mappings and quirks where those are the format's
 behaviour.
 
@@ -51,7 +51,7 @@ src/enpass.rs                  enpass/enpass-json-importer.ts
                                enpass/types/enpass-json-type.ts
 src/roboform.rs                roboform-csv-importer.ts
 
-Not ported from Bitwarden (written for Kemlock): src/model.rs, context.rs, limits.rs, error.rs,
+Not ported from Bitwarden (written for Klavidor): src/model.rs, context.rs, limits.rs, error.rs,
 csv.rs (a Papa Parse-compatible reader), zip.rs, bwcrypto.rs (the KDF and EncString format of
 password-protected exports, as Bitwarden's clients define them), passkey.rs, detect.rs, and
 src/kdbx.rs (a wrapper over the keepass crate).

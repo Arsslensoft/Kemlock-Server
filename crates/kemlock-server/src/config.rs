@@ -7,7 +7,7 @@
 //! `KEMLOCK_SIGNUPS_ALLOWED`, `KEMLOCK_LOG_LEVEL` and `KEMLOCK_IP_HEADER`; `KEMLOCK_CONFIG` (the TOML
 //! file, default `<KEMLOCK_DATA_FOLDER>/kemlock.toml`), `KEMLOCK_LOG_FORMAT` (`text` or `json`),
 //! `KEMLOCK_TRUSTED_PROXIES` (comma-separated addresses), `KEMLOCK_BROWSER_EXTENSION_IDS`
-//! (comma-separated ids of the Kemlock browser extensions that may take an SSO code),
+//! (comma-separated ids of the Klavidor browser extensions that may take an SSO code),
 //! `KEMLOCK_FEDERATION_PROBE_SECONDS` (how often peers are probed, default 60, 0 is off),
 //! `KEMLOCK_SOURCE_URL` (where the source
 //! of the running code is offered, see `source`) and `KEMLOCK_SERVER_KEY` (see `keys`).
@@ -87,7 +87,7 @@ pub struct Config {
     /// The `KEMLOCK_IP_HEADER` that was set but is not used, as no proxy is trusted to send it. The
     /// server starts and warns; every client then counts as the proxy.
     pub ip_header_ignored: Option<String>,
-    /// `KEMLOCK_BROWSER_EXTENSION_IDS`: the ids of the Kemlock browser extensions whose redirect
+    /// `KEMLOCK_BROWSER_EXTENSION_IDS`: the ids of the Klavidor browser extensions whose redirect
     /// addresses (`https://<id>.chromiumapp.org/`, `https://<hash>.extensions.allizom.org/`) a
     /// `KemlockBrowser` device may use for SSO, lower case. Default empty: none may.
     pub browser_extension_ids: Vec<String>,

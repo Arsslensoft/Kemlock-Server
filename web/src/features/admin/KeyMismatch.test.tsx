@@ -11,7 +11,7 @@ const offered = { words: 'walnut-ember-sonnet-pivot-lagoon-brisk', short: '4C02 
 describe('mismatchDetails', () => {
   it('names both keys, the address and whether the offered key was signed', () => {
     const text = mismatchDetails(MISMATCH, 'vps.example.org', pinned, offered);
-    expect(text).toContain('Kemlock federation: possible man in the middle');
+    expect(text).toContain('Klavidor federation: possible man in the middle');
     expect(text).toContain('Seen by: vps.example.org');
     expect(text).toContain('Peer: Office server (vault.example.co)');
     expect(text).toContain('From: https://203.0.113.77:8443');

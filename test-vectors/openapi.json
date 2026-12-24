@@ -761,7 +761,7 @@
             ]
           },
           "server": {
-            "description": "Always `\"kemlock-server\"`: how a client tells this is a Kemlock Server.",
+            "description": "Always `\"kemlock-server\"`: how a client tells this is a Klavidor Server.",
             "type": "string"
           },
           "serverId": {
@@ -2111,7 +2111,7 @@
             ]
           },
           "mfaViaSso": {
-            "description": "The provider did multi-factor authentication, so Kemlock's own second step was skipped:\nshow \"Via SSO\".",
+            "description": "The provider did multi-factor authentication, so Klavidor's own second step was skipped:\nshow \"Via SSO\".",
             "type": "boolean"
           },
           "newAccount": {
@@ -6200,7 +6200,7 @@
             "type": "string"
           },
           "push": {
-            "description": "Register with Kemlock's push relay.",
+            "description": "Register with Klavidor's push relay.",
             "type": "boolean"
           }
         },
@@ -7338,12 +7338,12 @@
     }
   },
   "info": {
-    "description": "The Kemlock API: OPAQUE sign-in, DPoP-bound tokens, items and sync, attachments, trusted devices, emergency access, single sign-on and spaces. Errors are RFC 9457 problem details.",
+    "description": "The Klavidor API: OPAQUE sign-in, DPoP-bound tokens, items and sync, attachments, trusted devices, emergency access, single sign-on and spaces. Errors are RFC 9457 problem details.",
     "license": {
       "identifier": "AGPL-3.0-only",
       "name": "AGPL-3.0-only"
     },
-    "title": "Kemlock Server API",
+    "title": "Klavidor Server API",
     "version": "1"
   },
   "openapi": "3.1.0",
@@ -7881,7 +7881,7 @@
                 }
               }
             },
-            "description": "The account has no Kemlock keys yet"
+            "description": "The account has no Klavidor keys yet"
           },
           "429": {
             "content": {
@@ -24844,7 +24844,7 @@
                 }
               }
             },
-            "description": "A static HTML page a client that is not a page of this server (the browser extension) opens to ask for a passkey or security key, with the PRF extension, for this server's relying party, or (with `mode=create`) to make one. It takes the request in the URL fragment (`options`, `state`, `redirect` or `extension`, `rk`, `prf`, `mode`) and answers only an extension redirect address, or opener, named by `KEMLOCK_BROWSER_EXTENSION_IDS`, or the Kemlock app's callback `kemlock://sso` (exact text; it needs `rk` in the fragment, the app's one-time ECDH P-256 public key, base64url of the 65-byte uncompressed point, and the page does nothing without it; the answer is sealed to it with ECDH P-256, HKDF-SHA-256 (salt `epk || rk`, info `kemlock-webauthn-result-v1`) and AES-256-GCM (additional data the `state`), and is in its query, `?epk=...&result=...&state=...`, not a fragment). That callback only ever carries the result of `mode=create`: any app can claim the `kemlock` scheme on Android, so `mode=get` (or no `mode`) for it is refused as `invalid` before any prompt, and no assertion or PRF evaluation of one is ever sent to it. With `mode` left out or `get`, for an extension redirect address or opener, `options` are the PublicKeyCredentialRequestOptions and the answer is `{state, credential, prf?}` with an assertion. With `mode=create`, `options` are the PublicKeyCredentialCreationOptions of `POST /kem/v1/account/passkeys/options` or the security key's (every binary value base64url; an `rp.id` other than this server's host is refused as `invalid`), `prf=0` makes a security key without the PRF extension, and the answer is `{state, credential, prf?}` with `credential` as PublicKeyCredential.toJSON() writes it and the PRF output only in `prf`. A failure is `{state, error}` with `cancelled`, `unavailable`, `invalid` or, in create mode, `exists` (the authenticator already holds a credential the options excluded)"
+            "description": "A static HTML page a client that is not a page of this server (the browser extension) opens to ask for a passkey or security key, with the PRF extension, for this server's relying party, or (with `mode=create`) to make one. It takes the request in the URL fragment (`options`, `state`, `redirect` or `extension`, `rk`, `prf`, `mode`) and answers only an extension redirect address, or opener, named by `KEMLOCK_BROWSER_EXTENSION_IDS`, or the Klavidor app's callback `kemlock://sso` (exact text; it needs `rk` in the fragment, the app's one-time ECDH P-256 public key, base64url of the 65-byte uncompressed point, and the page does nothing without it; the answer is sealed to it with ECDH P-256, HKDF-SHA-256 (salt `epk || rk`, info `kemlock-webauthn-result-v1`) and AES-256-GCM (additional data the `state`), and is in its query, `?epk=...&result=...&state=...`, not a fragment). That callback only ever carries the result of `mode=create`: any app can claim the `kemlock` scheme on Android, so `mode=get` (or no `mode`) for it is refused as `invalid` before any prompt, and no assertion or PRF evaluation of one is ever sent to it. With `mode` left out or `get`, for an extension redirect address or opener, `options` are the PublicKeyCredentialRequestOptions and the answer is `{state, credential, prf?}` with an assertion. With `mode=create`, `options` are the PublicKeyCredentialCreationOptions of `POST /kem/v1/account/passkeys/options` or the security key's (every binary value base64url; an `rp.id` other than this server's host is refused as `invalid`), `prf=0` makes a security key without the PRF extension, and the answer is `{state, credential, prf?}` with `credential` as PublicKeyCredential.toJSON() writes it and the PRF output only in `prf`. A failure is `{state, error}` with `cancelled`, `unavailable`, `invalid` or, in create mode, `exists` (the authenticator already holds a credential the options excluded)"
           },
           "429": {
             "content": {

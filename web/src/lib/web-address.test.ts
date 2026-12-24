@@ -19,8 +19,8 @@ describe('webAddress', () => {
   });
 
   it('passes an http or https address', () => {
-    expect(webAddress('https://github.com/Arsslensoft/Kemlock-Server/tree/abc1234')).toBe(
-      'https://github.com/Arsslensoft/Kemlock-Server/tree/abc1234',
+    expect(webAddress('https://github.com/Arsslensoft/Klavidor-Server/tree/abc1234')).toBe(
+      'https://github.com/Arsslensoft/Klavidor-Server/tree/abc1234',
     );
     expect(webAddress('http://git.lan/kemlock')).toBe('http://git.lan/kemlock');
   });

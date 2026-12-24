@@ -10,7 +10,7 @@
 //!
 //! Bitwarden reads the first account only; this reads every account and vault. A vault whose type
 //! is not `P` (personal) is a shared vault, and its items name it in [`Meta::spaces`]. Items map to
-//! Kemlock's kinds: logins, cards, notes, identities (a passport, driver's licence or social
+//! Klavidor's kinds: logins, cards, notes, identities (a passport, driver's licence or social
 //! security number also becomes an identity document), SSH keys and codes, and a document or file
 //! field becomes a file. A bank account is a note: it has no card number, and a card without one
 //! isn't a card.
@@ -92,7 +92,7 @@ fn kind_of(category: &str) -> Option<Kind> {
     })
 }
 
-/// Everything read from an item before it is made into one of Kemlock's kinds.
+/// Everything read from an item before it is made into one of Klavidor's kinds.
 struct Draft {
     kind: Kind,
     category: String,
@@ -743,7 +743,7 @@ fn read_other_field(d: &mut Draft, f: &FieldView<'_>, text: &str) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Making Kemlock items
+// Making Klavidor items
 // ---------------------------------------------------------------------------------------------
 
 enum Built {

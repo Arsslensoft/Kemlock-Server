@@ -1,4 +1,4 @@
-//! Emailed codes as the second step of a Kemlock sign-in.
+//! Emailed codes as the second step of a Klavidor sign-in.
 //!
 //! - `POST /kem/v1/auth/two-factor/email/send` mails a code to the address the account set up.
 //! - `POST /kem/v1/auth/two-factor/email` answers the second step with the emailed code, and

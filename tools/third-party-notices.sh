@@ -77,10 +77,10 @@ fi
 
 {
   cat <<'HEADER'
-KEMLOCK SERVER: THIRD-PARTY NOTICES
-===================================
+KLAVIDOR SERVER: THIRD-PARTY NOTICES
+====================================
 
-Kemlock Server is licensed AGPL-3.0-only (LICENSE). The binaries and the web vault in this
+Klavidor Server is licensed AGPL-3.0-only (LICENSE). The binaries and the web vault in this
 distribution include the third-party software below, each under its own licence. NOTICE lists the
 third-party files that are part of the repository itself.
 

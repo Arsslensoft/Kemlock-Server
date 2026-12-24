@@ -1,4 +1,4 @@
-# Home Assistant add-on image: the official Kemlock Server image's binaries on Home Assistant's
+# Home Assistant add-on image: the official Klavidor Server image's binaries on Home Assistant's
 # base image.
 #
 # The official image is built from scratch (no shell), and an add-on needs a shell to turn its
@@ -10,13 +10,15 @@
 # (it reads FROM lines), so do not wait for it to propose a new base image. When you move one, move
 # the others.
 #
-# The Kemlock Server image the binaries come from is pinned by digest too, at a released version:
+# The Klavidor Server image the binaries come from is pinned by digest too, at a released version:
 # the tag says which release, the digest is what is built. Home Assistant passes no version of its
 # own for it, and a release only pushes a major tag from 1.0 on. Dependabot reads this FROM line and
 # proposes the next release with its digest; move config.yaml's version in the same pull request
 # (tools/check-versions.sh, run by CI, fails when the two differ). By
 # hand, the digest is
-#   docker buildx imagetools inspect ghcr.io/arsslensoft/kemlock-server:<version> --format '{{.Manifest.Digest}}'
+#   docker buildx imagetools inspect ghcr.io/arsslensoft/klavidor-server:<version> --format '{{.Manifest.Digest}}'
+# 0.4.1 exists under the image's old name only (kemlock-server). When moving to 0.5.0 or later,
+# change the name in the FROM line to klavidor-server too: Dependabot keeps the name it reads.
 ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.22@sha256:1967b25b597a43fa46ce3eef5267b525e946d559d0b397c60af717dde15a2696
 
 FROM ghcr.io/arsslensoft/kemlock-server:0.4.1@sha256:71d689e71883461fa4339dcc6c9b973b2fa1ed7c8adb40b4810756c05c8962c8 AS kemlock

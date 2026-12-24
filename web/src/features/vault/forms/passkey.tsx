@@ -1,5 +1,5 @@
 // The passkey "form": there is nothing to type. A website makes a passkey when it asks for one,
-// and Kemlock saves it to the vault. This page says so.
+// and Klavidor saves it to the vault. This page says so.
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 

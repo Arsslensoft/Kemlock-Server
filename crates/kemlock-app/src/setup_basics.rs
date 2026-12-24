@@ -1,4 +1,4 @@
-//! The "Server basics" of first-run setup: who may join, the outgoing mail, Kemlock's push relay
+//! The "Server basics" of first-run setup: who may join, the outgoing mail, Klavidor's push relay
 //! and the backups.
 //!
 //! The setup screens collect them and send them with `POST /kem/v1/setup/finish`. They are
@@ -67,7 +67,7 @@ pub struct ServerBasics {
     pub mail_user: String,
     /// The public address the admin chose; recorded, not applied. Empty records nothing.
     pub address: String,
-    /// Register with Kemlock's push relay.
+    /// Register with Klavidor's push relay.
     pub push: bool,
     /// `None` for no backups.
     pub backups: Option<BackupBasics>,

@@ -21,7 +21,7 @@ export interface SsoFinishResponse {
   methods: string[] | null;
   /** The sign-in made the account, which has no keys yet. */
   newAccount: boolean;
-  /** The provider did multi-factor authentication, so Kemlock's own second step was skipped. */
+  /** The provider did multi-factor authentication, so Klavidor's own second step was skipped. */
   mfaViaSso: boolean;
 }
 

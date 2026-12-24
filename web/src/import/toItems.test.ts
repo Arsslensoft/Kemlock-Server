@@ -304,7 +304,7 @@ describe('what an export holds is stored where every client reads it', () => {
     ]);
   });
 
-  it('restores the items of a Kemlock export whole, under new ids that still name each other', () => {
+  it('restores the items of a Klavidor export whole, under new ids that still name each other', () => {
     const loginId = '11111111-1111-4111-8111-111111111111';
     const codeId = '22222222-2222-4222-8222-222222222222';
     const { items, left } = batchToItems(

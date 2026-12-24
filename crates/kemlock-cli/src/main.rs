@@ -13,7 +13,7 @@ use kemlock_server::keys;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-kemlock-cli: administration for Kemlock Server
+kemlock-cli: administration for Klavidor Server
 
 usage: kemlock-cli <command>
 

@@ -232,7 +232,7 @@ test('Import & export: the page loads, and the installed importer refuses an emp
   await page.getByRole('radio', { name: /CSV, not encrypted/ }).check();
   await expect(page.getByText(/A CSV file isn't encrypted/)).toBeVisible();
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export', exact: true }).click()]);
-  expect(download.suggestedFilename()).toMatch(/^kemlock-export-\d{4}-\d{2}-\d{2}\.csv$/);
+  expect(download.suggestedFilename()).toMatch(/^klavidor-export-\d{4}-\d{2}-\d{2}\.csv$/);
 });
 
 test('Import & export: a Bitwarden JSON file is read, previewed and imported', async ({ page }) => {

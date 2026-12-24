@@ -1,4 +1,4 @@
-// Seals a file as `KMA1`, the format the Kemlock app writes an attachment in and the server stores
+// Seals a file as `KMA1`, the format the Klavidor app writes an attachment in and the server stores
 // (docs/crypto.md, "Files"):
 //
 //   "KMA1" | nonce prefix (8 random bytes) | chunk 0 | chunk 1 | ... | last chunk
@@ -32,7 +32,7 @@ export function newFileKey(): Uint8Array {
   return random(32);
 }
 
-/** The key as the body keeps it: standard base64, as the Kemlock app reads it. */
+/** The key as the body keeps it: standard base64, as the Klavidor app reads it. */
 export function fileKeyText(key: Uint8Array): string {
   let binary = '';
   for (const byte of key) binary += String.fromCharCode(byte);

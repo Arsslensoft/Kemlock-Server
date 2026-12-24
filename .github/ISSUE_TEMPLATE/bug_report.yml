@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Kemlock Server does not work as it should.
+description: Something in Klavidor Server does not work as it should.
 title: "bug: "
 labels: ["bug"]
 body:
@@ -7,8 +7,8 @@ body:
     attributes:
       value: |
         Thanks for reporting. If this is a security problem, **stop** and use a
-        [private security advisory](https://github.com/Arsslensoft/Kemlock-Server/security/advisories/new)
-        instead. For questions, use [Discussions](https://github.com/Arsslensoft/Kemlock-Server/discussions).
+        [private security advisory](https://github.com/Arsslensoft/Klavidor-Server/security/advisories/new)
+        instead. For questions, use [Discussions](https://github.com/Arsslensoft/Klavidor-Server/discussions).
   - type: checkboxes
     id: checks
     attributes:
@@ -55,7 +55,7 @@ body:
     attributes:
       label: Client
       options:
-        - Kemlock app
+        - Klavidor app
         - Amethystora Vault
         - Web vault
         - Admin console
@@ -67,7 +67,7 @@ body:
     id: client-version
     attributes:
       label: Client version and platform
-      description: For example Kemlock 0.9 on Android 15, or Amethystora Vault 1.2 on Fedora.
+      description: For example Klavidor 0.9 on Android 15, or Amethystora Vault 1.2 on Fedora.
     validations:
       required: false
   - type: textarea

@@ -67,7 +67,7 @@ describe('the card number', () => {
   it('shows no badge for a brand it does not know, and takes the number once it passes the check', async () => {
     const { user } = setup();
     await user.type(number(), '000000000000');
-    expect(screen.getByText(/The brand is not one Kemlock knows/)).toBeInTheDocument();
+    expect(screen.getByText(/The brand is not one Klavidor knows/)).toBeInTheDocument();
     expect(number().parentElement?.querySelector('.brand-badge')).toBeNull();
   });
 

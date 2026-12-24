@@ -1,5 +1,5 @@
 //! Push: the device tokens a mobile app registers, the installation the server may hold with
-//! Kemlock's optional push relay, and the small log replicas read to nudge each other's sockets.
+//! Klavidor's optional push relay, and the small log replicas read to nudge each other's sockets.
 //!
 //! A push carries nothing but its type: `sync`, or `approval` when a new device asks to sign in.
 //! The server sends it itself: to Apple's push service with the operator's own key, and to a
@@ -28,7 +28,7 @@ pub const MAX_UNIFIEDPUSH_PER_USER: usize = 20;
 /// Which service a push token is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PushKind {
-    /// Firebase Cloud Messaging. Kemlock does not use it: no new token of this kind is accepted
+    /// Firebase Cloud Messaging. Klavidor does not use it: no new token of this kind is accepted
     /// and none is sent to. The variant stays so rows an older server stored still read.
     Fcm,
     /// Apple Push Notification service (iOS).

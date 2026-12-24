@@ -2,7 +2,7 @@
 //! and the rule it gives the write use cases.
 //!
 //! Once an owner asked (the account for its vault, an owner or admin for a space), this server
-//! refuses an unsigned `kem1` write for it. A signed write does not set it: the Kemlock app does not
+//! refuses an unsigned `kem1` write for it. A signed write does not set it: the Klavidor app does not
 //! sign yet, and a vault one of its devices writes would be locked out by the first signed write of
 //! another. The default will change once the app signs. The cryptographic check of a signature is done where the
 //! writer's bundle is read (the API layer), because this crate has no crypto of its own; the

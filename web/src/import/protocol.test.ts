@@ -110,7 +110,7 @@ describe('the dispatcher', () => {
     });
     expect(wasm.exportEncrypted).toHaveBeenCalledWith('bitwarden-json', JSON.stringify(items), 'a password');
     const kemlock = await dispatch('exportEncrypted', ['kemlock-json', items, 'a password']);
-    expect(kemlock.filename).toBe('kemlock-export-2026-11-22.json');
+    expect(kemlock.filename).toBe('klavidor-export-2026-11-22.json');
   });
 
   it('refuses an export it can not write before it loads the module', async () => {
@@ -213,7 +213,7 @@ describe('the worker loop with the page’s client', () => {
     const { port, transfers } = channel(dispatch);
     const client = createImportClient(() => port);
     const result = await client.exportEncrypted('kemlock-json', [{ id: 'a', kind: 'note', data: {} }], 'pw');
-    expect(result.filename).toBe('kemlock-export-2026-11-22.json');
+    expect(result.filename).toBe('klavidor-export-2026-11-22.json');
     expect(result.bytes).toEqual(new Uint8Array([123, 125]));
     expect(transfers.at(-1)).toHaveLength(1);
   });

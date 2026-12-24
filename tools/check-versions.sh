@@ -34,7 +34,8 @@ problem() {
 workspace=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n 1)
 chart_app=$(sed -n 's/^appVersion: "\([^"]*\)"$/\1/p' deploy/helm/kemlock-server/Chart.yaml)
 addon=$(sed -n 's/^version: "\([^"]*\)"$/\1/p' deploy/home-assistant/kemlock-server/config.yaml)
-pinned=$(sed -n 's#^FROM ghcr.io/arsslensoft/kemlock-server:\([0-9][^@ ]*\)@sha256:.*#\1#p' \
+# The add-on may pin either image name: up to 0.4.1 the image was published as kemlock-server only.
+pinned=$(sed -n -E 's#^FROM ghcr\.io/arsslensoft/(klavidor|kemlock)-server:([0-9][^@ ]*)@sha256:.*#\2#p' \
   deploy/home-assistant/kemlock-server/Dockerfile)
 
 [ -n "$workspace" ] || problem "no workspace version found in Cargo.toml"
@@ -64,15 +65,15 @@ tag_in() { # file, sed expression that prints the image tag
 check_series() {
   local file=$1 found=$2
   if [ -z "$found" ]; then
-    problem "$file: no kemlock-server image tag found"
+    problem "$file: no klavidor-server image tag found"
   elif [ "$found" != "$series" ]; then
     problem "$file floats on image tag $found but the release series is $series"
   fi
 }
-check_series compose.yaml "$(tag_in compose.yaml 's#^ *image: ghcr.io/arsslensoft/kemlock-server:\([^ ]*\) *$#\1#p')"
-check_series deploy/proxy/traefik/compose.yaml "$(tag_in deploy/proxy/traefik/compose.yaml 's#^ *image: ghcr.io/arsslensoft/kemlock-server:\([^ ]*\) *$#\1#p')"
-check_series deploy/podman/kemlock.container "$(tag_in deploy/podman/kemlock.container 's#^Image=ghcr.io/arsslensoft/kemlock-server:\(.*\)$#\1#p')"
-check_series deploy/unraid/kemlock-server.xml "$(tag_in deploy/unraid/kemlock-server.xml 's#^ *<Repository>ghcr.io/arsslensoft/kemlock-server:\([^<]*\)</Repository>#\1#p')"
+check_series compose.yaml "$(tag_in compose.yaml 's#^ *image: ghcr.io/arsslensoft/klavidor-server:\([^ ]*\) *$#\1#p')"
+check_series deploy/proxy/traefik/compose.yaml "$(tag_in deploy/proxy/traefik/compose.yaml 's#^ *image: ghcr.io/arsslensoft/klavidor-server:\([^ ]*\) *$#\1#p')"
+check_series deploy/podman/kemlock.container "$(tag_in deploy/podman/kemlock.container 's#^Image=ghcr.io/arsslensoft/klavidor-server:\(.*\)$#\1#p')"
+check_series deploy/unraid/kemlock-server.xml "$(tag_in deploy/unraid/kemlock-server.xml 's#^ *<Repository>ghcr.io/arsslensoft/klavidor-server:\([^<]*\)</Repository>#\1#p')"
 check_series deploy/truenas/kemlock-server/ix_values.yaml "$(tag_in deploy/truenas/kemlock-server/ix_values.yaml 's#^ *tag: "\([^"]*\)" *$#\1#p')"
 
 exit "$fail"

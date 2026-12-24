@@ -23,7 +23,7 @@ export type ItemData = {
   name?: string;
   notes?: string;
   favorite?: boolean;
-  /** Epoch ms, as the Kemlock app writes it; older web saves hold an ISO string. */
+  /** Epoch ms, as the Klavidor app writes it; older web saves hold an ISO string. */
   updatedAt?: string | number;
   /** Set while the item is in the Trash; the item is removed for good 30 days later. */
   trashedAt?: string;
@@ -1158,7 +1158,7 @@ export interface SaveInput {
   /** The fields the form owns; other fields of `existing.data` survive. */
   fields: ItemData;
   /**
-   * The item is an entry of the Kemlock app (a key or a contact): it carries its own `id`, the
+   * The item is an entry of the Klavidor app (a key or a contact): it carries its own `id`, the
    * item's, and `addedAt` and `updatedAt` as epoch milliseconds, as the app reads them.
    */
   entry?: boolean;

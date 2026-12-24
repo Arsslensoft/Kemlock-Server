@@ -155,7 +155,7 @@ const KEPT: Record<'differs' | 'newer' | 'gone' | 'refused' | 'unlisted' | 'wait
 const putByName = (item: Unsent) =>
   itemName({ ...item, format: 'kem1', keyVersion: 1, opened: true, sizes: { ciphertext: 0, itemKey: 0 } });
 
-/** Whether a copy can be kept as a new item: Kemlock's own items are not. */
+/** Whether a copy can be kept as a new item: Klavidor's own items are not. */
 const copyable = (item: Unsent) => Boolean(item.differs) && !isHiddenKind(item.kind);
 
 /** Why a copy that differs isn't sent. */

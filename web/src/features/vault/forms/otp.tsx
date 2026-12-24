@@ -1,4 +1,4 @@
-// The MFA code form (the stored kind is `otp`). Its items are the Kemlock app's own entries
+// The MFA code form (the stored kind is `otp`). Its items are the Klavidor app's own entries
 // (kemlock-core `OtpAccount`), so the keys are the app's: `issuer`, `label`, `secret`, `websites`.
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, useWatch } from 'react-hook-form';

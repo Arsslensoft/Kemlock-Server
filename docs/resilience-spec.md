@@ -1,11 +1,11 @@
-# Kemlock Post-Breach Resilience Specification (v2)
+# Klavidor Post-Breach Resilience Specification (v2)
 
 > **Status:** Proposed Design Specification  
 > **Date:** 2026-12-02  
 > **Companion Plan:** [kemlock-resilience-plan-2026-12-02.md](../../kemlock-resilience-plan-2026-12-02.md)  
 > **Builds on:** [crypto.md](./crypto.md)
 >
-> **Secret Keys are not offered yet.** No Kemlock client enrols one, so every account is protected by
+> **Secret Keys are not offered yet.** No Klavidor client enrols one, so every account is protected by
 > its master password alone, and the guarantees below that rest on a Secret Key (the `v2` column of
 > the threat model) do not hold for any account today. The server can't require one.
 
@@ -15,7 +15,7 @@
 
 The November 2026 1Password security incident demonstrated a realistic, high-impact adversary class for zero-knowledge password managers: **compromise of corporate source control / CI-CD leading to malicious code execution inside backend services**, exposing authentication metadata (SRP parameters) and account records.
 
-Kemlock's existing `v1` architecture ([crypto.md](./crypto.md)) already outperforms classic SRP-only designs against a **database-only breach**:
+Klavidor's existing `v1` architecture ([crypto.md](./crypto.md)) already outperforms classic SRP-only designs against a **database-only breach**:
 
 - Accounts use **OPAQUE-3DH (RFC 9807)** (`kemlock-crypto/src/opaque.rs`, `kemlock-core/lib/crypto/opaque/`) with **Argon2id** (`m = 65536` KiB, `t = 3`, `p = 4`), so the master password never crosses the wire.
 - `wrappedRootKey` is encrypted under `HKDF(masterKey || OPAQUE_export_key)` (`password_wrap.dart`), so a database dump without `OpaqueServer`'s OPRF secret cannot even test password guesses offline.
@@ -27,7 +27,7 @@ However, under a **1Password-style backend code-execution / memory+DB compromise
 2. **Single global `OpaqueServer` key:** `load_opaque_server` loads one static `ServerSetup` for the entire server. Compromising that key compromises the OPRF seed for every user on the instance, with no built-in epoch rotation or process/HSM isolation.
 3. **Server-served Web Vault (`kemlock-server/web`):** If CI/CD or backend code is compromised, malicious JavaScript served to web-vault users can exfiltrate plaintext passwords or `rootKey` before OPAQUE runs.
 
-This specification defines **Kemlock Resilience v2** to ensure user passwords and vaults remain mathematically immune even under full backend, database, key-store, and TLS compromise.
+This specification defines **Klavidor Resilience v2** to ensure user passwords and vaults remain mathematically immune even under full backend, database, key-store, and TLS compromise.
 
 ---
 
@@ -233,7 +233,7 @@ Because the November 2026 1Password breach entered via a **compromised GitHub ac
 
 ## 6. Pillar 4: Passwordless / Passkey PRF Primary Unlock
 
-Kemlock already implements Passkey PRF root-key wrapping (`openWithPrf` in `km_signin.dart`, `kemlock-wasm/src/prf.rs`) and passwordless accounts ([crypto.md](./crypto.md#L382) "Keys of an account that has no password").
+Klavidor already implements Passkey PRF root-key wrapping (`openWithPrf` in `km_signin.dart`, `kemlock-wasm/src/prf.rs`) and passwordless accounts ([crypto.md](./crypto.md#L382) "Keys of an account that has no password").
 
 To reduce password attack surface even further:
 - Promote **Passkey + PRF** as the recommended primary sign-in & unlock method (with 2-of-3 Recovery Kit as offline backup).

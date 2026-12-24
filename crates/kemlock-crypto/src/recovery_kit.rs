@@ -1,7 +1,7 @@
 //! The Recovery Kit: a random 32-byte kit key split into pieces with Shamir's secret sharing over
 //! GF(2^8), and the root key wrapped under that key.
 //!
-//! The pieces are the Kemlock app's, byte for byte (`docs/crypto.md`, "The Recovery Kit"):
+//! The pieces are the Klavidor app's, byte for byte (`docs/crypto.md`, "The Recovery Kit"):
 //!
 //! ```text
 //! BMCKIT1-<kit id>-<needed><made><piece>-<key share>-<check>

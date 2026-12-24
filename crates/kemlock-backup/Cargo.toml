@@ -1,6 +1,6 @@
 [package]
 name = "kemlock-backup"
-description = "Kemlock Server's backups: an age-encrypted archive of the database rows, files and configuration"
+description = "Klavidor Server's backups: an age-encrypted archive of the database rows, files and configuration"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

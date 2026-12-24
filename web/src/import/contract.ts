@@ -7,7 +7,7 @@
 // worker is src/import/worker.ts. The batch crosses as the crate's own serde JSON: snake_case field
 // names, kebab-case enum values, file bytes as standard base64.
 
-/** An item of a Kemlock export, as the vault stored it. */
+/** An item of a Klavidor export, as the vault stored it. */
 export interface KemlockEntry {
   id: string;
   kind: string;
@@ -191,7 +191,7 @@ export interface ImportBatch {
   /** Files from the export. This build does not upload them; the count is shown as a warning. */
   files: Array<{ name: string; media_type: string | null; data: string; owner: { kind: string; index: number } | null }>;
   skipped: BatchSkipped[];
-  /** The items of a Kemlock export, whole. When there are any, the lists above are empty. */
+  /** The items of a Klavidor export, whole. When there are any, the lists above are empty. */
   kemlock?: KemlockEntry[];
 }
 
@@ -275,7 +275,7 @@ export interface ImportOps {
    * wasm: `exportEncrypted(format: 'kemlock-json' | 'bitwarden-json', itemsJson: string,
    * password: string): Uint8Array`, written by `kemlock_import::bitwarden_export`: Bitwarden's
    * password-protected JSON, and the same file with a `kemlock` member that holds every item as
-   * Kemlock stores it. The worker names the file and gives its media type.
+   * Klavidor stores it. The worker names the file and gives its media type.
    */
   exportEncrypted: {
     args: [format: Exclude<ExportFormat, 'csv'>, items: ExportItem[], password: string];

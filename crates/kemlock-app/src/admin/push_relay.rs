@@ -1,4 +1,4 @@
-//! Push, as the admin console shows it, and Kemlock's optional push relay, as it turns it on and off.
+//! Push, as the admin console shows it, and Klavidor's optional push relay, as it turns it on and off.
 //!
 //! The server pushes to iPhones itself when it holds an Apple key, and to Android phones through
 //! UnifiedPush always; the console shows both. The relay is a hosted fallback for iPhones on a
@@ -19,7 +19,7 @@ pub struct RelayStatus {
     pub enabled: bool,
     /// The relay's id for this server. Not a secret: the key it holds is never shown.
     pub installation_id: Option<String>,
-    /// The relay the server talks to (`KEMLOCK_PUSH_RELAY_URL`, or Kemlock's).
+    /// The relay the server talks to (`KEMLOCK_PUSH_RELAY_URL`, or Klavidor's).
     pub relay_url: String,
     /// Whether the server holds an Apple push key, so it pushes to iPhones itself.
     pub apns_configured: bool,

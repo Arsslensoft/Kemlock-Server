@@ -4,7 +4,7 @@
 //! SSO decides who may sign in and never holds or hands out a vault key; a vault opens on the
 //! device, from a trusted-device key, an approval from another device or the master password.
 //!
-//! The flow, as the Kemlock app plans it (decision 9 of `add-kemlock-server-sync`):
+//! The flow, as the Klavidor app plans it (decision 9 of `add-kemlock-server-sync`):
 //!
 //! 1. [`SsoStart`]: the phone sends a PKCE challenge, its own `state` and a DPoP proof; the server
 //!    answers with the provider's authorization URL. The URL's `state` is the server's, sealed.

@@ -25,7 +25,7 @@ fn factor(method: &str) -> Option<Factor> {
 /// something the person is). One kind alone, such as a password, or a password and a second
 /// password, is not enough. Values are compared case-insensitively. An absent `amr` shows nothing.
 ///
-/// Kemlock's own two-step check is skipped only when this is true (design, "Policies").
+/// Klavidor's own two-step check is skipped only when this is true (design, "Policies").
 pub fn amr_shows_mfa(amr: &[String]) -> bool {
     let mut seen: Vec<Factor> = Vec::new();
     for value in amr {

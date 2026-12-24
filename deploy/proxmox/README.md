@@ -1,7 +1,7 @@
-# Kemlock Server on Proxmox VE
+# Klavidor Server on Proxmox VE
 
 A [community-scripts](https://community-scripts.org) style installer: it creates an LXC container
-and installs Kemlock Server in it, on Debian 13 or Alpine, amd64 or arm64.
+and installs Klavidor Server in it, on Debian 13 or Alpine, amd64 or arm64.
 
 ```
 deploy/proxmox/
@@ -16,7 +16,7 @@ deploy/proxmox/
 As root in the Proxmox VE host's shell:
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/Arsslensoft/Kemlock-Server/main/deploy/proxmox/ct/kemlock-server.sh)"
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/Arsslensoft/Klavidor-Server/main/deploy/proxmox/ct/kemlock-server.sh)"
 ```
 
 It asks for Default or Advanced settings and for Debian or Alpine, then builds the container. The
@@ -58,7 +58,9 @@ pinned, only when it is set explicitly).
 - Caddy from the distribution's packages, as the HTTPS front on port **8443**.
 
 The script checks the archive's SHA-256 against `SHA256SUMS` and its cosign signature against the
-release workflow's identity; a bad or missing signature stops the install or update. cosign is in
+release workflow's identity (the repository was `Arsslensoft/Kemlock-Server` up to 0.4.1 and is
+`Arsslensoft/Klavidor-Server` after it, and the script picks by version); a bad or missing
+signature stops the install or update. cosign is in
 no Debian 13 package, so the script downloads a pinned cosign release from Sigstore (checked
 against that release's checksum file) into `/usr/local/lib/kemlock`. A container installed before
 this check keeps the helper it was installed with, which checks only the SHA-256, until it is
@@ -76,7 +78,7 @@ An install, and every update run inside the container, need HTTPS (port 443) out
 
 ## HTTPS
 
-Kemlock Server speaks plain HTTP, and its first-run setup works only over HTTPS or from localhost.
+Klavidor Server speaks plain HTTP, and its first-run setup works only over HTTPS or from localhost.
 It has no native TLS, so Caddy listens on `https://<container-ip>:8443`
 with `tls internal` (a certificate from Caddy's own local CA) and proxies to `127.0.0.1:8080`. WebSocket upgrades pass through. The server listens
 on loopback only. The browser warns once about the certificate; to trust it, import Caddy's root
@@ -153,8 +155,9 @@ text to give them, not a file their CI reads. To submit:
 2. Keep the files under `ct/`, `install/` and `json/` as they are, and open the pull request
    against DevScripts with its template.
 3. The engine derives the install script's name from `APP`, lower-cased with spaces removed, which
-   is why `APP` is `Kemlock-Server` and the files are `kemlock-server*`. If the reviewers want the
-   name `Kemlock Server`, they rename both files to `kemlockserver*`.
+   is why `APP` is still `Kemlock-Server`, the name before Klavidor, and the files are
+   `kemlock-server*`: existing containers run `update` under that name. If the reviewers want a
+   Klavidor name, the files are renamed with it and the old ones have to stay for those containers.
 
 Test with the command at the top until then. The engine takes `dev_mode`, for example
 `dev_mode=trace,keep bash -c "$(curl ...)"` keeps a container whose install failed.

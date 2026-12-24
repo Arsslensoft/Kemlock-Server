@@ -24,7 +24,7 @@ pub fn decode(field: &str, value: &str) -> Result<Vec<u8>, Problem> {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigResponse {
-    /// Always `"kemlock-server"`: how a client tells this is a Kemlock Server.
+    /// Always `"kemlock-server"`: how a client tells this is a Klavidor Server.
     pub server: String,
     /// The API version families served.
     pub api_versions: Vec<String>,
@@ -150,7 +150,7 @@ pub struct ServerBasicsDto {
     /// The public address chosen at setup; recorded for the console, not applied.
     #[serde(default)]
     pub address: String,
-    /// Register with Kemlock's push relay.
+    /// Register with Klavidor's push relay.
     #[serde(default)]
     pub push: bool,
     /// Turn scheduled backups on.

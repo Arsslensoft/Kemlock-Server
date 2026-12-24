@@ -1,4 +1,4 @@
-//! Account keys: the root key, the Kemlock user key and the labelled children.
+//! Account keys: the root key, the Klavidor user key and the labelled children.
 //!
 //! ```text
 //! root key (64 random bytes)
@@ -16,7 +16,7 @@ use crate::{
     rand,
 };
 
-/// The label of the Kemlock user key under the root key.
+/// The label of the Klavidor user key under the root key.
 pub const USER_LABEL: &str = "kemlock/v1/user";
 /// The child key that wraps item keys of the owner.
 pub const ITEM_WRAP_LABEL: &str = "kemlock/v1/item-wrap";
@@ -85,7 +85,7 @@ impl RootKey {
         &self.0
     }
 
-    /// The Kemlock user key, `HKDF(ikm = root, salt = absent, info = "kemlock/v1/user", L = 32)`.
+    /// The Klavidor user key, `HKDF(ikm = root, salt = absent, info = "kemlock/v1/user", L = 32)`.
     pub fn user_key(&self) -> Result<SecretKey, Error> {
         self.user_key_in::<Active>()
     }

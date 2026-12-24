@@ -1,5 +1,5 @@
 // A login's websites, each with its own match rule. The item JSON holds them the way the
-// Kemlock app writes them (mobile/test/fixtures/logins/sync-with-uris.json): `uris` is a list of
+// Klavidor app writes them (mobile/test/fixtures/logins/sync-with-uris.json): `uris` is a list of
 // `{ uri, match? }` where `match` is the rule number (absent is Default), and `websites`
 // lists the hosts. The web vault's own `urls` is kept in step so older readers still see them.
 // Reading tolerates any of the three.

@@ -8,7 +8,7 @@ failed fetch, an offline server):
 - `two_factor.json`: sites with two-factor authentication (MIT, 2FA Directory by 2factorauth).
 - `passkeys.json`: sites with passkeys (CC BY 4.0, 2FA Directory by 2factorauth).
 
-They are **copied, byte for byte, from kemlock-core's `data/reports/`** at the commit the Kemlock
+They are **copied, byte for byte, from kemlock-core's `data/reports/`** at the commit the Klavidor
 app, the browser extension and this repository pin. Do not edit them here: refresh them in
 kemlock-core (`tool/data/update.dart`), then copy:
 

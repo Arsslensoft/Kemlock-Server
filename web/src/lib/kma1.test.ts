@@ -41,7 +41,7 @@ describe('kma1Length', () => {
 });
 
 describe('sealKma1', () => {
-  it('writes the format the Kemlock app reads, chunk for chunk', async () => {
+  it('writes the format the Klavidor app reads, chunk for chunk', async () => {
     for (const size of [0, 1, 100, CHUNK - 1, CHUNK, CHUNK + 1, 2 * CHUNK, 3 * CHUNK + 17]) {
       const plain = bytes(size);
       const sealed = await sealKma1(KEY, plain, PREFIX);
@@ -83,7 +83,7 @@ describe('file keys and ids', () => {
   });
 });
 
-// The Kemlock app's own files, written when the format was added and never regenerated: the same
+// The Klavidor app's own files, written when the format was added and never regenerated: the same
 // bytes crates/kemlock-blob checks on the server side. What this writes must match them to the byte.
 // They are read from the working directory (web/): under jsdom import.meta.url is not a file: URL.
 const dir = resolve(process.cwd(), '..', 'crates', 'kemlock-blob', 'tests', 'fixtures');

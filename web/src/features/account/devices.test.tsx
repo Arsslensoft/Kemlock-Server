@@ -90,7 +90,7 @@ describe('approval requests', () => {
 });
 
 describe('device helpers', () => {
-  it('tell Kemlock apps from the others', () => {
+  it('tell Klavidor apps from the others', () => {
     expect(isKemlockApp('kemlock-ios')).toBe(true);
     expect(isKemlockApp('other')).toBe(false);
     expect(isKemlockApp('amethystora')).toBe(true);
@@ -108,7 +108,7 @@ describe('device helpers', () => {
     // This browser can trust itself, or stop.
     expect(deviceMenu({ kind: 'kemlock-web', trusted: false, current: true })).toEqual(['trust', 'sign-out']);
     expect(deviceMenu({ kind: 'kemlock-web', trusted: true, current: true })).toEqual(['untrust', 'sign-out']);
-    // Another Kemlock app can be taken off; one that is not trusted still lists Trust this device,
+    // Another Klavidor app can be taken off; one that is not trusted still lists Trust this device,
     // which the screen shows off, because only that app can turn it on.
     expect(deviceMenu({ kind: 'kemlock-ios', trusted: true, current: false })).toEqual(['untrust', 'sign-out']);
     expect(deviceMenu({ kind: 'kemlock-android', trusted: false, current: false })).toEqual(['trust', 'sign-out']);
@@ -118,7 +118,7 @@ describe('device helpers', () => {
       expect(deviceMenu({ kind, trusted: false, current: false })).toEqual(['trust', 'sign-out']);
     }
     // A trusted device of any kind can be taken off: the server keeps a copy for any device on the
-    // Kemlock API.
+    // Klavidor API.
     for (const kind of ['amethystora', 'other'] as const) {
       expect(deviceMenu({ kind, trusted: true, current: false })).toEqual(['untrust', 'sign-out']);
     }
@@ -411,31 +411,31 @@ describe('DevicesView', () => {
     expect(within(row).getByText('Last sync 1 hour ago')).toBeInTheDocument();
   });
 
-  it('colours the tile of a Kemlock app or Amethystora Vault and fades that of any other device', () => {
+  it('colours the tile of a Klavidor app or Amethystora Vault and fades that of any other device', () => {
     view({
       others: [
-        device({ id: 'a1', name: 'Amethystora on Kemlock', kind: 'amethystora' }),
+        device({ id: 'a1', name: 'Amethystora on Klavidor', kind: 'amethystora' }),
         device({ id: 'a3', name: 'Build tool', kind: 'other' }),
       ],
     });
-    const kemlock = screen.getByText('Amethystora on Kemlock').closest('.row') as HTMLElement;
+    const kemlock = screen.getByText('Amethystora on Klavidor').closest('.row') as HTMLElement;
     const other = screen.getByText('Build tool').closest('.row') as HTMLElement;
     expect(kemlock.querySelector('.tile')).not.toHaveClass('faint');
     expect(other.querySelector('.tile')).toHaveClass('faint');
   });
 
-  it('names the extension "Kemlock for browsers" and the web vault apart from it', () => {
+  it('names the extension "Klavidor for browsers" and the web vault apart from it', () => {
     view({
       others: [
-        device({ id: 'e1', name: 'Kemlock, Firefox', kind: 'kemlock-browser' }),
+        device({ id: 'e1', name: 'Klavidor, Firefox', kind: 'kemlock-browser' }),
         device({ id: 'w1', name: 'Web vault, Firefox', kind: 'kemlock-web' }),
       ],
     });
-    const extension = screen.getByText('Kemlock, Firefox').closest('.row') as HTMLElement;
-    expect(within(extension).getByText('Kemlock for browsers')).toBeInTheDocument();
+    const extension = screen.getByText('Klavidor, Firefox').closest('.row') as HTMLElement;
+    expect(within(extension).getByText('Klavidor for browsers')).toBeInTheDocument();
     const web = screen.getByText('Web vault, Firefox').closest('.row') as HTMLElement;
-    expect(within(web).getByText('Kemlock web vault')).toBeInTheDocument();
-    expect(within(web).queryByText('Kemlock for browsers')).toBeNull();
+    expect(within(web).getByText('Klavidor web vault')).toBeInTheDocument();
+    expect(within(web).queryByText('Klavidor for browsers')).toBeNull();
   });
 
   it('says plainly when the server has no device list', () => {
@@ -520,7 +520,7 @@ describe('the Connect dialog', () => {
     ).toBeInTheDocument();
     const steps = Array.from(dialog.querySelectorAll('.stack-steps > p')).map((p) => p.textContent);
     expect(steps).toEqual([
-      'Kemlock: Settings, Sync, Kemlock Server, then sign in.',
+      'Klavidor: Settings, Sync, Klavidor Server, then sign in.',
       'Amethystora Vault: the Sync page, with this address as the server.',
     ]);
   });
@@ -703,7 +703,7 @@ describe('trust in the table', () => {
     expect(screen.getByRole('menuitem', { name: 'Trust this device' })).toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('offers a trusted Kemlock app Stop trusting, then Sign out', async () => {
+  it('offers a trusted Klavidor app Stop trusting, then Sign out', async () => {
     const phone = device({ id: 'd7', name: 'Sam’s iPhone 16', kind: 'kemlock-ios', trusted: true });
     const props = view({ others: [phone] });
     const user = userEvent.setup();
@@ -717,16 +717,16 @@ describe('trust in the table', () => {
     expect(props.onSignOut).not.toHaveBeenCalled();
   });
 
-  it('lists Trust this device, off, in another Kemlock app menu, with the reason tied to the menu', async () => {
+  it('lists Trust this device, off, in another Klavidor app menu, with the reason tied to the menu', async () => {
     const props = view({ others: [device({ name: 'Pixel 9', kind: 'kemlock-android', trusted: false })] });
     const user = userEvent.setup();
     expect(await openMenu(user, 'Pixel 9')).toEqual(['Trust this device', 'Sign out']);
     const trust = screen.getByRole('menuitem', { name: 'Trust this device' });
     expect(trust).toHaveAttribute('aria-disabled', 'true');
-    const note = screen.getByText('Only that device can turn this on: open Kemlock on it.');
+    const note = screen.getByText('Only that device can turn this on: open Klavidor on it.');
     expect(screen.getByRole('menu', { name: 'Actions for Pixel 9' })).toHaveAttribute('aria-describedby', note.id);
     expect(screen.getByRole('menu', { name: 'Actions for Pixel 9' })).toHaveAccessibleDescription(
-      'Only that device can turn this on: open Kemlock on it.',
+      'Only that device can turn this on: open Klavidor on it.',
     );
     await user.click(trust);
     expect(props.onTrust).not.toHaveBeenCalled();
@@ -734,7 +734,7 @@ describe('trust in the table', () => {
     expect(props.onSignOut).not.toHaveBeenCalled();
   });
 
-  it('gives a trusted Kemlock app no note: it is already trusted', async () => {
+  it('gives a trusted Klavidor app no note: it is already trusted', async () => {
     view({ others: [device({ name: 'Pixel 9', kind: 'kemlock-android', trusted: true })] });
     await openMenu(userEvent.setup(), 'Pixel 9');
     expect(document.querySelector('.menu-note')).toBeNull();

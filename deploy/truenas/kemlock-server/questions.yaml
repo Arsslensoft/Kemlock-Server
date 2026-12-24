@@ -1,5 +1,5 @@
 groups:
-  - name: Kemlock Configuration
+  - name: Klavidor Configuration
     description: How the server presents itself to clients.
   - name: Network Configuration
     description: How the server is reached.
@@ -11,7 +11,7 @@ groups:
 questions:
   - variable: kemlock
     label: ""
-    group: Kemlock Configuration
+    group: Klavidor Configuration
     schema:
       type: dict
       attrs:

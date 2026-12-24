@@ -131,7 +131,7 @@ where
             .await?
             .ok_or(AdminError::NotFound)?;
         let record = user.opaque_record.as_deref().ok_or(AdminError::State(
-            "this account has no Kemlock password to check; use a code from the authenticator app",
+            "this account has no Klavidor password to check; use a code from the authenticator app",
         ))?;
         let credential = credential_id(user.email.as_str());
         let resilience = self.users.resilience(actor.user).await?;

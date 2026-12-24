@@ -159,7 +159,7 @@ export interface AdminUser {
 
 /**
  * Where push stands (`GET /admin/v1/push-relay`): the Apple push and UnifiedPush the server sends
- * itself, and Kemlock's optional relay.
+ * itself, and Klavidor's optional relay.
  */
 export interface PushRelay {
   /** Whether this server has registered with the optional relay (iPhones it has no Apple key for). */

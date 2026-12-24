@@ -1,6 +1,6 @@
 [package]
 name = "kemlock-api-kem"
-description = "The Kemlock API, /kem/v1"
+description = "The Klavidor API, /kem/v1"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

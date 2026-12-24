@@ -1,4 +1,4 @@
-# Kemlock Server chart. Two shapes:
+# Klavidor Server chart. Two shapes:
 #
 #   One replica on SQLite (the default): a PersistentVolumeClaim holds /data.
 #
@@ -10,7 +10,7 @@
 replicaCount: 1
 
 image:
-  repository: ghcr.io/arsslensoft/kemlock-server
+  repository: ghcr.io/arsslensoft/klavidor-server
   # Empty means the chart's appVersion. Pin a digest in production: tag: "1.4.2@sha256:...".
   tag: ""
   pullPolicy: IfNotPresent

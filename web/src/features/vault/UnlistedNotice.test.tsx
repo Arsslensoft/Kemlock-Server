@@ -94,7 +94,7 @@ describe('what is held', () => {
     renderWithIntl(<UnlistedNotice />);
     expect(screen.getByText(/accepted before and doesn't have open now/)).toBeInTheDocument();
     expect(screen.queryByText('An item this browser never accepted')).not.toBeInTheDocument();
-    expect(screen.getByText('A Kemlock app that still has it can keep it.')).toBeInTheDocument();
+    expect(screen.getByText('A Klavidor app that still has it can keep it.')).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Delete' }));
     expect(within(screen.getByRole('dialog')).getByText(/can keep it\. Delete it for everyone/)).toBeInTheDocument();
   });

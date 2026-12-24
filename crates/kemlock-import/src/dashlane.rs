@@ -75,7 +75,7 @@ fn parse_zip(bytes: &[u8], ctx: &Context<'_>) -> Result<ImportBatch> {
             b.skip(
                 Some(&name),
                 SkipReason::UnsupportedKind,
-                Some("a CSV file Kemlock doesn't know"),
+                Some("a CSV file Klavidor doesn't know"),
             );
         }
     }

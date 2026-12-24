@@ -1,4 +1,4 @@
-// ICU messages (FormatJS) keyed by message id. The ids are the keys of en.json; Kemlock's
+// ICU messages (FormatJS) keyed by message id. The ids are the keys of en.json; Klavidor's
 // translations carry over by id. `t` is typed, so an unknown id is a compile error.
 import { Children, type ReactNode, useCallback } from 'react';
 import { IntlProvider, useIntl } from 'react-intl';

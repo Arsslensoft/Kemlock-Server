@@ -31,7 +31,7 @@ pub struct Branding {
 impl Branding {
     pub fn new(domain: impl Into<String>) -> Self {
         Branding {
-            app_name: "Kemlock".to_owned(),
+            app_name: "Klavidor".to_owned(),
             domain: domain.into(),
         }
     }
@@ -86,11 +86,11 @@ fn when(at: OffsetDateTime) -> String {
 
 fn kind_label(kind: DeviceKind) -> &'static str {
     match kind {
-        DeviceKind::KemlockAndroid => "Kemlock for Android",
-        DeviceKind::KemlockIos => "Kemlock for iOS",
-        DeviceKind::KemlockWeb => "Kemlock web vault",
-        DeviceKind::KemlockBrowser => "Kemlock for browsers",
-        DeviceKind::KemlockCli => "Kemlock command line",
+        DeviceKind::KemlockAndroid => "Klavidor for Android",
+        DeviceKind::KemlockIos => "Klavidor for iOS",
+        DeviceKind::KemlockWeb => "Klavidor web vault",
+        DeviceKind::KemlockBrowser => "Klavidor for browsers",
+        DeviceKind::KemlockCli => "Klavidor command line",
         DeviceKind::Amethystora => "Amethystora Vault",
         DeviceKind::Other => "an app",
     }
@@ -674,10 +674,10 @@ mod tests {
 
     #[test]
     fn a_browser_extension_is_named_as_such_in_the_device_facts() {
-        let mut notice = device("Kemlock for browsers, Firefox");
+        let mut notice = device("Klavidor for browsers, Firefox");
         notice.device_kind = DeviceKind::KemlockBrowser;
         let facts = device_facts(&notice);
-        assert!(facts.contains("App: Kemlock for browsers\n"), "{facts}");
+        assert!(facts.contains("App: Klavidor for browsers\n"), "{facts}");
         assert!(!facts.contains("web vault"));
     }
 
@@ -695,9 +695,9 @@ mod tests {
     fn an_approval_request_names_the_device_and_the_time_in_utc() {
         let r = render(&Notice::ApprovalRequest(device("Ada's phone")), &brand());
         assert_eq!(r.to, "ada@example.com");
-        assert_eq!(r.subject, "Approve a new device for your Kemlock account");
+        assert_eq!(r.subject, "Approve a new device for your Klavidor account");
         assert!(r.text.contains("Device: Ada's phone"));
-        assert!(r.text.contains("Kemlock for iOS"));
+        assert!(r.text.contains("Klavidor for iOS"));
         assert!(r.text.contains("203.0.113.0"));
         assert!(r.text.contains("2026-11-23 09:05 UTC"));
         assert!(r.text.contains("https://vault.example.com"));
@@ -724,7 +724,7 @@ mod tests {
     #[test]
     fn a_new_device_notice_is_not_an_approval_request() {
         let r = render(&Notice::NewDevice(device("Pixel")), &brand());
-        assert_eq!(r.subject, "New sign-in to your Kemlock account");
+        assert_eq!(r.subject, "New sign-in to your Klavidor account");
         assert!(r.text.contains("hadn't used before"));
     }
 
@@ -744,7 +744,7 @@ mod tests {
                 render(&emergency_notice(event, EmergencyKind::Takeover), &brand()).subject
             })
             .collect();
-        assert!(subjects.iter().all(|s| s.starts_with("Kemlock - ")));
+        assert!(subjects.iter().all(|s| s.starts_with("Klavidor - ")));
         subjects.sort();
         subjects.dedup();
         assert_eq!(subjects.len(), 6);
@@ -783,7 +783,7 @@ mod tests {
         );
         assert!(
             bare.text
-                .contains("Someone invited you to a shared space on Kemlock.")
+                .contains("Someone invited you to a shared space on Klavidor.")
         );
         let named = render(
             &Notice::Invitation(InvitationNotice {
@@ -892,7 +892,7 @@ mod tests {
         assert_eq!(r.to, "ada@example.com");
         assert_eq!(
             r.subject,
-            "Two-step login was switched off on your Kemlock account"
+            "Two-step login was switched off on your Klavidor account"
         );
         assert!(r.text.contains("2026-11-26 09:05 UTC"), "{}", r.text);
         assert!(r.text.contains("recovery code"));
@@ -912,7 +912,7 @@ mod tests {
         );
         assert_eq!(
             r.subject,
-            "A second step was turned off on your Kemlock account"
+            "A second step was turned off on your Klavidor account"
         );
         assert!(r.text.contains("Duo was turned off"), "{}", r.text);
         assert!(r.text.contains("2026-11-26 09:05 UTC"));
@@ -932,14 +932,14 @@ mod tests {
         };
         let shown = render_for(false);
         assert_eq!(shown.to, "ada@example.com");
-        assert_eq!(shown.subject, "Your Kemlock recovery code was shown");
+        assert_eq!(shown.subject, "Your Klavidor recovery code was shown");
         assert!(shown.text.contains("2026-11-26 09:05 UTC"));
         assert!(shown.text.contains("was shown on a signed-in device"));
         assert!(shown.html.contains("2026-11-26 09:05 UTC"));
         let made = render_for(true);
         assert_eq!(
             made.subject,
-            "A recovery code was made for your Kemlock account"
+            "A recovery code was made for your Klavidor account"
         );
         assert!(made.text.contains("was made for your account"));
     }
@@ -960,7 +960,7 @@ mod tests {
         let totp = render_for("totp", true);
         assert_eq!(
             totp.subject,
-            "A second step was turned on on your Kemlock account"
+            "A second step was turned on on your Klavidor account"
         );
         assert!(
             totp.text.contains("an authenticator app was turned on"),
@@ -970,7 +970,7 @@ mod tests {
         let passkey = render_for("passkey", true);
         assert_eq!(
             passkey.subject,
-            "A passkey was added to your Kemlock account"
+            "A passkey was added to your Klavidor account"
         );
         assert!(
             passkey.text.contains("a passkey was added to your account"),
@@ -993,7 +993,7 @@ mod tests {
             &Branding::new("https://vault.example.com/"),
         );
         assert_eq!(r.to, "new@example.com");
-        assert_eq!(r.subject, "Confirm your new Kemlock sign-in address");
+        assert_eq!(r.subject, "Confirm your new Klavidor sign-in address");
         let link = "https://vault.example.com/confirm-email?token=tok_en-123";
         assert!(r.text.contains(link), "{}", r.text);
         assert!(r.html.contains(link), "{}", r.html);
@@ -1011,7 +1011,7 @@ mod tests {
             &Branding::new("https://vault.example.com/"),
         );
         assert_eq!(r.to, "ada@example.com");
-        assert_eq!(r.subject, "Confirm your Kemlock account");
+        assert_eq!(r.subject, "Confirm your Klavidor account");
         let link = "https://vault.example.com/kem/v1/accounts/confirm-email?token=tok_en-456";
         assert!(r.text.contains(link), "{}", r.text);
         assert!(r.html.contains(link), "{}", r.html);
@@ -1032,7 +1032,7 @@ mod tests {
         assert_eq!(r.to, "ada@example.com");
         assert_eq!(
             r.subject,
-            "A new sign-in address was asked for on your Kemlock account"
+            "A new sign-in address was asked for on your Klavidor account"
         );
         assert!(r.text.contains("new@example.com"), "{}", r.text);
         assert!(r.text.contains("2026-11-26 09:05 UTC"));
@@ -1049,7 +1049,7 @@ mod tests {
             &brand(),
         );
         assert_eq!(r.to, "kim@example.com");
-        assert_eq!(r.subject, "This address already has a Kemlock account");
+        assert_eq!(r.subject, "This address already has a Klavidor account");
         assert!(r.text.contains("already has an account"), "{}", r.text);
         assert!(r.text.contains("nothing was changed"), "{}", r.text);
         assert!(r.text.contains("2026-11-26 09:05 UTC"));
@@ -1071,7 +1071,7 @@ mod tests {
         assert_eq!(r.to, "ada@example.com");
         assert_eq!(
             r.subject,
-            "The sign-in address of your Kemlock account changed"
+            "The sign-in address of your Klavidor account changed"
         );
         assert!(r.text.contains("new@example.com"), "{}", r.text);
         assert!(r.text.contains("2026-11-26 09:05 UTC"));
@@ -1090,7 +1090,7 @@ mod tests {
         assert_eq!(rendered.to, "ada@example.com");
         assert_eq!(
             rendered.subject,
-            "The keys of your Kemlock account were rotated"
+            "The keys of your Klavidor account were rotated"
         );
         assert!(
             rendered.text.contains("2026-12-02 09:05 UTC"),
@@ -1114,7 +1114,7 @@ mod tests {
         assert_eq!(rendered.to, "ada@example.com");
         assert_eq!(
             rendered.subject,
-            "Your emergency contact replaced their keys on Kemlock"
+            "Your emergency contact replaced their keys on Klavidor"
         );
         assert!(
             rendered.text.contains("sam@example.org"),
@@ -1142,7 +1142,7 @@ mod tests {
         assert_eq!(signed_out.to, "ada@example.com");
         assert_eq!(
             signed_out.subject,
-            "The master password of your Kemlock account changed"
+            "The master password of your Klavidor account changed"
         );
         assert!(signed_out.text.contains("2026-11-26 09:05 UTC"));
         assert!(signed_out.text.contains("other devices were signed out"));

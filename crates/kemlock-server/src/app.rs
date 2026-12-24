@@ -600,7 +600,7 @@ where
             federated.home_gate.clone(),
             kemlock_api_fed::home_gate::<SqlStore>,
         ))
-        // What the Kemlock API reads of federation: a vault's servers, siblings, copied accounts.
+        // What the Klavidor API reads of federation: a vault's servers, siblings, copied accounts.
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             REQUEST_TIMEOUT,
@@ -695,7 +695,7 @@ async fn bind(config: &Config) -> Result<tokio::net::TcpListener, RunError> {
     }
 }
 
-/// Whether `domain` is a plain `http://` address that isn't on this machine. Kemlock serves plain
+/// Whether `domain` is a plain `http://` address that isn't on this machine. Klavidor serves plain
 /// HTTP only, so a public address needs a TLS proxy or tunnel in front; `localhost` and loopback
 /// addresses are the development setup and don't count.
 fn is_remote_plain_http(domain: &str) -> bool {
@@ -731,7 +731,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     if is_remote_plain_http(&config.domain) {
         tracing::warn!(
             domain = %config.domain,
-            "KEMLOCK_DOMAIN is a plain http:// address. Kemlock Server has no TLS of its own: put a TLS \
+            "KEMLOCK_DOMAIN is a plain http:// address. Klavidor Server has no TLS of its own: put a TLS \
              proxy or a tunnel in front of it, or sign-ins and vault data cross the network in \
              the clear"
         );

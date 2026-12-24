@@ -1,11 +1,11 @@
-# Kemlock federation formats, version 1
+# Klavidor federation formats, version 1
 
-This file fixes the bytes two Kemlock Servers agree on when they federate: the signed descriptor,
+This file fixes the bytes two Klavidor Servers agree on when they federate: the signed descriptor,
 the post-quantum session handshake, sealed frames, pairing, and the records that replicate vaults.
 `kemlock-federation` implements it, and `test-vectors/federation-*.json` (CC0) pin each format with
 generated vectors. Change a format here only with a new version label: released bytes never change.
 
-The design behind it is "Kemlock Server: design and architecture", Federation and replication, and
+The design behind it is "Klavidor Server: design and architecture", Federation and replication, and
 its Decisions table: federation is open to any operator, every vault is Local by default, files over
 50 MB are fetched on first use, the two event-log switches (Send and Pull) are off by default,
 padding is on by default, and servers never share `rsa_key.pem`.
@@ -450,7 +450,7 @@ a vault by revision from the first time every server of its set says it does, an
 a server that later leaves the capability out of its own descriptor does not turn rollback
 protection off for the others.) It
 is what devices sync. The others are **siblings**, kept until a write
-supersedes them; the next Kemlock app to sync merges them with its field-level merge and writes a
+supersedes them; the next Klavidor app to sync merges them with its field-level merge and writes a
 version whose lineage names every one. The rule depends only on the set of versions, so servers
 that hold the same set choose the same head whatever order the versions arrived in.
 
@@ -1176,7 +1176,7 @@ The descriptor is signed afresh a week after it was issued (so peers always read
 least 30 days left) and the KEM key is replaced at 30 days, both while the server runs; the old KEM
 key stays until the last descriptor that names it has expired.
 
-## Failover on the Kemlock API
+## Failover on the Klavidor API
 
 `GET /kem/v1/config?vault=user:<uuid>` (repeatable, `space:<uuid>` too) answers, for each federated
 vault this server holds, the epoch, the servers in failover order (the home first; each with its

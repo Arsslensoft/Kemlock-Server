@@ -898,7 +898,7 @@ doc!(
     responses(
         (
             status = 200,
-            description = "Where push stands: the Apple push and UnifiedPush the server sends itself, and Kemlock's optional relay",
+            description = "Where push stands: the Apple push and UnifiedPush the server sends itself, and Klavidor's optional relay",
             body = PushRelayDto
         ),
         (
@@ -966,7 +966,7 @@ doc!(
 #[derive(Debug, OpenApi)]
 #[openapi(
     info(
-        title = "Kemlock Server admin API",
+        title = "Klavidor Server admin API",
         version = "1",
         description = "The admin console's API. Every route but this document needs an admin's DPoP-bound access token; every write also needs a step-up token made by a re-run password check, a TOTP code or a passkey. Errors are RFC 9457 problem details."
     ),

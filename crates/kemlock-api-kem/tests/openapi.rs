@@ -133,7 +133,7 @@ async fn the_document_has_the_parts_that_lived_apart() {
 }
 
 /// `test-vectors/openapi.json` is this document, for clients' contract tests to check against
-/// without building the server (the Kemlock app copies it). `KEMLOCK_WRITE_OPENAPI=1` rewrites it;
+/// without building the server (the Klavidor app copies it). `KEMLOCK_WRITE_OPENAPI=1` rewrites it;
 /// then update its line in `test-vectors/SHA256SUMS` (kemlock-crypto's checksum test says so).
 #[tokio::test]
 async fn the_committed_openapi_file_is_the_served_document() {

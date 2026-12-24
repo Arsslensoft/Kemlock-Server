@@ -1,5 +1,5 @@
 // The canonical inputs of the duplicate tags, exactly as docs/crypto.md ("Duplicate tags",
-// "Normalisation") fixes them, so this browser, the Kemlock app and the server's optional matcher
+// "Normalisation") fixes them, so this browser, the Klavidor app and the server's optional matcher
 // turn one item into one set of tags. Only the HMAC differs: here two items are compared by their
 // canonical input, which never leaves the page, so no key is needed.
 import { hostOfWebsite, isIpAddress, registrableDomain } from '@/lib/psl';

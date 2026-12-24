@@ -62,7 +62,7 @@ impl<R: SpaceRepo, V: EventLog, C: Clock> ApplyGroupRules<R, V, C> {
             }
             // A space with a chain changes only by signed records: the provider's rule can't
             // sign one. What happens instead is the setting's (docs/crypto.md, "Changes from
-            // outside Kemlock clients"); sign-in never fails over it.
+            // outside Klavidor clients"); sign-in never fails over it.
             if self.spaces.is_chained(space).await? {
                 if self.spaces.external_change_mode().await? == ExternalChangeMode::Queue {
                     self.spaces

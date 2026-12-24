@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Proxmox VE helper: makes an unprivileged Debian 12 LXC container and installs Kemlock Server in it
+# Proxmox VE helper: makes an unprivileged Debian 12 LXC container and installs Klavidor Server in it
 # from the release binary (static, so nothing else is needed), as a systemd service.
 #
 # Run it as root on the Proxmox VE host:
 #
-#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/arsslensoft/kemlock-server/main/deploy/proxmox/kemlock-lxc.sh)"
+#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/arsslensoft/klavidor-server/main/deploy/proxmox/kemlock-lxc.sh)"
 #   bash kemlock-lxc.sh --domain https://vault.example.com --ram 256 --disk 4
 #   bash kemlock-lxc.sh --update 105          # move container 105 to the latest release
 #
@@ -12,7 +12,7 @@
 # a SHA-256 mismatch or a signature that does not verify against this repository's release workflow.
 set -Eeuo pipefail
 
-REPO="arsslensoft/kemlock-server"
+REPO="arsslensoft/klavidor-server"
 
 # Defaults, each overridable by a flag.
 CTID=""
@@ -85,7 +85,7 @@ case "$(dpkg --print-architecture)" in
   amd64) target=x86_64-unknown-linux-musl ;;
   arm64) target=aarch64-unknown-linux-musl ;;
   armhf) target=armv7-unknown-linux-musleabihf ;;
-  *) echo "no Kemlock release binary for $(dpkg --print-architecture)" >&2; exit 1 ;;
+  *) echo "no Klavidor release binary for $(dpkg --print-architecture)" >&2; exit 1 ;;
 esac
 version="${tag#v}"
 archive="kemlock-${version}-${target}.tar.gz"
@@ -108,8 +108,13 @@ cosign_sha256_amd64="46dbdcb5467a3dfec2526923d0b3365e40c8d9dc00ec23d5aca3437449e
 cosign_sha256_arm64="17fd784737ca54d7d8a343c82da6c5d6dbdee971e66644d923d1b057fb97d7ed"
 cosign_sha256_arm="067df248315ee0c4af1cedb1cce65ad826f784be11ef88afd8d36e87c07162b6"
 # The repository's name in the signing certificate, in the case GitHub has it (the URLs here are
-# lower case, the identity is compared exactly).
-cert_repo="Arsslensoft/Kemlock-Server"
+# lower case, the identity is compared exactly). It is the name the repository had when it signed:
+# releases up to 0.4.1 were signed as Arsslensoft/Kemlock-Server, later ones as
+# Arsslensoft/Klavidor-Server.
+case "$version" in
+  0.[0-3].* | 0.4.[01]) cert_repo="Arsslensoft/Kemlock-Server" ;;
+  *) cert_repo="Arsslensoft/Klavidor-Server" ;;
+esac
 case "$(dpkg --print-architecture)" in
   amd64) cosign_arch=amd64 ;;
   arm64) cosign_arch=arm64 ;;
@@ -150,7 +155,7 @@ install -d /usr/share/doc/kemlock-server
 for f in LICENSE NOTICE THIRD-PARTY-NOTICES.txt; do
   [ ! -f "$tmp"/kemlock-*/"$f" ] || install -m 0644 "$tmp"/kemlock-*/"$f" /usr/share/doc/kemlock-server/
 done
-echo "installed Kemlock Server ${tag}"
+echo "installed Klavidor Server ${tag}"
 INSTALL
 }
 
@@ -208,7 +213,7 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 
-msg "installing Kemlock Server $VERSION"
+msg "installing Klavidor Server $VERSION"
 pct exec "$CTID" -- bash -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null"
 pct exec "$CTID" -- bash -c "$(install_script)" _ "$REPO" "$VERSION"
 
@@ -221,7 +226,7 @@ pct exec "$CTID" -- bash -c '
 env_file="$(mktemp)"
 trap 'rm -f "$unit" "$env_file"' EXIT
 {
-  echo "# Kemlock Server settings, such as KEMLOCK_DOMAIN, plus KEMLOCK_*."
+  echo "# Klavidor Server settings, such as KEMLOCK_DOMAIN, plus KEMLOCK_*."
   if [ -n "$DOMAIN" ]; then echo "KEMLOCK_DOMAIN=$DOMAIN"; else echo "#KEMLOCK_DOMAIN=https://vault.example.com"; fi
   echo "KEMLOCK_SIGNUPS_ALLOWED=false"
 } > "$env_file"
@@ -232,7 +237,7 @@ pct exec "$CTID" -- bash -c 'systemctl daemon-reload && systemctl enable --now k
 IP="$(pct exec "$CTID" -- bash -c "hostname -I | awk '{print \$1}'" | tr -d '\r\n')"
 cat <<DONE
 
-Kemlock Server $VERSION is running in container $CTID.
+Klavidor Server $VERSION is running in container $CTID.
 
   Address:      http://${IP}:8080  (put a reverse proxy with TLS in front before real use)
   Settings:     pct exec $CTID -- nano /etc/kemlock/kemlock.env   (then: systemctl restart kemlock)

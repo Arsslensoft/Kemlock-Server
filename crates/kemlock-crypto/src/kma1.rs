@@ -6,7 +6,7 @@
 //!                     up to 65536 bytes of plaintext) ‖ tag(16)
 //! ```
 //!
-//! This is the layout the Kemlock app's `attachment_format.dart` writes and `docs/crypto.md` states
+//! This is the layout the Klavidor app's `attachment_format.dart` writes and `docs/crypto.md` states
 //! under Sends. Every chunk but the last holds exactly 64 KiB of plaintext, and the last holds the
 //! rest, possibly nothing, so a file always ends in exactly one last chunk. The key is the file's
 //! own; for a file Send it is the Send's payload key.

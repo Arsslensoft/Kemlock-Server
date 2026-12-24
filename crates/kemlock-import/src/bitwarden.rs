@@ -103,7 +103,7 @@ fn read_plain(root: &Value, ctx: &Context<'_>) -> Result<ImportBatch> {
         .ok_or(ImportError::Unsupported)?;
     let mut b = Builder::new(Format::BitwardenJson, ctx.limits);
 
-    // A Kemlock export holds every item whole beside the Bitwarden part, which has no place for
+    // A Klavidor export holds every item whole beside the Bitwarden part, which has no place for
     // much of it (kinds, links, passkeys, settings of a code), so the items are read instead.
     let kemlock = root
         .get("kemlock")
@@ -326,7 +326,7 @@ fn read_login(
             PasskeyRead::Unsupported => b.skip(
                 title,
                 SkipReason::UnsupportedPasskey,
-                Some("Kemlock keeps ES256 passkeys only"),
+                Some("Klavidor keeps ES256 passkeys only"),
             ),
             PasskeyRead::Damaged => b.skip(
                 title,

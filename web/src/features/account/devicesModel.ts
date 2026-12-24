@@ -80,7 +80,7 @@ export async function approveRequest(
   await deps.api.approve(row.id, encodeB64(sealed));
 }
 
-/** Whether a device is one of Kemlock's own apps or Amethystora Vault: any kind but `other`. */
+/** Whether a device is one of Klavidor's own apps or Amethystora Vault: any kind but `other`. */
 export function isKemlockApp(kind: DeviceKind): boolean {
   return kind !== 'other';
 }

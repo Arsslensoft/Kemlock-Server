@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-/// The saved setting that says what happens to a change from outside Kemlock clients.
+/// The saved setting that says what happens to a change from outside Klavidor clients.
 const MODE_SETTING: &str = "setting.space_chain_external_changes";
 /// The environment variable that sets it, which wins over the saved value.
 const MODE_ENV: &str = "KEMLOCK_SPACE_CHAIN_EXTERNAL_CHANGES";

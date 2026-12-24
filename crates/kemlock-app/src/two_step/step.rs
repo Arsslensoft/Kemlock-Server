@@ -1,4 +1,4 @@
-//! An emailed code as the second step of a Kemlock sign-in.
+//! An emailed code as the second step of a Klavidor sign-in.
 //!
 //! The first step (OPAQUE, or an identity provider) ended in a sealed two-step challenge that names
 //! the account, the device and the DPoP key. Here that challenge asks for an emailed code, then
@@ -21,7 +21,7 @@ use crate::session::{DeviceInfo, Sessions, TokenPair};
 use kemlock_domain::UserId;
 use subtle::ConstantTimeEq;
 
-/// The Kemlock API's second step for the methods beyond an authenticator app and a security key.
+/// The Klavidor API's second step for the methods beyond an authenticator app and a security key.
 #[derive(Debug)]
 pub struct TwoStepSignIn<U, F, S, E, C, D, T, K, V> {
     pub users: U,
@@ -176,7 +176,7 @@ where
     }
 }
 
-/// The Kemlock API's second step answered with the recovery code: it switches every method off,
+/// The Klavidor API's second step answered with the recovery code: it switches every method off,
 /// is spent, and signs the device in.
 #[derive(Debug)]
 pub struct RecoverySignIn<U, R, F, S, E, D, T, K, V> {

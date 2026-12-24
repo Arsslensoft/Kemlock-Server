@@ -179,7 +179,7 @@ test('an SSO user signs in from the web vault and another device opens the vault
   await enterCode(page);
   await expect(page).toHaveURL(/\/vault$/, { timeout: 60_000 });
 
-  // The new browser: "Sign in with Keycloak", Keycloak's page, then Kemlock's own second step,
+  // The new browser: "Sign in with Keycloak", Keycloak's page, then Klavidor's own second step,
   // because the provider did not do multi-factor authentication.
   const context = await browser.newContext();
   const fresh = await context.newPage();

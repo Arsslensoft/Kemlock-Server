@@ -38,7 +38,7 @@ use std::sync::{Arc, OnceLock};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-/// Kemlock's own relay, shown as the target when this server has none wired in
+/// Klavidor's own relay, shown as the target when this server has none wired in
 /// (`kemlock_notify::push::DEFAULT_RELAY_URL`).
 const DEFAULT_PUSH_RELAY_URL: &str = "https://push.kemlock.app";
 
@@ -741,7 +741,7 @@ where
         );
         headers.insert(
             header::CONTENT_DISPOSITION,
-            HeaderValue::from_static("attachment; filename=\"kemlock-accounts.csv\""),
+            HeaderValue::from_static("attachment; filename=\"klavidor-accounts.csv\""),
         );
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         if truncated {
@@ -781,7 +781,7 @@ where
         );
         headers.insert(
             header::CONTENT_DISPOSITION,
-            HeaderValue::from_static("attachment; filename=\"kemlock-events.csv\""),
+            HeaderValue::from_static("attachment; filename=\"klavidor-events.csv\""),
         );
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         if truncated {
