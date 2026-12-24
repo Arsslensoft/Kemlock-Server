@@ -63,10 +63,10 @@ describe.skipIf(!built)('the import WebAssembly module', () => {
       { id: '11111111-1111-4111-8111-111111111111', kind: 'login', data: { name: 'Mail', username: 'ada', password: 'pw' } },
       { id: '22222222-2222-4222-8222-222222222222', kind: 'note', data: { name: 'Wifi', text: 'on the fridge' } },
     ];
-    for (const format of ['bitwarden-json', 'kemlock-json'] as const) {
+    for (const [format, name] of [['bitwarden-json', 'bitwarden'], ['kemlock-json', 'klavidor']] as const) {
       const made = await dispatch('exportEncrypted', [format, items, 'correct horse']);
       expect(made.mime).toBe('application/json');
-      expect(made.filename).toMatch(new RegExp(`^${format.split('-')[0]}-export-\\d{4}-\\d{2}-\\d{2}\\.json$`));
+      expect(made.filename).toMatch(new RegExp(`^${name}-export-\\d{4}-\\d{2}-\\d{2}\\.json$`));
       const text = new TextDecoder().decode(made.bytes);
       expect(text.startsWith('{\n  "encrypted": true,\n  "passwordProtected": true,\n')).toBe(true);
       expect(text).toContain('"kdfType": 1');
