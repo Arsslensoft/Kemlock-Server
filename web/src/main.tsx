@@ -16,6 +16,7 @@ import { hasDeviceId } from '@/lib/device';
 import { createPoliciesApi } from '@/api/policies';
 import type { SpaceAccess } from '@/features/spaces/access';
 import { spaceAccessKey } from '@/features/spaces/refresh';
+import { forgetChainReads } from '@/spaces/chainReads';
 import { hasUnsavedItemForm } from '@/features/vault/forms/unsaved';
 import { sessionEndedTarget } from '@/app/sessionEnded';
 import { takeInviteToken } from '@/features/invite/token';
@@ -130,6 +131,7 @@ startLive({
   subscribe: (listener) => session.subscribe(listener),
   connect: () => api.live(),
   sync: () => {
+    forgetChainReads();
     readAccess();
     return queryClient.invalidateQueries({ predicate: ({ queryKey }) => LIVE.test(queryKey.join()) });
   },
