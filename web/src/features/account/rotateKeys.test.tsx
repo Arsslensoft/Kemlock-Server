@@ -109,7 +109,7 @@ describe('RotateKeysCard', () => {
 
   it('says why an account in a space is not rotated here, and offers nothing', () => {
     card({ blocked: 'spaces' });
-    expect(screen.getByText(/The web vault can't do that yet/)).toBeTruthy();
+    expect(screen.getByText(/Klavidor can't do that yet/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Rotate keys' })).toBeNull();
   });
 
