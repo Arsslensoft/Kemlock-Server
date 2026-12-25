@@ -9,7 +9,7 @@
 //! - Home-only records (members, roles, keys, policies) are fenced by the vault's epoch.
 //! - A peer may only read or write a vault if it is in the vault's set (its home and replicas).
 
-use crate::blobs::BlobFiles;
+use crate::blobs::{BlobFiles, Partial};
 use crate::change::{self, ChangeRecord};
 use crate::conflict::Rank;
 use crate::descriptor::SignedDescriptor;
@@ -43,7 +43,7 @@ use kemlock_app::ports::StoreError;
 use kemlock_crypto::sig::SigPublicKey;
 #[cfg(test)]
 use kemlock_crypto::sig1;
-use kemlock_domain::{ItemId, Owner, ServerId, VersionVector};
+use kemlock_domain::{BlobId, ItemId, Owner, ServerId, VersionVector};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
@@ -204,6 +204,8 @@ pub struct Replica<S> {
     /// ([`MAX_HOME_RECORDS_PER_SIGNER`]).
     home_record_cap: u64,
     notes: Mutex<Notes>,
+    /// Files half fetched from a peer, to go on with.
+    partials: Mutex<HashMap<(ServerId, Owner, BlobId), Partial>>,
 }
 
 impl<S> std::fmt::Debug for Replica<S> {
@@ -288,7 +290,14 @@ impl<S: FedStore> Replica<S> {
             work_limits: WorkLimits::default(),
             home_record_cap: MAX_HOME_RECORDS_PER_SIGNER,
             notes: Mutex::default(),
+            partials: Mutex::default(),
         }
+    }
+
+    pub(crate) fn partials(
+        &self,
+    ) -> MutexGuard<'_, HashMap<(ServerId, Owner, BlobId), Partial>> {
+        self.partials.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn notes(&self) -> MutexGuard<'_, Notes> {

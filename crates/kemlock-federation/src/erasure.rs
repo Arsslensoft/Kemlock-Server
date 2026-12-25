@@ -38,6 +38,17 @@ use crate::job::VISIT_DEADLINE;
 use kemlock_app::ports::StoreError;
 use std::time::Instant;
 
+/// How far taking a copy back from a peer got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Taken {
+    /// Everything it holds is here.
+    All,
+    /// Something is only there.
+    Not,
+    /// The time ran out: the next try goes on from here.
+    Later,
+}
+
 /// What a replica answers when the vault's account lives on it (it is not a copy), so that no
 /// peer, whoever it has become, can have a local account's vault erased. It is final: the home
 /// stops asking, as it would after an acknowledgement, and logs it.
@@ -57,6 +68,7 @@ pub const NOT_TAKEN: &str = "this server holds changes the home has not taken";
 pub const SENDS_HERE: &str = "this server holds Sends that were made here";
 
 /// What a queued entry asks of a peer.
+#[derive(PartialEq, Eq)]
 enum Owed {
     /// The vault is gone here: delete it.
     Erase,
@@ -242,41 +254,48 @@ impl<S: FedStore> Replica<S> {
         })
     }
 
-    /// Takes what `peer` holds of a vault this server no longer copies to it, before it is asked
-    /// to delete its copy: every change and every attachment. False when something is still only
-    /// there.
-    async fn take_back<C: Channel>(
+    /// Takes what `peer` holds of a vault homed here, before it is asked to delete its copy:
+    /// every change and every attachment. Files are fetched until `until`.
+    pub(crate) async fn take_back<C: Channel>(
         &self,
         channel: &mut C,
         peer: ServerId,
         vault: Owner,
-    ) -> Result<bool> {
+        until: Instant,
+    ) -> Result<Taken> {
         let pulled = match self.pull_from(channel, peer, vault).await {
             Ok(pulled) => pulled,
             // It serves no copy of it (an offer never accepted, or a copy already gone), or it
             // no longer counts this server among the vault's servers. Either way it is asked,
             // and it decides: it deletes only for the server it holds as the home.
-            Err(FedError::Remote(detail)) if detail == "unknown vault" || detail == NOT_IN_SET => {
-                return Ok(true);
+            Err(FedError::Remote(detail))
+                if detail == "unknown vault" || detail == NOT_IN_SET =>
+            {
+                return Ok(Taken::All);
             }
             Err(e) => return Err(e),
         };
         if pulled.pages >= MAX_PAGES_PER_VISIT {
-            return Ok(false);
+            return Ok(Taken::Later);
         }
         // A pull's cursor moves past what was left out; comparing finds it again every time.
         let compared = self.reconcile_from(channel, peer, vault).await?;
         if compared.fetched.refused > 0 || compared.fetched.retry > 0 {
-            return Ok(false);
+            return Ok(Taken::Not);
         }
         // Its cursor moved since the last pull asked: asking again tells the peer what arrived.
         self.pull_from(channel, peer, vault).await?;
         self.store.set_blob_cursor(peer, vault, [0; 16]).await?;
-        let until = Instant::now() + VISIT_DEADLINE / 3;
         let files = self
-            .copy_blobs(channel, peer, vault, until, MAX_FETCH)
+            .copy_blobs(channel, peer, vault, until, MAX_FETCH, true)
             .await?;
-        Ok(!files.unfinished && files.deferred == 0 && files.skipped == files.gone)
+        Ok(if files.unfinished && Instant::now() >= until {
+            Taken::Later
+        } else if files.unfinished || files.deferred > 0 || files.skipped != files.gone {
+            Taken::Not
+        } else {
+            Taken::All
+        })
     }
 
     /// Tells `peer`, over `channel`, about each vault this server erased that the peer holds a
@@ -288,73 +307,40 @@ impl<S: FedStore> Replica<S> {
         channel: &mut C,
         peer: ServerId,
     ) -> Result<usize> {
+        let erased = self.forward_deletions(channel, peer).await?;
+        let until = Instant::now() + VISIT_DEADLINE / 3;
+        let (withdrawn, _) = self.forward_withdrawals(channel, peer, until).await?;
+        Ok(erased + withdrawn)
+    }
+
+    /// The part of [`forward_erasures`](Self::forward_erasures) for the vaults that are gone
+    /// here. It is quick: nothing is taken back.
+    pub(crate) async fn forward_deletions<C: Channel>(
+        &self,
+        channel: &mut C,
+        peer: ServerId,
+    ) -> Result<usize> {
         let mut acknowledged = 0;
         for PendingErasure {
             vault, queued_at, ..
         } in self.store.pending_erasures(peer).await?
         {
-            let (request, withdrawal) = match self.owed(peer, vault).await? {
-                Owed::Erase => (Request::Erase { vault }, false),
-                // It names no server: not being named is what says it, and a server that is
-                // left out has no business knowing which ones stay.
-                Owed::Withdraw { epoch } => (
-                    Request::Offer {
-                        vault,
-                        home: self.server_id(),
-                        epoch,
-                        replicas: Vec::new(),
-                    },
-                    true,
-                ),
+            match self.owed(peer, vault).await? {
+                Owed::Erase => {}
+                Owed::Withdraw { .. } => continue,
                 Owed::Nothing => {
                     self.store.drop_erasure(peer, vault).await?;
                     continue;
                 }
-            };
-            if withdrawal && self.store.get_vault(vault).await?.is_some() {
-                match self.take_back(channel, peer, vault).await {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        self.notes().kept.insert((peer, vault), Kept::Unsynced);
-                        tracing::warn!(%peer, ?vault, "a peer holds what couldn't be taken back yet: not asked to delete");
-                        continue;
-                    }
-                    Err(e) => {
-                        tracing::warn!(%peer, ?vault, error = %e, "couldn't take a vault back before asking a peer to delete it");
-                        continue;
-                    }
-                }
             }
-            match channel.call(&request).await? {
-                Response::Ack if !withdrawal => {
+            match channel.call(&Request::Erase { vault }).await? {
+                Response::Ack => {
                     self.store.complete_erasure(peer, vault).await?;
                     acknowledged += 1;
                     tracing::info!(%peer, ?vault, queued_at, "a peer erased its copy of a vault");
                 }
-                Response::OfferStatus {
-                    vault: answered,
-                    state: OfferState::Declined,
-                } if withdrawal && answered == vault => {
-                    self.store.complete_erasure(peer, vault).await?;
-                    self.notes().kept.remove(&(peer, vault));
-                    acknowledged += 1;
-                    tracing::info!(%peer, ?vault, queued_at, "a peer removed a vault no longer copied to it");
-                }
                 Response::Error { detail, .. } if detail == ERASE_LOCAL_ACCOUNT => {
-                    // Final: the peer will never delete it, so asking again every visit is no use.
-                    self.store.complete_erasure(peer, vault).await?;
-                    self.notes().kept.remove(&(peer, vault));
-                    tracing::warn!(%peer, ?vault, "a peer holds that vault's account itself and keeps it: nothing stays queued");
-                }
-                Response::Error { detail, .. } if withdrawal => {
-                    let kept = match detail.as_str() {
-                        HOME_IS_HERE => Kept::Home,
-                        NOT_TAKEN => Kept::Unsynced,
-                        SENDS_HERE => Kept::Sends,
-                        _ => Kept::Other,
-                    };
-                    self.notes().kept.insert((peer, vault), kept);
-                    tracing::warn!(%peer, ?vault, %detail, "a peer kept a vault no longer copied to it");
+                    self.keeps_its_own_account(peer, vault).await?;
                 }
                 Response::Error { detail, .. } => {
                     tracing::warn!(%peer, ?vault, %detail, "a peer refused to erase its copy of a vault");
@@ -364,18 +350,106 @@ impl<S: FedStore> Replica<S> {
         }
         Ok(acknowledged)
     }
+
+    /// The part of [`forward_erasures`](Self::forward_erasures) for the vaults this server
+    /// stopped copying to `peer`: each is taken back first, which can be long, and all of them
+    /// share the time up to `until`. Returns how many copies were removed, and whether there was
+    /// time for every one.
+    pub(crate) async fn forward_withdrawals<C: Channel>(
+        &self,
+        channel: &mut C,
+        peer: ServerId,
+        until: Instant,
+    ) -> Result<(usize, bool)> {
+        self.drop_partials(None).await;
+        let (mut acknowledged, mut in_time) = (0, true);
+        for PendingErasure {
+            vault, queued_at, ..
+        } in self.store.pending_erasures(peer).await?
+        {
+            let Owed::Withdraw { epoch } = self.owed(peer, vault).await? else {
+                continue;
+            };
+            if Instant::now() >= until {
+                return Ok((acknowledged, false));
+            }
+            let taken = match self.take_back(channel, peer, vault, until).await {
+                Ok(taken) => taken,
+                Err(e) => {
+                    tracing::warn!(%peer, ?vault, error = %e, "couldn't take a vault back before asking a peer to delete it");
+                    continue;
+                }
+            };
+            // Taking it back can be long, and the admin may have named the server again since.
+            if self.owed(peer, vault).await? != (Owed::Withdraw { epoch }) {
+                continue;
+            }
+            if taken != Taken::All {
+                in_time &= taken != Taken::Later;
+                self.notes().kept.insert((peer, vault), Kept::Unsynced);
+                tracing::info!(%peer, ?vault, "a peer holds what hasn't been taken back yet: not asked to delete");
+                continue;
+            }
+            // It names no server: not being named is what says it, and a server that is left
+            // out has no business knowing which ones stay.
+            let request = Request::Offer {
+                vault,
+                home: self.server_id(),
+                epoch,
+                replicas: Vec::new(),
+            };
+            match channel.call(&request).await? {
+                Response::OfferStatus {
+                    vault: answered,
+                    state: OfferState::Declined,
+                } if answered == vault => {
+                    self.store.complete_erasure(peer, vault).await?;
+                    self.notes().kept.remove(&(peer, vault));
+                    acknowledged += 1;
+                    tracing::info!(%peer, ?vault, queued_at, "a peer removed a vault no longer copied to it");
+                }
+                Response::Error { detail, .. } if detail == ERASE_LOCAL_ACCOUNT => {
+                    self.keeps_its_own_account(peer, vault).await?;
+                }
+                Response::Error { detail, .. } => {
+                    let kept = match detail.as_str() {
+                        HOME_IS_HERE => Kept::Home,
+                        NOT_TAKEN => Kept::Unsynced,
+                        SENDS_HERE => Kept::Sends,
+                        _ => Kept::Other,
+                    };
+                    self.notes().kept.insert((peer, vault), kept);
+                    tracing::warn!(%peer, ?vault, %detail, "a peer kept a vault no longer copied to it");
+                }
+                _ => return Err(FedError::Malformed("an unexpected response to an erasure")),
+            }
+        }
+        Ok((acknowledged, in_time))
+    }
+
+    /// The peer will never delete the vault of an account that is its own, so asking again at
+    /// every visit is no use: the entry is done.
+    async fn keeps_its_own_account(&self, peer: ServerId, vault: Owner) -> Result<()> {
+        self.store.complete_erasure(peer, vault).await?;
+        self.notes().kept.remove(&(peer, vault));
+        tracing::warn!(%peer, ?vault, "a peer holds that vault's account itself and keeps it: nothing stays queued");
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blobs::{BlobFiles, BlobSink, SinkFut};
     use crate::extra::{ErasureOutbox, FedAdminRepo as _};
     use crate::home::{Policy, VaultFederation};
     use crate::memory::MemoryStore;
     use crate::ports::VaultRepo;
     use crate::suite::Suite;
     use crate::testing::identity;
-    use kemlock_domain::{ItemId, UserId};
+    use kemlock_app::federation_view::BoxFut;
+    use kemlock_app::files::BlobError;
+    use kemlock_domain::{BlobId, ItemId, UserId};
     use std::sync::Arc;
 
     const NOW: u64 = 1_800_000_000;
@@ -1002,5 +1076,216 @@ mod tests {
                 .expect("pending")
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn two_copies_stopped_at_once_are_both_taken_back_and_removed() {
+        use crate::ports::ReplicaStore as _;
+        use crate::testing::draft;
+        let (a, b, first) = copied().await;
+        let (a_id, b_id) = (a.server_id(), b.server_id());
+        let second = Owner::User(UserId::random());
+        a.store
+            .put_vault(&VaultFederation::federated(second, a_id, vec![b_id]))
+            .await
+            .expect("settings");
+        b.accept_vault(second, a_id, vec![b_id])
+            .await
+            .expect("accept");
+        let saved = [(first, ItemId::random()), (second, ItemId::random())];
+        for (vault, item) in saved {
+            b.store
+                .put(draft(item, vault, None, 1, 1_000))
+                .expect("saved at B");
+            stop_copying(&a, vault).await;
+        }
+
+        let mut channel = Direct {
+            remote: &b,
+            caller: a_id,
+        };
+        assert_eq!(a.forward_erasures(&mut channel, b_id).await.expect("a visit"), 2);
+
+        for (vault, item) in saved {
+            assert!(!a.store.export_items(vault, &[item]).await.expect("read").is_empty());
+            assert!(b.store.get_vault(vault).await.expect("get").is_none());
+        }
+    }
+
+    /// The admin names the server again while its copy is still coming back.
+    #[tokio::test]
+    async fn a_server_named_again_during_a_take_back_keeps_its_copy() {
+        struct NamesItAgain<'a> {
+            a: &'a Replica<MemoryStore>,
+            to_b: Direct<'a>,
+            before: VaultFederation,
+            asked: Vec<Request>,
+        }
+        impl Channel for NamesItAgain<'_> {
+            async fn call(&mut self, request: &Request) -> Result<Response> {
+                if matches!(request, Request::Pull { .. }) {
+                    let held = self.a.store.get_vault(self.before.owner).await?;
+                    self.a
+                        .store
+                        .replace_vault(held.as_ref(), &self.before)
+                        .await?;
+                }
+                self.asked.push(request.clone());
+                self.to_b.call(request).await
+            }
+        }
+        let (a, b, vault) = copied().await;
+        let (a_id, b_id) = (a.server_id(), b.server_id());
+        let before = a.store.get_vault(vault).await.expect("get").expect("held");
+        stop_copying(&a, vault).await;
+        let mut channel = NamesItAgain {
+            a: &a,
+            to_b: Direct {
+                remote: &b,
+                caller: a_id,
+            },
+            before,
+            asked: Vec::new(),
+        };
+
+        a.forward_erasures(&mut channel, b_id)
+            .await
+            .expect("a visit");
+
+        assert!(!channel.asked.iter().any(|r| matches!(r, Request::Offer { .. })));
+        assert!(b.store.get_vault(vault).await.expect("get").is_some());
+        assert_eq!(a.kept_by(b_id, vault), None);
+    }
+
+    /// Attachment files kept in memory, written piece by piece.
+    #[derive(Clone, Default)]
+    struct Disk(Arc<std::sync::Mutex<std::collections::HashMap<BlobId, Vec<u8>>>>);
+
+    struct Writing(Disk, BlobId, Vec<u8>);
+
+    impl BlobSink for Writing {
+        fn write(&mut self, chunk: Vec<u8>) -> BoxFut<'_, std::result::Result<(), BlobError>> {
+            self.2.extend_from_slice(&chunk);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn finish(self: Box<Self>) -> BoxFut<'static, std::result::Result<(), BlobError>> {
+            let Writing(disk, blob, data) = *self;
+            disk.0.lock().expect("disk").insert(blob, data);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn abort(self: Box<Self>) -> BoxFut<'static, ()> {
+            Box::pin(async {})
+        }
+    }
+
+    impl BlobFiles for Disk {
+        fn read_chunk(
+            &self,
+            blob: BlobId,
+            offset: u64,
+            len: u32,
+        ) -> BoxFut<'_, std::result::Result<(u64, Vec<u8>), BlobError>> {
+            let held = self.0.lock().expect("disk").get(&blob).cloned();
+            Box::pin(async move {
+                let data = held.ok_or(BlobError::NotFound)?;
+                let from = (offset as usize).min(data.len());
+                let to = (from + len as usize).min(data.len());
+                Ok((data.len() as u64, data[from..to].to_vec()))
+            })
+        }
+
+        fn has(&self, blob: BlobId) -> BoxFut<'_, std::result::Result<bool, BlobError>> {
+            let held = self.0.lock().expect("disk").contains_key(&blob);
+            Box::pin(async move { Ok(held) })
+        }
+
+        fn store(
+            &self,
+            blob: BlobId,
+            data: Vec<u8>,
+        ) -> BoxFut<'_, std::result::Result<(), BlobError>> {
+            self.0.lock().expect("disk").insert(blob, data);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn sink(&self, blob: BlobId, _size: u64) -> SinkFut<'_> {
+            let writing = Writing(self.clone(), blob, Vec::new());
+            Box::pin(async move { Ok(Some(Box::new(writing) as Box<dyn BlobSink>)) })
+        }
+    }
+
+    /// A line so slow that the time is up after one piece of a file.
+    struct SlowLine<'a> {
+        to: Direct<'a>,
+        pieces: Vec<u64>,
+    }
+
+    impl Channel for SlowLine<'_> {
+        async fn call(&mut self, request: &Request) -> Result<Response> {
+            if let Request::Blob { offset, .. } = request {
+                self.pieces.push(*offset);
+                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            }
+            self.to.call(request).await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_large_file_comes_back_over_several_visits() {
+        use crate::extra::BlobSync as _;
+        use crate::testing::draft;
+        let (a, b, vault) = copied().await;
+        let (a_id, b_id) = (a.server_id(), b.server_id());
+        let (on_a, on_b) = (Disk::default(), Disk::default());
+        let a = a.with_blob_files(Arc::new(on_a.clone()));
+        let b = b.with_blob_files(Arc::new(on_b.clone()));
+        let item = ItemId::random();
+        b.store
+            .put(draft(item, vault, None, 1, 1_000))
+            .expect("saved at B");
+        let chunk = u64::from(crate::message::MAX_CHUNK);
+        let data = vec![7u8; (2 * chunk + 100) as usize];
+        let attached = kemlock_domain::Attachment {
+            id: kemlock_domain::AttachmentId::random(),
+            item,
+            owner: vault,
+            blob: BlobId::random(),
+            size: data.len() as u64,
+            status: kemlock_domain::AttachmentStatus::Ready,
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+        };
+        b.store
+            .add_replicated_attachment(&attached)
+            .await
+            .expect("attached at B");
+        on_b.0
+            .lock()
+            .expect("disk")
+            .insert(attached.blob, data.clone());
+        stop_copying(&a, vault).await;
+
+        let mut line = SlowLine {
+            to: Direct {
+                remote: &b,
+                caller: a_id,
+            },
+            pieces: Vec::new(),
+        };
+        let mut visits = Vec::new();
+        for _ in 0..3 {
+            let until = Instant::now() + std::time::Duration::from_millis(400);
+            visits.push(
+                a.forward_withdrawals(&mut line, b_id, until)
+                    .await
+                    .expect("a visit"),
+            );
+        }
+
+        assert_eq!(line.pieces, [0, chunk, 2 * chunk]);
+        assert_eq!(visits, [(0, false), (0, false), (1, true)]);
+        assert_eq!(on_a.0.lock().expect("disk").get(&attached.blob), Some(&data));
+        assert!(b.store.get_vault(vault).await.expect("get").is_none());
     }
 }

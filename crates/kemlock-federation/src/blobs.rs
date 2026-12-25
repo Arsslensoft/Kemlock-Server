@@ -20,7 +20,7 @@ use kemlock_app::federation_view::BoxFut;
 use kemlock_app::files::{BlobError, BlobRead, BlobStore, BlobUpload, PresignedUrl};
 use kemlock_domain::{Attachment, AttachmentId, AttachmentStatus, BlobId, Owner, ServerId};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 
 /// Files larger than this are fetched the first time they are used, not with their item.
@@ -37,6 +37,19 @@ pub trait BlobSink: Send {
 
     /// Throws away what was written.
     fn abort(self: Box<Self>) -> BoxFut<'static, ()>;
+}
+
+/// How long a half fetched file waits for the next piece.
+const PARTIAL_KEPT: Duration = Duration::from_secs(60 * 60);
+
+/// A file that has partly arrived from a peer. It is only in memory: a restart starts it over.
+pub(crate) struct Partial {
+    sink: Option<Box<dyn BlobSink>>,
+    /// The bytes themselves, where the storage takes a file only whole.
+    data: Vec<u8>,
+    received: u64,
+    size: u64,
+    since: Instant,
 }
 
 /// What [`BlobFiles::sink`] answers.
@@ -367,7 +380,7 @@ impl<S: FedStore> Replica<S> {
         size: u64,
         until: Instant,
     ) -> Result<bool> {
-        self.fetch_file_until(channel, vault, blob, size, Some(until))
+        self.fetch_file_until(channel, vault, blob, size, Some(until), None)
             .await
     }
 
@@ -379,13 +392,15 @@ impl<S: FedStore> Replica<S> {
         blob: BlobId,
         size: u64,
     ) -> Result<()> {
-        self.fetch_file_until(channel, vault, blob, size, None)
+        self.fetch_file_until(channel, vault, blob, size, None, None)
             .await
             .map(|_| ())
     }
 
     /// As [`fetch_file`](Self::fetch_file), giving up when `until` (if any) has passed, between
-    /// two chunks: false then, with nothing stored.
+    /// two chunks: false then, with nothing stored. With `keep`, what arrived from that peer is
+    /// set aside, and the next call for the same file goes on where this one stopped: a large
+    /// file on a slow line arrives over several visits.
     pub(crate) async fn fetch_file_until<C: Channel>(
         &self,
         channel: &mut C,
@@ -393,6 +408,7 @@ impl<S: FedStore> Replica<S> {
         blob: BlobId,
         size: u64,
         until: Option<Instant>,
+        keep: Option<ServerId>,
     ) -> Result<bool> {
         let files = self
             .files
@@ -401,44 +417,93 @@ impl<S: FedStore> Replica<S> {
         if size == 0 || size > MAX_FETCH {
             return Err(FedError::Refused("the file is too large to fetch"));
         }
-        // Written as it arrives where the storage can, so a large file isn't held in memory.
-        let mut sink = files.sink(blob, size).await.map_err(|e| blob_error(&e))?;
-        let mut data: Vec<u8> = Vec::new();
-        let received = self
-            .receive_file(channel, vault, blob, size, until, &mut sink, &mut data)
-            .await;
-        match (received, sink) {
-            (Ok(true), Some(sink)) => sink.finish().await.map_err(|e| blob_error(&e))?,
-            (Ok(true), None) => files.store(blob, data).await.map_err(|e| blob_error(&e))?,
-            (unfinished, sink) => {
-                if let Some(sink) = sink {
+        let key = keep.map(|peer| (peer, vault, blob));
+        let held = key.and_then(|key| self.partials().remove(&key));
+        let mut file = match held {
+            Some(held) if held.size == size => held,
+            other => {
+                if let Some(sink) = other.and_then(|held| held.sink) {
                     sink.abort().await;
                 }
-                return unfinished;
+                Partial {
+                    // Written as it arrives where the storage can, so a large file isn't held
+                    // in memory.
+                    sink: files.sink(blob, size).await.map_err(|e| blob_error(&e))?,
+                    data: Vec::new(),
+                    received: 0,
+                    size,
+                    since: Instant::now(),
+                }
+            }
+        };
+        // Whether the session failed, which says nothing against what arrived before.
+        let mut broke = false;
+        let received = self
+            .receive_file(channel, vault, blob, until, &mut file, &mut broke)
+            .await;
+        match received {
+            Ok(true) => match file.sink {
+                Some(sink) => sink.finish().await.map_err(|e| blob_error(&e))?,
+                None => files
+                    .store(blob, file.data)
+                    .await
+                    .map_err(|e| blob_error(&e))?,
+            },
+            stopped => {
+                let goes_on = broke || matches!(stopped, Ok(false));
+                match key {
+                    Some(key) if goes_on && file.received > 0 => {
+                        file.since = Instant::now();
+                        self.partials().insert(key, file);
+                    }
+                    _ => {
+                        if let Some(sink) = file.sink {
+                            sink.abort().await;
+                        }
+                    }
+                }
+                return stopped;
             }
         }
         Ok(true)
     }
 
-    /// Asks for the chunks of a file in order, into `sink` or else `data`. False when `until`
-    /// passed first.
-    #[allow(clippy::too_many_arguments)]
+    /// Gives up the files half fetched from `peer`, and those nothing has gone on with for an
+    /// hour.
+    pub(crate) async fn drop_partials(&self, peer: Option<ServerId>) {
+        let dropped: Vec<Partial> = {
+            let mut held = self.partials();
+            let keys: Vec<_> = held
+                .iter()
+                .filter(|((from, ..), file)| {
+                    Some(*from) == peer || file.since.elapsed() >= PARTIAL_KEPT
+                })
+                .map(|(key, _)| *key)
+                .collect();
+            keys.iter().filter_map(|key| held.remove(key)).collect()
+        };
+        for sink in dropped.into_iter().filter_map(|file| file.sink) {
+            sink.abort().await;
+        }
+    }
+
+    /// Asks for the chunks of a file in order, from where `file` stopped, and adds them to it.
+    /// False when `until` passed first. `broke` is set when the call itself failed.
     async fn receive_file<C: Channel>(
         &self,
         channel: &mut C,
         vault: Owner,
         blob: BlobId,
-        size: u64,
         until: Option<Instant>,
-        sink: &mut Option<Box<dyn BlobSink>>,
-        data: &mut Vec<u8>,
+        file: &mut Partial,
+        broke: &mut bool,
     ) -> Result<bool> {
-        let mut received = 0u64;
-        while received < size {
+        let size = file.size;
+        while file.received < size {
             if until.is_some_and(|until| Instant::now() >= until) {
                 return Ok(false);
             }
-            let offset = received;
+            let offset = file.received;
             let len = (size - offset).min(u64::from(MAX_CHUNK)) as u32;
             let response = channel
                 .call(&Request::Blob {
@@ -447,7 +512,8 @@ impl<S: FedStore> Replica<S> {
                     offset,
                     len,
                 })
-                .await?;
+                .await
+                .inspect_err(|_| *broke = true)?;
             match response {
                 Response::BlobChunk {
                     vault: v,
@@ -459,11 +525,12 @@ impl<S: FedStore> Replica<S> {
                     if chunk.is_empty() || chunk.len() > len as usize {
                         return Err(FedError::Malformed("a chunk has the wrong length"));
                     }
-                    received += chunk.len() as u64;
-                    match sink {
+                    let added = chunk.len() as u64;
+                    match &mut file.sink {
                         Some(sink) => sink.write(chunk).await.map_err(|e| blob_error(&e))?,
-                        None => data.extend_from_slice(&chunk),
+                        None => file.data.extend_from_slice(&chunk),
                     }
+                    file.received += added;
                 }
                 Response::Error { detail, .. } => return Err(FedError::Remote(detail)),
                 _ => return Err(FedError::Malformed("an unexpected response to a chunk")),
@@ -502,12 +569,13 @@ impl<S: FedStore> Replica<S> {
         until: Instant,
     ) -> Result<BlobReport> {
         self.authorize(peer, vault).await?;
-        self.copy_blobs(channel, peer, vault, until, ON_DEMAND_THRESHOLD)
+        self.copy_blobs(channel, peer, vault, until, ON_DEMAND_THRESHOLD, false)
             .await
     }
 
     /// [`sync_blobs_until`](Self::sync_blobs_until) without asking whether `peer` is one of the
-    /// vault's servers, fetching files of up to `threshold` bytes.
+    /// vault's servers, fetching files of up to `threshold` bytes. With `resume`, a file that
+    /// didn't arrive whole goes on where it stopped at the next call.
     pub(crate) async fn copy_blobs<C: Channel>(
         &self,
         channel: &mut C,
@@ -515,6 +583,7 @@ impl<S: FedStore> Replica<S> {
         vault: Owner,
         until: Instant,
         threshold: u64,
+        resume: bool,
     ) -> Result<BlobReport> {
         let mut report = BlobReport::default();
         let mut after = self.store.blob_cursor(peer, vault).await?;
@@ -609,7 +678,14 @@ impl<S: FedStore> Replica<S> {
                 if entry.size > threshold {
                     report.deferred += 1;
                 } else if self
-                    .fetch_blob_until(channel, vault, entry.blob, entry.size, until)
+                    .fetch_file_until(
+                        channel,
+                        vault,
+                        entry.blob,
+                        entry.size,
+                        Some(until),
+                        resume.then_some(peer),
+                    )
                     .await?
                 {
                     report.fetched += 1;

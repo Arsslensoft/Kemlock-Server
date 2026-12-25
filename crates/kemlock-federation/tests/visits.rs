@@ -3,15 +3,16 @@
 
 use kemlock_domain::{DeviceId, DeviceKind, KdfParams, Owner, ServerId, UserId};
 use kemlock_federation::health::HealthConfig;
+use kemlock_federation::home::Policy;
 use kemlock_federation::job::RunOutcome;
 use kemlock_federation::members::{MemberAccount, MemberDevice};
 use kemlock_federation::memory::MemoryStore;
 use kemlock_federation::message::{Request, Response};
-use kemlock_federation::ports::{Peer, ReplicaStore as _};
+use kemlock_federation::ports::{Peer, ReplicaStore as _, VaultRepo as _};
 use kemlock_federation::replicate::Channel;
 use kemlock_federation::testing::identity;
 use kemlock_federation::{Connector, FedError, PeerRunner, Replica, Suite};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const NOW: u64 = 1_800_000_000;
@@ -341,3 +342,93 @@ async fn an_accepted_offer_is_acted_on_at_once() {
     let served = home.serve(b.server, &request, NOW + 5).await;
     assert_eq!(served.pull, None);
 }
+
+/// A served session that notes which vault each request is about, in order.
+#[derive(Clone)]
+struct Noted {
+    to: Served,
+    about: Arc<Mutex<Vec<Owner>>>,
+}
+
+impl Channel for Noted {
+    async fn call(&mut self, request: &Request) -> Result<Response, FedError> {
+        if let Some(vault) = request.vault() {
+            self.about.lock().expect("log").push(vault);
+        }
+        self.to.call(request).await
+    }
+}
+
+impl Connector for Noted {
+    type Chan = Noted;
+
+    async fn connect(&self, _peer: &Peer) -> Result<Noted, FedError> {
+        Ok(self.clone())
+    }
+
+    async fn close(&self, _channel: Noted) -> Result<(), FedError> {
+        Ok(())
+    }
+}
+
+/// Taking a copy back can be long: what is still shared goes first.
+#[tokio::test]
+async fn a_copy_being_removed_waits_until_the_shared_vaults_have_their_items() {
+    let (a, b) = (
+        identity(1, NOW, &Suite::IMPLEMENTED),
+        identity(2, NOW, &Suite::IMPLEMENTED),
+    );
+    let home = Arc::new(Replica::new(
+        MemoryStore::new(a.server),
+        Arc::new(a.clone()),
+    ));
+    let other = Arc::new(Replica::new(
+        MemoryStore::new(b.server),
+        Arc::new(b.clone()),
+    ));
+    home.pin_peer(&b.descriptor, NOW).await.expect("pin");
+    other.pin_peer(&a.descriptor, NOW).await.expect("pin");
+    let (kept, dropped) = (
+        Owner::User(UserId::random()),
+        Owner::User(UserId::random()),
+    );
+    for vault in [kept, dropped] {
+        home.federate(vault, vec![b.server]).await.expect("federate");
+        other
+            .accept_vault(vault, a.server, vec![b.server])
+            .await
+            .expect("accept");
+    }
+    let held = home.store().get_vault(dropped).await.expect("read");
+    let mut next = held.clone().expect("held");
+    next.replicas.clear();
+    next.policy = Policy::Local;
+    assert!(
+        home.store()
+            .replace_vault(held.as_ref(), &next)
+            .await
+            .expect("saved")
+    );
+    let about = Arc::new(Mutex::new(Vec::new()));
+    let runner = PeerRunner::new(
+        home,
+        Noted {
+            to: Served {
+                remote: other,
+                caller: a.server,
+            },
+            about: about.clone(),
+        },
+        "test".to_owned(),
+    );
+
+    runner.run_peer(b.server, NOW).await.expect("a visit");
+
+    let about = about.lock().expect("log").clone();
+    let first_taken_back = about.iter().position(|v| *v == dropped).expect("asked");
+    assert!(
+        about[..first_taken_back].contains(&kept),
+        "the shared vault was not synced first"
+    );
+}
+

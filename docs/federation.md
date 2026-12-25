@@ -1165,7 +1165,10 @@ of `Erase`: the vault's home deletes the copy it asked the server to hold.
 The copy may be the only place a change is, when people went on saving there while the two could not
 reach each other. So the home first takes what the server holds: it pulls, compares the hash trees
 and fetches what differs, and fetches the attachments, however large. It sends the offer only when
-all of it arrived. The server checks too, and keeps the whole copy while it holds a version the home
+all of it arrived, and only if the server has not been named again meanwhile. This work comes after
+the shared vaults' items in a visit, and every copy being removed shares one time limit. A file
+that does not fit goes on where it stopped at the next visit (what arrived is held in memory, so a
+restart starts that file over). The server checks too, and keeps the whole copy while it holds a version the home
 has not taken (by the home's own pulls, which is why the home pulls again before it asks, also after
 a restart), or a Send that was made there. A Send made on a replica is never taken: it goes when its
 owner deletes it there. Both consoles say which of the two holds the copy up. A version whose queue

@@ -965,7 +965,8 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
     ///    policies) and a nudge when the peer hasn't been told what this server holds, then pull,
     ///    duplicate tags and event logs.
     /// 3. **Comparison**: the hash trees.
-    /// 4. **Files**, last, with a third of the visit to themselves: attachments and Sends.
+    /// 4. **Copies to remove**: the vaults no longer copied to the peer, taken back first.
+    /// 5. **Files**, last, with a third of the visit to themselves: attachments and Sends.
     ///
     /// The vaults go in a different order at each visit, so the first one can't use up the visit
     /// every time. Returns whether everything was reached.
@@ -984,7 +985,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
 
         // Vaults this server erased, whose copies at the peer must go too. A failure leaves the
         // erasure queued for the next session; it never fails the run.
-        if let Err(e) = self.replica.forward_erasures(channel, peer.id).await {
+        if let Err(e) = self.replica.forward_deletions(channel, peer.id).await {
             tracing::info!(peer = %peer.id, error = %e, "couldn't tell a peer about erased vaults");
         }
         if let Err(e) = self.announce_promotions(channel, peer.id).await {
@@ -1033,6 +1034,22 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         for run in runs.iter_mut().filter(|r| r.active) {
             self.nudge_vault(channel, peer, run, true).await;
             session_held(run)?;
+        }
+
+        // Vaults no longer copied to the peer: taken back, then removed there. After the shared
+        // vaults' items, and with one time limit for all of them, so a large file in one of them
+        // holds up no vault that is still shared.
+        let until = Instant::now() + files_budget / 2;
+        let latest = hard.checked_sub(files_budget / 4).unwrap_or(hard);
+        match self
+            .replica
+            .forward_withdrawals(channel, peer.id, until.min(latest))
+            .await
+        {
+            Ok((_, in_time)) => complete &= in_time,
+            Err(e) => {
+                tracing::info!(peer = %peer.id, error = %e, "couldn't have a peer remove a copy");
+            }
         }
 
         // 4. Files.
