@@ -1,10 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createSession } from '@/app/session';
 import { decodeB64 } from '@/lib/b64url';
-import type { KeyCopyRequest } from '@/api/devices';
 import { crypto as fake, fakeCalls } from '@/test/fake-crypto';
 import { enrolNewAccountKeys } from './enrolKeys';
-import { trustThisBrowser, unlockWithTrustedDevice } from './trustedDevice';
+import { unlockWithTrustedDevice } from './trustedDevice';
 
 const USER = '11111111-1111-4111-8111-111111111111';
 const DEVICE = '22222222-2222-4222-8222-222222222222';
@@ -15,9 +14,8 @@ function signedInSession() {
   return session;
 }
 
-/** A server that keeps one copy, as PUT and GET /kem/v1/devices/key-copy do. */
-function devices() {
-  let held: string | null = null;
+/** A server that keeps one copy, as GET /kem/v1/devices/key-copy answers it. */
+function devices(held: string | null = null) {
   return {
     keyCopy: vi.fn(async () =>
       held
@@ -30,36 +28,30 @@ function devices() {
           }
         : null,
     ),
-    putKeyCopy: vi.fn(async (body: KeyCopyRequest) => {
-      held = body.wrappedKey;
-      return {
-        deviceId: DEVICE,
-        wrappedKey: body.wrappedKey,
-        protection: body.protection,
-        createdAt: 'x',
-        updatedAt: 'x',
-      };
-    }),
   };
 }
 
 const api = { accountKeys: vi.fn(async () => ({ keyVersion: 1, sealedPrivateKeys: 'c2s' })) } as never;
 
 describe('the trusted-device copy', () => {
-  it('is kept by the server and opens the vault after a sign-in with no password', async () => {
-    const server = devices();
-    const first = signedInSession();
-    await fake.newSsoAccount(USER); // the vault is open on this browser
-    first.unlocked();
-    await trustThisBrowser({ devices: server, api, crypto: fake, session: first }, 1);
-    expect(server.putKeyCopy).toHaveBeenCalledWith(
-      expect.objectContaining({ protection: 'web-crypto' }),
-    );
+  it('opens the vault after a sign-in with no password', async () => {
+    // What the server holds: the copy sent with the account's first keys.
+    let held = '';
+    await enrolNewAccountKeys({
+      keys: {
+        enrol: vi.fn(async (body: { deviceCopy: { wrappedKey: string } }) => {
+          held = body.deviceCopy.wrappedKey;
+          return { keyVersion: 1 };
+        }),
+      },
+      crypto: fake,
+      session: signedInSession(),
+    });
 
     // Another visit: tokens in, vault shut.
     const next = signedInSession();
     fakeCalls.length = 0;
-    expect(await unlockWithTrustedDevice({ devices: server, api, crypto: fake, session: next })).toBe(true);
+    expect(await unlockWithTrustedDevice({ devices: devices(held), api, crypto: fake, session: next })).toBe(true);
     expect(next.getState().status).toBe('unlocked');
     expect(fakeCalls).toEqual(expect.arrayContaining(['deviceCopyOpen', 'unlockWithRoot']));
   });
@@ -73,8 +65,7 @@ describe('the trusted-device copy', () => {
   });
 
   it('is false when the copy does not open here, and leaves the vault shut', async () => {
-    const server = devices();
-    await server.putKeyCopy({ wrappedKey: 'bm90LW91cnM', protection: 'web-crypto' });
+    const server = devices('bm90LW91cnM');
     const next = signedInSession();
     expect(await unlockWithTrustedDevice({ devices: server, api, crypto: fake, session: next })).toBe(false);
     expect(next.getState().status).toBe('locked');

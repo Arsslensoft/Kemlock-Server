@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { createDevicesApi } from '@/api/devices';
 import { createKeysApi } from '@/api/keys';
 import { createSecurityKeyStepApi } from '@/api/passkeys';
+import { createProfileApi } from '@/api/profile';
 import { createSsoApi } from '@/api/sso';
 import { api, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
@@ -23,6 +24,7 @@ const sso = createSsoApi(api);
 const keys = createKeysApi(api);
 const devices = createDevicesApi(api);
 const securityKey = createSecurityKeyStepApi(api);
+const profiles = createProfileApi(api);
 
 function deps(): SsoDeps {
   return { sso, api, securityKey, session, device: thisDevice, origin: location.origin };
@@ -34,8 +36,9 @@ const finishing = new Map<string, Promise<SsoOutcome>>();
 /**
  * Where the provider sends the browser back to: the one-time code trades for tokens, then the
  * vault opens with no master password: a new account makes its keys here and keeps this browser's
- * copy of the root key; an account this browser already trusts opens with that copy; any other
- * browser asks an open device to approve it. SSO itself holds no vault key.
+ * copy of the root key; an account this browser already trusts opens with that copy. In any other
+ * browser an account with a master password goes to the unlock screen, and one without asks an
+ * open device to approve it. SSO itself holds no vault key.
  */
 export default function SsoReturn() {
   const t = useT();
@@ -57,8 +60,14 @@ export default function SsoReturn() {
       const opened = await unlockWithTrustedDevice({ devices, api, crypto: vaultCrypto, session });
       if (opened) {
         await afterSignIn(router, { status: 'signed-in', admin: result.admin }, result.next);
+        return;
+      }
+      // Not a browser this account trusts. A master password opens it here (the unlock screen
+      // has the other ways too); without one, another open device approves it.
+      const profile = await profiles.get().catch(() => undefined);
+      if (profile?.hasPassword) {
+        await navigate({ to: '/unlock', search: { next: result.next }, replace: true });
       } else {
-        // Not a browser this account trusts: another open device approves it.
         await navigate({ to: '/sign-in/device', search: { email: result.email, next: result.next } });
       }
     } else {
