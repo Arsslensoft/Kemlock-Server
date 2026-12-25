@@ -451,7 +451,9 @@ a server that later leaves the capability out of its own descriptor does not tur
 protection off for the others.) It
 is what devices sync. The others are **siblings**, kept until a write
 supersedes them; the next Klavidor app to sync merges them with its field-level merge and writes a
-version whose lineage names every one. The rule depends only on the set of versions, so servers
+version whose lineage names every one. A space's item is no different: its members are served the
+siblings, and a client accepts a head beside them only as `docs/crypto.md` says ("A second copy in a
+space"). The rule depends only on the set of versions, so servers
 that hold the same set choose the same head whatever order the versions arrived in.
 
 Every change is applied once: a change already in the log, held or replaced, is a duplicate, so a
@@ -1269,10 +1271,12 @@ key stays until the last descriptor that names it has expired.
 `GET /kem/v1/config?vault=user:<uuid>` (repeatable, `space:<uuid>` too) answers, for each federated
 vault this server holds, the epoch, the servers in failover order (the home first; each with its
 base URL, its identity key and its role) and the signed promotion record of the current epoch.
-`GET /kem/v1/sync` lists, beside the items, the versions held beside an item's head (`siblings`); a
-device merges them with the head, writes the result as the next revision and calls
-`POST /kem/v1/items/{id}/siblings/resolve`, which names the siblings in the new head's lineage and
-drops them (it is refused once the head has been sent to a peer).
+`GET /kem/v1/sync` lists, beside the items, the versions held beside an item's head (`siblings`), for
+the account's own vault and each space it is confirmed in; a space's versions carry the item's
+`collectionId`, as its items do. A device merges them with the head, writes the result as the next
+revision and calls `POST /kem/v1/items/{id}/siblings/resolve`, which names the siblings in the new
+head's lineage and drops them (it is refused once the head has been sent to a peer). For a space's
+item the caller needs edit on its collection.
 
 ## What the console reads beyond the rows
 

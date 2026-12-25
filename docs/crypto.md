@@ -1436,8 +1436,9 @@ keeps one of them from freezing it.
   a deletion by that writer and is accepted; a revision more than 2^32 above the entry's is *implausible*; an item at its
   entry's revision with another ciphertext hash or deleted state is in *conflict*, unless that copy's
   write signature verifies: two servers of a federation may each pick another head at one revision,
-  so a signed one is accepted as a *sibling*, and the next manifest lists it (a space has no
-  sibling: the client holds a second signed copy at the listed revision, "What each party checks"). A copy signed by a
+  so a signed one is accepted as a *sibling*. In the account's own vault the next manifest lists it.
+  A space is stricter: the copy is accepted only when the listed one is served beside it, and the
+  manifest goes on listing the listed one ("A second copy in a space"). A copy signed by a
   member since removed counts as signed only when it is the very copy accepted before. Each warning
   is shown to the person. An item newer than its entry, or not listed, was written by a device that
   has not signed a manifest since (an app that writes none, for one), and is accepted by the comparison;
@@ -1451,7 +1452,9 @@ keeps one of them from freezing it.
   `currentCounter` when it answers 409, unless that is 2^32 above its own), and `PUT`s it. It takes in
   only live items whose envelope opened under its keys (the revision is sealed into the envelope, so
   one the server made up cannot open) and tombstones it wrote itself or whose write signature
-  verifies, at a revision above the entry's (or at it, for a signed sibling) and not 2^32 above it. It never takes in an item served at a lower revision, never drops
+  verifies, at a revision above the entry's and not 2^32 above it. At the entry's own revision it
+  takes in a signed copy with another hash, for the account's own vault; for a space only a copy this
+  device wrote, a signed tombstone, or any signed copy where the entry is blank. It never takes in an item served at a lower revision, never drops
   an entry for an item the server did not serve, never makes a deleted entry live, and takes in
   nothing for an id it flagged or saw deleted, so signing never makes a rollback, a hidden item
   or a resurrection permanent. A tombstone that is neither served nor remembered as seen is dropped,
@@ -1611,8 +1614,9 @@ reload or a fresh full sync still has it. It has **seen an owner sign** once it 
 owner, or a `signed` revision of it in this session.
 
 1. A revision lower than the one the client holds is never a change. One at the same revision
-   replaces it only when it is `signed` by a current writer (a sibling a federation picked). A space
-   has no sibling: a signed copy at the revision the list names, with another hash, is **held**.
+   replaces it only when it is `signed` by a current writer (a sibling a federation picked). In a
+   space, a signed copy at the revision the list names, with another hash, is **held**, unless the
+   listed copy is served beside it ("A second copy in a space").
 2. An `invalid` revision is never taken in.
 3. A `signed` revision is taken in, unless it is below the item's floor, or live at or below a floor
    that is a deletion, and the verified manifest does not list exactly it: that is an old copy served
@@ -1629,6 +1633,45 @@ owner, or a `signed` revision of it in this session.
    - otherwise it is **held**: the revision already held stays, this one is kept aside and shown to the
      person, and it is judged again at each sync, when a newer manifest, a member list that could not
      be read before, or a space since trusted may vouch for it.
+
+**A second copy in a space.** Two people may write one item of a space at the same moment on two
+paired servers, each as the same revision. The servers agree on one head and keep the other version
+beside it (`docs/federation.md`, "Lineage, versions and siblings"), while the space's manifest may
+list either of the two. `GET /kem/v1/sync` serves those versions for spaces as for the account's own
+vault:
+
+```json
+"siblings": [{"itemId": "<uuid>", "versions": [<item>, ...]}]
+```
+
+Each version is an item as `items` carries it, write signature included, and `collectionId` is the
+item's collection. The server lists them for every owner the account syncs: whoever is sent the
+item's envelope is sent its siblings, and nobody else. `POST /kem/v1/items/{id}/siblings/resolve`
+for an item of a space needs edit on its collection (`403` without it, `404` to someone who doesn't
+sync the space).
+
+A client takes a live head whose ciphertext hash differs from the live, non-blank manifest entry at
+the same revision only when **all** of these hold:
+
+1. the head is `signed` by a writer who may write now (not the copy a former member wrote);
+2. the answer that served it also lists, under `siblings` for this item, a version with this `id`
+   and `owner`, neither deleted nor `held`, whose `revision` is the entry's, whose `collectionId` is
+   the head's, and whose ciphertext hash is the entry's;
+3. that version's verdict is `signed`: the signature verifies, and its writer may write the item's
+   collection now (and the collection of the accepted copy, when that is another).
+
+Both versions are then on the server and signed by writers, so nothing is hidden. In every other case
+the head is **held**, as above. Siblings of an earlier answer count for nothing. A head that is taken
+but doesn't open never takes the place of a copy that did: it is held. Once taken, the head is the
+floor, and is taken again as that very copy.
+
+The manifest goes on listing the entry it had: a client signs the head's hash for a space only for a
+copy it wrote itself, so a copy taken beside the listed one is not signed for until someone who may
+write it has merged the two and written the next revision. An app merges the two with its field-level
+merge, writes the next revision and calls `siblings/resolve`; the web vault shows the head and leaves
+the other version on the server for an app to merge. A version written in another collection than the
+head's (one side moved the item) signs that other collection, so it is not `signed` as served, and
+the head is held.
 
 A revision under another owner than the item the client holds with that id never replaces or deletes
 it. A revision already taken in is never taken away by a later verdict. A held tombstone of an item the
