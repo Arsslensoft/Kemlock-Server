@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Link, getRouteApi, useNavigate, useRouter } from '@tanstack/react-router';
+import { Link, getRouteApi, useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { createDevicesApi } from '@/api/devices';
@@ -127,6 +127,7 @@ export default function SignIn() {
   const navigate = useNavigate();
   const router = useRouter();
   const { next, ended } = route.useSearch();
+  const deleted = useLocation({ select: ({ state }) => state.deleted });
   const { config } = route.useRouteContext();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ReturnType<typeof describeError>>();
@@ -215,9 +216,9 @@ export default function SignIn() {
         <h1>{t('signIn.title')}</h1>
         <p className="lede">{t('signIn.lede')}</p>
       </div>
-      {ended && !offered ? (
+      {(deleted || ended) && !offered ? (
         <Notice tone="info">
-          <p>{t('signIn.ended')}</p>
+          <p>{t(deleted ? 'signIn.deleted' : 'signIn.ended')}</p>
         </Notice>
       ) : null}
       <EmailForm onSubmit={(email) => void choose(email)} pending={pending} error={error} />

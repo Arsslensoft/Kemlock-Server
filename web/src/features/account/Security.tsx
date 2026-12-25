@@ -140,7 +140,7 @@ export default function Security() {
   const deleteAccount = useDeleteAccount(
     accountEmail,
     hasSecondStep,
-    () => void navigate({ to: '/sign-in' }),
+    () => void navigate({ to: '/sign-in', state: { deleted: true } }),
     usesSecretKey,
     passwordless,
   );
