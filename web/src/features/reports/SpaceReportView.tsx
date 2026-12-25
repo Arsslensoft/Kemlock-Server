@@ -75,15 +75,19 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
   }
   const back = (
     <Link to="/spaces/$spaceId" params={{ spaceId }}>
-      {t('reports.space.back')}
+      {page.name ?? t('reports.space.back')}
     </Link>
+  );
+  const crumbs = (
+    <nav className="crumbs" aria-label={t('space.crumbs')}>
+      {back}
+      <span aria-hidden="true">/</span> {t('reports.space.title')}
+    </nav>
   );
   if (page.noAccess) {
     return (
       <>
-        <nav className="crumbs" aria-label={t('space.crumbs')}>
-          {back}
-        </nav>
+        {crumbs}
         <h1 className="page-title">{t('reports.space.title')}</h1>
         <Notice>
           <p>{t('reports.space.noAccess')}</p>
@@ -128,6 +132,7 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
   const quiet = page.report === undefined ? [] : page.criticalSites.filter((domain) => !sites.some((site) => site.domain === domain));
   return (
     <>
+      {crumbs}
       <div className="hub-head">
         <div>
           <h1 className="page-title">{t('reports.space.title')}</h1>
@@ -217,7 +222,7 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
                     ? finding.itemIds.filter((id) => site.itemIds.includes(id) && page.items.get(id)?.kind === 'login')
                     : [];
                   return (
-                    <div className="row" key={finding.id}>
+                    <div className="row finding" key={finding.id}>
                       <span className={tagClass(finding.severity)}>{t(SEVERITY_LABEL[finding.severity])}</span>
                       <div className="grow">
                         <div>

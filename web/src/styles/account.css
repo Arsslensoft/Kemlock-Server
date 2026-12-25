@@ -14,15 +14,6 @@
   min-width: 0;
 }
 
-/* A fingerprint or a phrase to compare out loud. */
-.phrase {
-  font-family: var(--font-mono);
-  font-size: 18px;
-  letter-spacing: 0.02em;
-  color: var(--text);
-  overflow-wrap: anywhere;
-  margin: 0;
-}
 /* A fingerprint's groups with their numbers, for a new device that asks for some by number. */
 .fp-groups {
   display: grid;
@@ -40,17 +31,6 @@
   display: block;
   font-size: 12px;
   color: var(--muted);
-}
-.fp {
-  font-family: var(--font-mono);
-  font-size: 15px;
-  line-height: 1.7;
-  letter-spacing: 0.04em;
-  padding: 12px 14px;
-  border-radius: var(--radius-button);
-  background: var(--sunken);
-  border: 1px solid var(--border);
-  overflow-wrap: anywhere;
 }
 
 .confirm-panel {
@@ -111,17 +91,6 @@
 .inline-form .field {
   flex: 1 1 200px;
 }
-.perm-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-}
-.perm-list label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-}
 .panel-body {
   padding: 14px 20px;
   border-top: 1px solid var(--border);
@@ -147,9 +116,6 @@
   color: var(--danger-text);
 }
 
-.card-head h2 {
-  flex: 1;
-}
 .head-actions {
   display: flex;
   gap: 8px;
@@ -292,12 +258,9 @@
   font-size: 0.85em;
 }
 @media print {
-  body * {
+  /* Only the sheet, and only while there is one: this file stays loaded, and every other page prints whole. */
+  body:has(.kit-sheet) :not(.kit-sheet, .kit-sheet *) {
     visibility: hidden;
-  }
-  .kit-sheet,
-  .kit-sheet * {
-    visibility: visible;
   }
   .kit-sheet {
     position: absolute;

@@ -78,6 +78,12 @@ describe('SpaceReportView', () => {
     expect(within(bankCard).getByText(/Bank, Bank savings/)).toBeInTheDocument();
   });
 
+  it('leads back to the space it reports on, by its name', async () => {
+    await render(page());
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(crumbs).getByRole('link', { name: 'Family' })).toHaveAttribute('href', `/spaces/${SPACE}`);
+  });
+
   it('has no star on the group of no site, and says what its card is', async () => {
     await render(page());
     const none = screen.getByRole('region', { name: 'Items with no website' });
@@ -206,7 +212,7 @@ describe('SpaceReportView', () => {
     await render(page({ noAccess: true, report: undefined }));
     expect(screen.getByText(/The report of a space is for its owners and admins/)).toBeInTheDocument();
     expect(screen.queryByRole('region')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Back to the space' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Family' })).toBeInTheDocument();
   });
 
   it('links a finding to its first item', async () => {

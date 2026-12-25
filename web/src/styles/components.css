@@ -414,6 +414,9 @@
   gap: 12px;
   padding: 16px 20px;
 }
+.card-head h2 {
+  flex: 1;
+}
 .card h2 {
   font-size: 15px;
   font-weight: 600;
@@ -446,6 +449,11 @@
    middle of the label and input together. */
 .row.editing {
   align-items: flex-end;
+}
+/* The words of a card's findings start at one line, whatever their severity is called. */
+.row.finding > .tag:first-child {
+  justify-content: center;
+  min-width: 68px;
 }
 /* A note set straight in a card, between its rows, lines up with the rows' text. */
 .card.pad > .card-head {
@@ -496,6 +504,59 @@
   height: 56px;
   border-radius: 16px;
   font-size: 22px;
+}
+/* Parts that pages of more than one area use. In the file of one area they would only be there once a page of it was opened. */
+/* A fingerprint or a phrase to compare out loud. */
+.phrase {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  letter-spacing: 0.02em;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.fp {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1.7;
+  letter-spacing: 0.04em;
+  padding: 12px 14px;
+  border-radius: var(--radius-button);
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.perm-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.perm-list label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.title-row h1 {
+  margin: 0;
+}
+.sub {
+  color: var(--muted);
+  font-size: 13px;
+}
+.group-title {
+  margin: 16px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
 }
 .tag {
   display: inline-flex;
