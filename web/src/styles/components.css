@@ -1553,6 +1553,33 @@ ol.stack {
   position: relative;
   isolation: isolate;
 }
+/* Above every page once the server has a newer version than the page (app/Root.tsx). */
+.updated {
+  position: sticky;
+  top: 12px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: fit-content;
+  max-width: calc(100% - 32px);
+  margin: 12px auto 0;
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--accent-line);
+  border-radius: 16px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.updated .i {
+  flex: none;
+  color: var(--accent);
+}
+.updated p {
+  margin: 0;
+}
+.updated .btn {
+  flex: none;
+}
 /* A page says at its top what went wrong with a button further down, which would seem to do nothing:
  * the words stay in view while the page is scrolled. */
 .page > .notice.error {

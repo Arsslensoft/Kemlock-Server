@@ -8,8 +8,8 @@ import { RouterProvider } from '@tanstack/react-router';
 import { Suspense, lazy, use, useSyncExternalStore } from 'react';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
-import { Notice } from '@/ui/Notice';
-import { isStranded, subscribeStranded } from './keyWiring';
+import { Icon } from '@/ui/Icon';
+import { isStranded, subscribeStranded } from '@/lib/stranded';
 import type { createAppRouter } from './router';
 import { absorbSendLinkFromAddress, heldSendLink, subscribeSendLink } from './sendLink';
 import { PendingScreen } from './states';
@@ -32,11 +32,15 @@ function Stranded() {
   const t = useT();
   if (!useSyncExternalStore(subscribeStranded, isStranded, () => false)) return null;
   return (
-    <Notice tone="error" live>
-      <strong>{t('state.stranded.title')}</strong>
-      <span>{t('state.stranded.body')}</span>
-      <Button onPress={() => window.location.reload()}>{t('state.stranded.reload')}</Button>
-    </Notice>
+    <div className="updated" role="alert">
+      <Icon name="info" />
+      <p>
+        <strong>{t('state.stranded.title')}.</strong> {t('state.stranded.body')}
+      </p>
+      <Button size="small" onPress={() => window.location.reload()}>
+        {t('state.stranded.reload')}
+      </Button>
+    </div>
   );
 }
 
