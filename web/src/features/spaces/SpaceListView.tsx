@@ -76,6 +76,11 @@ export function SpaceListView({
                   <div className="hint">
                     {t(`space.role.${row.role}`)} · {t(`space.state.${row.state}`)}
                   </div>
+                  {row.name === null && !row.inviter && (row.trust === 'first-contact' || (row.state === 'confirmed' && !row.trust)) ? (
+                    <div className="hint">
+                      {t(row.trust ? 'space.list.lockedFirstContact' : 'space.list.lockedWhy')}
+                    </div>
+                  ) : null}
                 </div>
                 {row.trust ? (
                   <span className="tag warn">

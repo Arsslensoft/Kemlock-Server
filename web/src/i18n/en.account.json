@@ -137,7 +137,9 @@
   "space.list.yours": "Your spaces",
   "space.list.none.title": "No spaces yet",
   "space.list.none.body": "Make one below, or wait for an invitation from someone who has one.",
-  "space.list.locked": "Space (name locked)",
+  "space.list.locked": "Name not readable yet",
+  "space.list.lockedFirstContact": "Open it and check the fingerprint first.",
+  "space.list.lockedWhy": "Open it to see why.",
   "space.invitationFrom": "Invitation from {person}",
   "space.list.open": "Open {name}",
   "space.list.openShort": "Open",
@@ -147,7 +149,7 @@
   "space.new.collection": "First collection",
   "space.new.submit": "Make the space",
 
-  "space.detail.locked": "Space (name locked)",
+  "space.detail.locked": "Name not readable yet",
   "space.detail.meta": "Your role: {role} · {members, plural, one {# member} other {# members}} · {collections, plural, one {# collection} other {# collections}}",
   "space.detail.metaInvited": "Your role: {role}",
   "space.detail.acceptFirst": "Accept the invitation below. An admin of the space then confirms you, and its names and items open for you.",
@@ -233,7 +235,7 @@
   "space.confirm.notNow": "Not now",
   "space.confirm.matches": "It matches",
 
-  "space.collection.locked": "Collection (name locked)",
+  "space.collection.locked": "Collection (name not readable yet)",
   "space.collections.title": "Collections",
   "space.collections.noneForYou": "No collection is open to you yet. Ask an admin of the space.",
   "space.collections.none": "No collections yet.",
@@ -249,7 +251,7 @@
   "space.collections.top": "At the top",
   "space.collections.add": "Add the collection",
 
-  "space.group.locked": "Group (name locked)",
+  "space.group.locked": "Group (name not readable yet)",
   "space.groups.title": "Groups",
   "space.groups.none": "No groups yet.",
   "space.groups.count": "{count, plural, one {# member} other {# members}}",

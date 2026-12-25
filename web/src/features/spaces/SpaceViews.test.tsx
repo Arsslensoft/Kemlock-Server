@@ -65,12 +65,43 @@ describe('SpaceListView', () => {
       />,
     );
     expect(screen.getByText('Example Co')).toBeInTheDocument();
-    expect(screen.getByText('Space (name locked)')).toBeInTheDocument();
+    expect(screen.getByText('Name not readable yet')).toBeInTheDocument();
+    // Waiting to be confirmed, there is nothing to open it for.
+    expect(screen.queryByText(/^Open it /)).not.toBeInTheDocument();
     expect(screen.getByText('Keys waiting')).toBeInTheDocument();
     // One I am invited to has no name I can open yet, so it says who it is from.
     expect(screen.getByRole('button', { name: 'Open Invitation from sam@example.co' })).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Open Example Co' }));
     expect(onOpen).toHaveBeenCalledWith('s1');
+  });
+
+  it('says to check the fingerprint where that is what keeps a name closed', () => {
+    renderWithIntl(
+      <SpaceListView
+        rows={[{ id: 's1', name: null, role: 'member', state: 'confirmed', keysPending: false, trust: 'first-contact' }]}
+        loading={false}
+        creating={false}
+        cryptoAvailable
+        onOpen={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Name not readable yet')).toBeInTheDocument();
+    expect(screen.getByText('Open it and check the fingerprint first.')).toBeInTheDocument();
+  });
+
+  it('sends a confirmed member to the space to see why its name is closed', () => {
+    renderWithIntl(
+      <SpaceListView
+        rows={[{ id: 's1', name: null, role: 'member', state: 'confirmed', keysPending: false }]}
+        loading={false}
+        creating={false}
+        cryptoAvailable
+        onOpen={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Open it to see why.')).toBeInTheDocument();
   });
 
   it('holds Make the space until it has a name and a first collection', async () => {
