@@ -78,6 +78,10 @@ merged changes by their commit titles. This file keeps the summary that people r
   showed neither version. Spaces now get both versions, as your own vault does, and the web vault
   shows the one the servers agreed on. The other stays on the server until an app merges the two.
   A sync carries only as many of these as the apps can read; the rest follow once they are merged.
+- **No more tampering warning for spaces a browser hasn't checked yet.** In a new browser, the items
+  of a space that was not checked there yet could show as changes with no signature, with a warning
+  about someone tampering. They now stay closed with one plain line that says to check those spaces,
+  and they open once that is done.
 
 ## [0.5.1] - 2026-12-25
 

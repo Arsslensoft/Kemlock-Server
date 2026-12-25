@@ -684,7 +684,8 @@ export function importIntoVault(
 const NOT_TAKEN_IN = new Set(['forged', 'unsigned', 'after-removal', 'missing']);
 
 export function refusedItems(owners: ReadonlySet<string>): number {
-  return manifestKeeper.getWarning().items.filter((finding) => {
+  const { items, unchecked = [] } = manifestKeeper.getWarning();
+  return [...items, ...unchecked].filter((finding) => {
     if (!owners.has(finding.owner) || !NOT_TAKEN_IN.has(finding.verdict)) return false;
     // Not one a later, accepted copy has since caught up with.
     const held = vaultStore.items.get(finding.id);

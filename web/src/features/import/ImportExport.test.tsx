@@ -81,9 +81,11 @@ describe('what an export reads from the vault', () => {
         { id: 'e', owner: SPACE, verdict: 'forged', revision: 1 },
         { id: 'f', owner: ME, verdict: 'conflict', revision: 1 },
       ],
+      // Closed until their space is checked: left out of an export all the same.
+      unchecked: [{ id: 'g', owner: ME, verdict: 'unsigned', revision: 1 }],
     } as never);
     try {
-      expect(refusedItems(new Set([ME]))).toBe(4);
+      expect(refusedItems(new Set([ME]))).toBe(5);
     } finally {
       warning.mockRestore();
       vaultStore.items.delete('caught-up');

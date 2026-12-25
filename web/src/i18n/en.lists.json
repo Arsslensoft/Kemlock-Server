@@ -79,6 +79,8 @@
   "manifest.uncompared.title": "{count, plural, one {A shared space isn't checked in this browser yet} other {# shared spaces aren't checked in this browser yet}}",
   "manifest.uncompared.body": "{count, plural, one {Its items stay closed here until you compare its fingerprint, once in each browser. Open it to see who to ask.} other {Their items stay closed here until you compare their fingerprints, once in each browser. Open each one to see who to ask.}}",
   "manifest.uncompared.open": "{count, plural, one {Open the space} other {Open space {n}}}",
+  "manifest.unchecked.notice": "{count, plural, one {# item in {spaces, plural, one {# space} other {# spaces}} opens} other {# items in {spaces, plural, one {# space} other {# spaces}} open}} once you have checked {spaces, plural, one {that space} other {those spaces}} in this browser.",
+  "manifest.unchecked.open": "Go to Spaces",
   "manifest.notice.restored": "The server was restored from a backup",
   "manifest.restore.title": "Use what the server has now?",
   "manifest.restore.body": "Only do this if your administrator says the server was restored from a backup. Klavidor takes what the server has now as correct, sends back anything newer that this page still has, and signs a new list. Changes made after the backup that no device still has are lost.",

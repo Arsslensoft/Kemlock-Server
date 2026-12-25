@@ -35,6 +35,7 @@ export function ManifestNoticeView({
   onRestored,
   onLeaveOut,
   onCompare,
+  onSpaces,
   nameOf = (id) => id,
 }: {
   warning: ManifestWarning;
@@ -47,16 +48,29 @@ export function ManifestNoticeView({
   onLeaveOut?: ((owner: string) => void) | undefined;
   /** Opens a space whose fingerprint was not compared in this browser yet. */
   onCompare?: ((space: string) => void) | undefined;
+  /** Opens the list of spaces, where those not checked yet are checked. */
+  onSpaces?: (() => void) | undefined;
   nameOf?: ((id: string) => string) | undefined;
 }) {
   const t = useT();
   const leftOut = warning.leftOut ?? [];
-  if (warning.manifests.length === 0 && warning.items.length === 0 && leftOut.length === 0 && !warning.publishFailed) {
+  const unchecked = warning.unchecked ?? [];
+  const uncheckedSpaces = new Set(unchecked.map((item) => item.owner));
+  if (
+    warning.manifests.length === 0 &&
+    warning.items.length === 0 &&
+    unchecked.length === 0 &&
+    leftOut.length === 0 &&
+    !warning.publishFailed
+  ) {
     return null;
   }
   // The title and the advice are for a mismatch; a list that could not be saved says only that.
   const refused = warning.manifests.flatMap(({ problem }) => (problem === 'uncompared' ? [] : [problem]));
-  const uncompared = warning.manifests.filter(({ problem }) => problem === 'uncompared').map(({ owner }) => owner);
+  // A space the line about closed items already counts gets no second card.
+  const uncompared = warning.manifests
+    .filter(({ owner, problem }) => problem === 'uncompared' && !uncheckedSpaces.has(owner))
+    .map(({ owner }) => owner);
   const mismatch = refused.length > 0 || warning.items.length > 0;
   const count = (verdict: ManifestWarning['items'][number]['verdict']) =>
     warning.items.filter((item) => item.verdict === verdict).length;
@@ -88,9 +102,31 @@ export function ManifestNoticeView({
         ) : null}
       </Notice>
     ) : null;
-  if (!mismatch && leftOut.length === 0 && !warning.publishFailed) return compare;
+  // Not a warning, and not a word that all is well: these are not open until the spaces are checked.
+  const closed =
+    unchecked.length > 0 ? (
+      <Notice tone="info" live>
+        <p>{t('manifest.unchecked.notice', { count: unchecked.length, spaces: uncheckedSpaces.size })}</p>
+        {onSpaces ? (
+          <div className="actions">
+            <Button size="small" onPress={onSpaces}>
+              {t('manifest.unchecked.open')}
+            </Button>
+          </div>
+        ) : null}
+      </Notice>
+    ) : null;
+  if (!mismatch && leftOut.length === 0 && !warning.publishFailed) {
+    return (
+      <>
+        {closed}
+        {compare}
+      </>
+    );
+  }
   return (
     <>
+      {closed}
       {compare}
       <Notice tone="warn" live>
         {mismatch ? (
@@ -414,6 +450,7 @@ export function ManifestNotice() {
         }}
         onLeaveOut={(owner) => void manifestKeeper.agreeLeftOut(owner)}
         onCompare={(spaceId) => void navigate({ to: '/spaces/$spaceId', params: { spaceId } })}
+        onSpaces={() => void navigate({ to: '/spaces' })}
         nameOf={(id) => shownName(id, t('manifest.leftOut.unknown', { id: id.slice(0, 8) }))}
       />
       {notStored ? (

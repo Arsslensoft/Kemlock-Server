@@ -76,6 +76,12 @@ export interface ManifestWarning {
   manifests: Array<{ owner: string; problem: ManifestProblem }>;
   items: Array<Finding & { owner: string }>;
   /**
+   * Revisions kept aside only because their space isn't checked in this browser yet, so their
+   * signatures can't be: said calmly, and apart from `items`. They are held like any other, and
+   * nothing is said of the server, for better or worse.
+   */
+  unchecked?: Array<Finding & { owner: string }>;
+  /**
    * This browser could not store the signed list it made after a write (too big for the server,
    * a counter it would not go above, no network): until one is stored, a rollback or a hidden
    * item may go unseen.
@@ -113,6 +119,11 @@ export interface SpaceSigner {
    * server to a bundle it made up.
    */
   vouched?: boolean;
+  /**
+   * Whether it answered for nobody in `space` last time because the space waits for first contact
+   * in this browser: a write there can't be checked until a person has compared its fingerprint.
+   */
+  unchecked?: (space: string) => boolean;
   /**
    * Whether the signer it last answered for in `space` (and `collection`) may still write there
    * (`member`) or not any more (`removed`: taken out, or their edit gone). A write signed by the
@@ -347,7 +358,8 @@ export function createManifestKeeper(deps: KeeperDeps) {
   const schedule = deps.schedule ?? defaultSchedule;
   let ledgers = new Map<string, Ledger>();
   /** Items the server served lower than it already had, this session: `owner|id`. */
-  const anomalies = new Map<string, Finding & { owner: string; refused?: boolean }>();
+  /** `unchecked`: held only for want of the space being checked here (`ManifestWarning.unchecked`). */
+  const anomalies = new Map<string, Finding & { owner: string; refused?: boolean; unchecked?: boolean }>();
   const results = new Map<string, { problem?: ManifestProblem; findings: Finding[] }>();
   const pending = new Set<string>();
   /** Owners the server refused our manifest for (not allowed to write); not asked again. */
@@ -402,15 +414,25 @@ export function createManifestKeeper(deps: KeeperDeps) {
       for (const finding of result.findings) items.push({ ...finding, owner });
     }
     const seen = new Set(items.map((item) => `${item.owner}|${item.id}`));
+    const unchecked: ManifestWarning['items'] = [];
     for (const [key, finding] of anomalies) {
-      if (!seen.has(key) && results.get(finding.owner)?.problem !== 'uncompared') items.push(finding);
+      if (finding.unchecked) unchecked.push(finding);
+      else if (!seen.has(key) && (results.get(finding.owner)?.problem !== 'uncompared' || finding.verdict === 'forged')) {
+        items.push(finding);
+      }
     }
     const publishFailed = failed.size > 0;
     const unlisted = [...leftOut].map(([owner, ids]) => ({ owner, ids }));
     setWarning(
-      manifests.length === 0 && items.length === 0 && unlisted.length === 0 && !publishFailed
+      manifests.length === 0 && items.length === 0 && unchecked.length === 0 && unlisted.length === 0 && !publishFailed
         ? NO_WARNING
-        : { manifests, items, publishFailed, ...(unlisted.length > 0 ? { leftOut: unlisted } : {}) },
+        : {
+            manifests,
+            items,
+            publishFailed,
+            ...(unchecked.length > 0 ? { unchecked } : {}),
+            ...(unlisted.length > 0 ? { leftOut: unlisted } : {}),
+          },
     );
   }
 
@@ -1014,12 +1036,18 @@ export function createManifestKeeper(deps: KeeperDeps) {
         older: 'rolled-back',
         sibling: 'conflict',
       } as const;
+      // No verdict because nobody's signature counts in this space yet, not because of the write.
+      const unchecked =
+        verdict === 'unknown' &&
+        dto.owner.startsWith('space:') &&
+        deps.spaceSigner.unchecked?.(dto.owner.slice('space:'.length)) === true;
       anomalies.set(`${dto.owner}|${dto.id}`, {
         owner: dto.owner,
         id: dto.id,
         verdict: said[verdict],
         revision: dto.revision,
         refused: true,
+        ...(unchecked ? { unchecked } : {}),
       });
       publishWarning();
     },

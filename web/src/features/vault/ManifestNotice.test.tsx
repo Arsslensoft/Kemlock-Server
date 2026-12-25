@@ -110,6 +110,25 @@ describe('ManifestNoticeView', () => {
     expect(compare).toHaveBeenCalledWith(space);
   });
 
+  it('says calmly that items of unchecked spaces are not open yet, with one card and a link', async () => {
+    const spaces = vi.fn();
+    const held = (id: string, owner: string) => ({ owner, id, verdict: 'unsigned' as const, revision: 1 });
+    const unchecked = [held('a', 'space:one'), held('b', 'space:one'), held('c', 'space:two')];
+    const warning = {
+      manifests: [{ owner: 'space:one', problem: 'uncompared' as const }],
+      items: [],
+      unchecked,
+      publishFailed: false,
+    };
+    renderWithIntl(<ManifestNoticeView warning={warning} onRestored={vi.fn()} onSpaces={spaces} />);
+    expect(screen.getByText('3 items in 2 spaces open once you have checked those spaces in this browser.')).toBeInTheDocument();
+    expect(screen.queryByText("A shared space isn't checked in this browser yet")).not.toBeInTheDocument();
+    expect(screen.queryByText(/doesn't match what your devices signed|someone tampering|no signature/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'The server was restored from a backup' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Go to Spaces' }));
+    expect(spaces).toHaveBeenCalled();
+  });
+
   it('names what a new list would leave out, and signs only when told', async () => {
     const leaveOut = vi.fn();
     renderWithIntl(

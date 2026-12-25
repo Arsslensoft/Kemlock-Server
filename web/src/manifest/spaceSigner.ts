@@ -230,10 +230,21 @@ export function createSpaceSigner(deps: SpaceSignerDeps): SpaceSigner {
   /** What the last answer for each (space, signer) found: removed, or a member. */
   const standings = new Map<string, 'member' | 'removed'>();
   const replaced = new Map<string, Record<string, number> | undefined>();
+  /** The spaces that waited for first contact when last looked up. */
+  const waiting = new Set<string>();
+  const traced: SpaceSignerDeps = {
+    ...deps,
+    chain: async (space, me) => {
+      const trust = await deps.chain(space, me);
+      if (trust.kind === 'first-contact') waiting.add(space);
+      else waiting.delete(space);
+      return trust;
+    },
+  };
   const answer: SpaceSigner = async (space, signer, options) => {
     const collection = options?.collection;
     const asked = { former: options?.former === true, collection, manifest: options?.manifest };
-    const found = await lookup(deps, space, signer, asked);
+    const found = await lookup(traced, space, signer, asked);
     if (!found) return null;
     const { bundle } = found;
     if (signer === deps.accountId()) {
@@ -248,6 +259,7 @@ export function createSpaceSigner(deps: SpaceSignerDeps): SpaceSigner {
   // What it answers is the verified chain's, or keys traced to a confirmation this browser can follow:
   // vouched, so the write checker may pin a bundle taken from it (`writes.ts`).
   answer.vouched = true;
+  answer.unchecked = (space) => waiting.has(space);
   // Whether the member it last answered for may write there no more; a write of theirs counts
   // only up to what this browser accepted before.
   answer.standing = (space, signer, collection) => standings.get(`${space}/${signer}/${collection ?? ''}`);

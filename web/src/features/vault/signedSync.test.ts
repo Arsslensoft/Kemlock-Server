@@ -7,10 +7,12 @@ import type { SyncResult } from '@/api/client';
 import { ApiError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import { signedItem } from '@/api/signedWrites';
+import { NO_WARNING, type SpaceSigner, createManifestKeeper } from '@/manifest/keeper';
+import { memoryRecordStore } from '@/manifest/records';
 import { createWriteChecker } from '@/manifest/writes';
 import { decodeB64, encodeB64, utf8 } from '@/lib/b64url';
 import { TOMBSTONE_HASH, ciphertextHash } from '@/manifest/format';
-import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
+import { crypto, fakeBundleOf, resetFakeCrypto } from '@/test/fake-crypto';
 import { type SignedFloor, memoryFloorStore, parseFloor } from '@/spaces/anchors';
 import { type VaultDeps, VaultStore, forgetFloor, pinFloor, syncVault } from './vault';
 
@@ -363,6 +365,98 @@ describe('syncing with write signatures', () => {
     await syncVault(deps, store);
     expect(store.items.get(A)?.revision).toBe(1);
     expect(served).toHaveBeenCalledWith(expect.anything(), true, undefined);
+  });
+});
+
+describe('items of a space this browser has not checked yet', () => {
+  const SPACE_ID = '33333333-3333-4333-8333-333333333333';
+  const SPACE_OWNER = `space:${SPACE_ID}`;
+
+  async function written(id: string): Promise<ItemDto> {
+    const collectionId = '44444444-4444-4444-8444-444444444444';
+    const s = await crypto.sealSpaceItem!({
+      spaceId: SPACE_ID,
+      collectionId,
+      id,
+      kind: 'login',
+      revision: 1,
+      json: JSON.stringify({ id, name: id }),
+    });
+    return signedItem(crypto, {
+      id,
+      owner: SPACE_OWNER,
+      collectionId,
+      kind: 'login',
+      format: 'kem1',
+      revision: 1,
+      keyVersion: s.keyVersion,
+      ciphertext: encodeB64(s.ciphertext),
+      itemKey: encodeB64(s.itemKey),
+      deleted: false,
+    });
+  }
+
+  /** The vault wired to the keeper and the write checker as the page wires them. */
+  function fresh(signer: SpaceSigner) {
+    const run = setup(memoryFloorStore());
+    const api = { get: vi.fn(async () => null), put: vi.fn() };
+    const keeper = createManifestKeeper({
+      api,
+      crypto,
+      records: memoryRecordStore(),
+      accountId: () => ACCOUNT,
+      spaceSigner: signer,
+      schedule: () => () => undefined,
+    });
+    run.deps.writes = createWriteChecker({ crypto, accountId: () => ACCOUNT, spaceSigner: signer });
+    run.deps.served = (dto, opened, verdict) => keeper.served(dto, opened, verdict);
+    run.deps.rejected = (dto, verdict) => keeper.rejected(dto, verdict);
+    run.deps.taken = (dto) => keeper.taken(dto);
+    const check = async (...next: ItemDto[]) => {
+      await run.sync(...next);
+      keeper.markComplete();
+      await keeper.verify(true);
+      return keeper.getWarning();
+    };
+    return { ...run, api, check };
+  }
+
+  it('keeps them closed with a calm word and no alarm, and takes them in once checked', async () => {
+    let checked = false;
+    const run = fresh(
+      Object.assign(async () => (checked ? fakeBundleOf(ACCOUNT, 1) : null), { unchecked: () => !checked }),
+    );
+    const warning = await run.check(await written(A), await written(B));
+    expect(warning.items).toEqual([]);
+    expect(warning.unchecked?.map((item) => item.id).sort()).toEqual([A, B]);
+    expect(run.store.items.size).toBe(0);
+    expect([...run.store.held.keys()].sort()).toEqual([A, B]);
+    expect(run.api.put).not.toHaveBeenCalled();
+
+    checked = true;
+    expect(await run.check()).toBe(NO_WARNING);
+    expect([...run.store.items.keys()].sort()).toEqual([A, B]);
+    expect(run.store.held.size).toBe(0);
+  });
+
+  it('warns as before where the space is checked and the writer is unknown', async () => {
+    const run = fresh(Object.assign(async () => null, { unchecked: () => false }));
+    const warning = await run.check(await written(A));
+    expect(warning.unchecked).toBeUndefined();
+    expect(warning.items).toMatchObject([{ id: A, verdict: 'unsigned' }]);
+    expect(run.store.items.size).toBe(0);
+  });
+
+  it('warns of an unsigned revision, and of a broken signature, in an unchecked space too', async () => {
+    const run = fresh(Object.assign(async () => null, { unchecked: () => true }));
+    const { writer: _w, writerKeyVersion: _v, writeSignature: _s, ...unsigned } = await written(A);
+    const half = { ...(await written(B)), writeSignature: undefined };
+    const warning = await run.check(unsigned, half);
+    expect(warning.unchecked).toBeUndefined();
+    expect(warning.items.map((item) => [item.id, item.verdict]).sort()).toEqual([
+      [A, 'unsigned'],
+      [B, 'forged'],
+    ]);
   });
 });
 
