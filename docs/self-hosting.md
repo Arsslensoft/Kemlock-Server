@@ -346,12 +346,19 @@ each replica appends the owner to a small table and polls it every second. A nud
 owner, never what changed, and a replica that loses its connection nudges every socket once when it
 is back. Only the replica that took a write pushes to phones, so a phone is woken once.
 
-Password checks per account. However many addresses the guesses come from, one account has at most
-one password check in flight on a replica, and the next starts a second after the last ended; the
-others wait their turn in order (up to 16 waiting, past which a request skips the line and is held
-back 3 seconds). A wrong password from one address counts against that address and slows the
-account (a few seconds, once 10 wrong in 15 minutes or 100 an hour have come from anywhere). The
-right password is only ever later, and no number of guesses from other addresses refuses it.
+Password guesses per account. A client learns from the answer to its first message whether the
+password is right, so every sign-in that is started counts as a guess for that account from that
+address until a right password follows: 10 in 15 minutes, then waits that double (the console's
+"Wrong passwords in 15 minutes, per account"). A stranger's guesses count for their address alone
+and never keep the owner out.
+
+Password checks per account. The second message costs the server a check. However many addresses
+these come from, one account has at most one password check in flight on a replica, and the next
+starts a second after the last ended; the others wait their turn in order (up to 16 waiting, past
+which a request skips the line and is held back 3 seconds). A wrong password that gets this far
+slows the account (a few seconds, once 10 wrong in 15 minutes or 100 an hour have come from
+anywhere). The right password is only ever later, and no number of guesses from other addresses
+refuses it.
 
 Rate limits and replay checks. Each replica keeps these in its own memory: the per-address limits
 (sign-in starts, DPoP proofs, registration, device-approval requests), the per-address-and-account

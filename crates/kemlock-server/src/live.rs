@@ -332,11 +332,16 @@ fn count(view: &SettingView) -> u32 {
     u32::try_from(int(view)).unwrap_or(1)
 }
 
-/// A storage quota in bytes from a setting in KiB: unset (the default) is no limit, and a 0 that
-/// something set is a limit of none.
+/// A storage quota in bytes from a setting in KiB: unset (the default) is no limit, and so is a 0
+/// saved in the console, which says so beside the box. A 0 the environment or the configuration
+/// file sets is a limit of none: it switches the files off.
 fn quota(view: &SettingView) -> Option<u64> {
-    (view.source != Source::Default)
-        .then(|| u64::try_from(int(view)).unwrap_or(0).saturating_mul(1024))
+    let kib = u64::try_from(int(view)).unwrap_or(0);
+    match view.source {
+        Source::Default => None,
+        Source::Saved if kib == 0 => None,
+        Source::Saved | Source::Env => Some(kib.saturating_mul(1024)),
+    }
 }
 
 /// A period a setting other than the default sets.
@@ -561,6 +566,7 @@ pub fn apply(snapshot: &Snapshot, live: &Live, limits: &Limits, mailer: &SwitchM
     live.set_password_limit(snapshot.rate_password_failures);
     live.set_second_step_limit(snapshot.rate_second_step_failures);
     limits.account.set_limit(snapshot.rate_password_failures);
+    limits.guesses.set_limit(snapshot.rate_password_failures);
     limits.step_up.set_limit(snapshot.rate_second_step_failures);
     limits
         .second_step
@@ -913,9 +919,17 @@ mod tests {
         let snapshot = watching(&store, layered(&[], &[])).await.current();
         assert!(snapshot.signups_verify);
         assert_eq!(
-            snapshot.user_attachment_limit,
+            snapshot.user_attachment_limit, None,
+            "a saved 0 is no limit, as the console says"
+        );
+        let by_env = layered(&[("KEMLOCK_USER_ATTACHMENT_LIMIT", "0")], &[]);
+        assert_eq!(
+            watching(&store, by_env)
+                .await
+                .current()
+                .user_attachment_limit,
             Some(0),
-            "a set 0 switches off"
+            "a 0 the environment sets switches off"
         );
         assert_eq!(snapshot.space_attachment_limit, Some(2048 * 1024));
         assert_eq!(snapshot.send_limit, Some(512 * 1024));

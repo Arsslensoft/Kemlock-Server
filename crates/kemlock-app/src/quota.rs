@@ -1,7 +1,7 @@
 //! Storage quotas (`KEMLOCK_USER_ATTACHMENT_LIMIT`, `KEMLOCK_ORG_ATTACHMENT_LIMIT` and
-//! `KEMLOCK_USER_SEND_LIMIT`): a limit unset is no limit; one set to 0 switches the feature off;
-//! any other is a number of bytes (the settings take KiB), counted against what the owner stores
-//! already.
+//! `KEMLOCK_USER_SEND_LIMIT`): a limit unset is no limit, and so is a 0 saved in the console; one the
+//! environment sets to 0 switches the feature off; any other is a number of bytes (the settings
+//! take KiB), counted against what the owner stores already.
 //!
 //! [`check`] is called when a file or a file Send is announced and again when an attachment's
 //! bytes arrive, so a quota lowered in between is held to there. A file Send is checked once,

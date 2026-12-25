@@ -364,6 +364,7 @@ fn doc_opaque2_register_finish() {}
     request_body = Opaque2LoginStartRequest,
     responses(
         (status = 200, description = "`opaque2` 3-KEM AKE server challenge (`ctE`, `ctC`, `sealedOprfAndEnvelope`, `serverMac`)", body = Opaque2LoginStartResponse),
+        (status = 429, description = "Too many tries; wait Retry-After seconds", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]

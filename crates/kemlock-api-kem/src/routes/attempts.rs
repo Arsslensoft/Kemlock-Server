@@ -146,6 +146,32 @@ impl PasswordAttempt {
     }
 }
 
+/// The account as seen from one source, for the counts that only lock out whoever they count.
+fn source_of(account: &str, ip: std::net::IpAddr) -> String {
+    format!("{account}|{}", ip_key_64(ip))
+}
+
+/// Counts a sign-in start for `credential` (as `credential_id` makes it) from `ip` as one guess at
+/// the password, before the start is answered. The answer is what a guess needs: a client that
+/// finds the password wrong in it sends no finish, so what
+/// [`begin_password_attempt`] counts never meets it. A right password gives the count back
+/// ([`end_password_attempt`]); a start left unfinished stays counted.
+pub(crate) fn begin_guess<S, P, K>(
+    api: &Api<S, P, K>,
+    credential: &str,
+    ip: std::net::IpAddr,
+) -> Result<(), Problem>
+where
+    S: Store,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+{
+    api.limits
+        .guesses
+        .reserve(&source_of(&format!("acct:{credential}"), ip), api.now())
+        .map_err(rate_limited)
+}
+
 /// Starts a password attempt on `credential` (the account's sign-in name as `credential_id`
 /// makes it) from `ip`, under `scope` (`acct` for the account's password).
 ///
@@ -184,7 +210,7 @@ where
 {
     let now = api.now();
     let account = format!("{scope}:{credential}");
-    let source = format!("{account}|{}", ip_key_64(ip));
+    let source = source_of(&account, ip);
     api.limits
         .account
         .reserve(&source, now)
@@ -239,12 +265,17 @@ pub(crate) fn end_password_attempt<S, P, K, T>(
     match finished {
         Ok(_) => {
             api.limits.account.clear(&attempt.source);
+            api.limits.guesses.clear(&attempt.source);
             api.limits.account_slow.clear(&attempt.account);
             give_back_cap(api, attempt, now);
         }
         Err(AppError::Unauthorized) => api.limits.account_slow.fail(&attempt.account, now),
-        // Not a wrong password: it doesn't add up toward the account's cap.
-        Err(_) => give_back_cap(api, attempt, now),
+        // Not a wrong password: it doesn't add up toward the account's cap, and its start was no
+        // guess.
+        Err(_) => {
+            api.limits.guesses.refund(&attempt.source, now);
+            give_back_cap(api, attempt, now);
+        }
     }
     attempt.release();
 }

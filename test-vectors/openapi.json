@@ -25176,15 +25176,7 @@
                 }
               }
             },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Too many tries; wait Retry-After seconds"
           },
           "500": {
             "content": {

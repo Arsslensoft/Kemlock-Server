@@ -221,6 +221,12 @@ where
             .sign_in
             .check(&ip_key(caller.ip), now)
             .map_err(rate_limited)?;
+        // Each start is a guess at the password until a right one follows, as at sign-in.
+        env.api
+            .limits
+            .guesses
+            .reserve(&format!("stepup:{}", caller.actor.user), now)
+            .map_err(rate_limited)?;
         let started = env
             .step_up()
             .password_start(&caller.actor, &decode("request", &request.request)?)
@@ -265,6 +271,7 @@ where
             .await;
         if finished.is_ok() {
             env.api.limits.account.clear(&account);
+            env.api.limits.guesses.clear(&account);
         }
         let issued = finished?;
         json_ok(StepUpResponse {
