@@ -898,6 +898,15 @@ export function createManifestKeeper(deps: KeeperDeps) {
       .then(() => stored);
   }
 
+  function verify(force: boolean): Promise<void> {
+    if (!complete) return Promise.resolve();
+    return serially(async () => {
+      // What a sync has just served counts as a change once it is in the ledger, not before.
+      await ledgerTail;
+      await runVerify(force || now() - lastVerify >= VERIFY_EVERY_MS);
+    }).catch(() => undefined);
+  }
+
   return {
     /** Forgets everything but what is stored: a sync starts from scratch, or the vault locks. */
     reset(): void {
@@ -1196,12 +1205,16 @@ export function createManifestKeeper(deps: KeeperDeps) {
      * last answer standing.
      */
     verify(force = false): Promise<void> {
-      if (!complete) return Promise.resolve();
-      return serially(async () => {
-        // What a sync has just served counts as a change once it is in the ledger, not before.
-        await ledgerTail;
-        await runVerify(force || now() - lastVerify >= VERIFY_EVERY_MS);
-      }).catch(() => undefined);
+      return verify(force);
+    },
+
+    /**
+     * Checks one owner's list again, after a change that touched no other: an account with many spaces
+     * would otherwise ask the server for all of their lists at every change inside one.
+     */
+    recheck(owner: string): Promise<void> {
+      dirty.add(owner);
+      return verify(false);
     },
 
     flush,

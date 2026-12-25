@@ -51,7 +51,7 @@ export function SpaceFiles({ spaceId }: { spaceId: string }) {
   const deps: RemoveDeps = {
     async readAgain() {
       if (!(await readBack())) return false;
-      await manifestKeeper.verify(true);
+      await manifestKeeper.recheck(`space:${spaceId}`);
       // `verify` keeps its last answer when the server can't be reached: this one throws.
       await manifestKeeper.acceptedManifest(`space:${spaceId}`);
       unsent = await unsentRestore();

@@ -364,6 +364,11 @@ describe('checking what the server serves against the manifest', () => {
     await run.sync([item(B, 2, undefined, SPACE)], false);
     expect(asked()).toEqual([SPACE]);
 
+    // The page of one space, after a change to its members or rules
+    run.api.get.mockClear();
+    await run.keeper.recheck(SPACE);
+    expect(asked()).toEqual([SPACE]);
+
     run.api.get.mockClear();
     run.advance(VERIFY_EVERY_MS);
     await run.keeper.verify();
