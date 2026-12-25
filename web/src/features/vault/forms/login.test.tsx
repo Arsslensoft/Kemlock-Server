@@ -5,6 +5,7 @@ import { renderWithIntl } from '@/test/render';
 import type { VaultItem } from '../vault';
 import type { MatchRule } from '../websites';
 import { LoginForm, type LoginFormValues, loginDefaults, loginFields } from './login';
+import { EMPTY_ENV, FormEnvContext } from './env';
 import { newSiteRow, siteProblem, siteRowsOf, sitesFields } from './siteRows';
 
 function login(data: Record<string, unknown>): VaultItem {
@@ -20,6 +21,30 @@ function setup(initial = loginDefaults()) {
 function submitted(onSubmit: ReturnType<typeof vi.fn>): LoginFormValues {
   return onSubmit.mock.calls[0]?.[0] as LoginFormValues;
 }
+
+describe('LoginForm for a login whose password its space hides', () => {
+  it('shows neither the password nor a hidden field, and saves both as they were', async () => {
+    const onSubmit = vi.fn();
+    const item = login({ name: 'Wifi', username: 'dock', password: 'hunter2', fields: [{ name: 'PIN', value: '4711', kind: 'hidden' }] });
+    const { container } = renderWithIntl(
+      <FormEnvContext.Provider value={{ ...EMPTY_ENV, hideSecrets: true }}>
+        <LoginForm initial={loginDefaults(item)} editing onSubmit={onSubmit} onCancel={vi.fn()} submitLabel="Save" />
+      </FormEnvContext.Provider>,
+    );
+    const user = userEvent.setup({ delay: null });
+    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Generate' })).not.toBeInTheDocument();
+    expect(screen.getAllByText('Hidden by this space, so it stays as it is.')).toHaveLength(2);
+    expect([...container.querySelectorAll('input')].map((input) => input.value).join()).not.toMatch(/hunter2|4711/);
+    await user.clear(screen.getByLabelText('Username'));
+    await user.type(screen.getByLabelText('Username'), 'dock-2');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    const fields = loginFields(submitted(onSubmit), item);
+    expect(fields).toMatchObject({ username: 'dock-2', password: 'hunter2', fields: [{ name: 'PIN', value: '4711', kind: 'hidden' }] });
+    expect(fields).not.toHaveProperty('passwordChangedAt');
+  });
+});
 
 describe('LoginForm', () => {
   it('saves a login with a generated password and a website on the base domain', async () => {

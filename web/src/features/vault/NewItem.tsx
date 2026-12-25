@@ -6,6 +6,7 @@ import { Link, useCanGoBack, useNavigate, useParams, useRouter, useSearch } from
 import { useEffect, useRef, useState } from 'react';
 import { isApiError } from '@/api/errors';
 import { session } from '@/app/services';
+import { useStillHere } from '@/app/stillHere';
 import { type MessageId, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
 import { Button, buttonClass } from '@/ui/Button';
@@ -17,9 +18,10 @@ import { KindForm } from './forms';
 import { FormEnvContext } from './forms/env';
 import type { Described } from './forms/parts';
 import { hasUnsavedItemForm } from './forms/unsaved';
-import { itemFiles, useVaultActions, useVaultItem, useWritableCollections } from './hooks';
+import { itemFiles, useHidesSecrets, useVaultActions, useVaultItem, useWritableCollections } from './hooks';
 import { KIND_ORDER, type KnownKind, isEditable, isKnownKind, kindLabel } from './kinds';
 import { formLinks, incomingLinks } from './links';
+import { hasSecrets } from './secrets';
 import { type FormResult, UploadError, asNewItem, saveWithExtras } from './saveFlow';
 import { useItemFormEnv } from './useItemFormEnv';
 import { type VaultItem, vaultStore } from './vault';
@@ -53,9 +55,11 @@ export default function NewItem() {
   // the person picks, a copy goes where its original is, when they may write there.
   const [picked, setWhere] = useState<string | undefined>(undefined);
   const collections = useWritableCollections();
+  const hidesSecrets = useHidesSecrets();
   const [pending, setPending] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<Described>();
+  const stillHere = useStillHere();
   // The item an earlier try saved before something after it failed, and the files it sent: Save goes
   // on from them, so the item is never made twice and no file is sent twice.
   const [savedItem, setSavedItem] = useState<VaultItem>();
@@ -83,8 +87,9 @@ export default function NewItem() {
 
   const copyOf = search.copyOf;
   const found = copyOf !== undefined ? copying.item : undefined;
-  // An item that can't be read, or that is not copied (a passkey, a file), has nothing to fill a form from.
-  const source = found && canCopy(found) ? found : undefined;
+  // An item that can't be read, or that is not copied (a passkey, a file, one whose password its space hides), has
+  // nothing to fill a form from.
+  const source = found && canCopy(found) && !(hidesSecrets(found) && hasSecrets(found)) ? found : undefined;
   const chosen = search.kind ?? (source && isKnownKind(source.kind) ? source.kind : undefined);
   // The item left the vault while its form holds unsaved changes: the form stays, and Save keeps
   // what it holds as a new item.
@@ -105,7 +110,7 @@ export default function NewItem() {
       ? collections.data?.find((c) => c.collectionId === source.collectionId)
       : undefined;
   const where = picked ?? (sourceHome ? `${sourceHome.spaceId}/${sourceHome.collectionId}` : '');
-  const env = useItemFormEnv(existing?.id);
+  const env = useItemFormEnv(existing?.id, existing !== undefined && hidesSecrets(existing));
   /** The id this form's new item is made under, the same for every try. */
   const formId = useRef<string | undefined>(undefined);
   // What the item had when the form opened: what it links to now is compared with the links, and the
@@ -234,7 +239,7 @@ export default function NewItem() {
         return;
       }
       // The form is replaced by the item, so Back after Save doesn't reopen the form.
-      void navigate({ to: '/vault/$itemId', params: { itemId: outcome.item.id }, replace: true });
+      if (stillHere()) void navigate({ to: '/vault/$itemId', params: { itemId: outcome.item.id }, replace: true });
     } catch (caught) {
       if (caught instanceof UploadError) {
         setSavedItem(caught.saved);

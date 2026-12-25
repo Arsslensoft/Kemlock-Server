@@ -41,7 +41,7 @@ use kemlock_domain::spaces::{
     Collection, CollectionGrant, CollectionId, CollectionPermission, CustomPermissions, Grantee,
     Group, GroupId, KeyBoxSignature, KeyCopy, Member, Space, SpaceError, SpaceRole,
 };
-use kemlock_domain::{ItemWrite, Revision, SpaceId, UserId};
+use kemlock_domain::{ItemWrite, Owner, Revision, SpaceId, UserId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::OffsetDateTime;
@@ -1417,7 +1417,10 @@ where
                 .detail("only the invited person accepts an invitation"),
         );
     }
-    let member = env.accept().execute(&actor, space_id(&id)?).await?;
+    let space = space_id(&id)?;
+    let member = env.accept().execute(&actor, space).await?;
+    // Whoever may confirm them sees at once that they are waiting.
+    env.api.hub.wake(Owner::Space(space));
     Ok(Json(MemberDto::of(&member)))
 }
 

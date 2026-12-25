@@ -27,6 +27,11 @@ function held(view: SpaceAccessView, groups: Groups, collection: string): Collec
   });
 }
 
+/** Whether the person holds any grant of `collection`, direct or by group: its key is then sealed to them. */
+export function holdsCollection(view: SpaceAccessView, groups: Groups, collection: string): boolean {
+  return held(view, groups, collection).length > 0;
+}
+
 /** Whether the person is a confirmed Owner or Admin of the space: they manage every collection's items. */
 export function isSpaceAdmin(view: Pick<SpaceViewDto, 'me'>): boolean {
   return view.me.state === 'confirmed' && (view.me.role === 'owner' || view.me.role === 'admin');

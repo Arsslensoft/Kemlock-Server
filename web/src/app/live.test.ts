@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { retryDelay, startLive } from './live';
+import { GATHER_MS, retryDelay, spaced, startLive } from './live';
 
 class FakeSocket {
   onopen?: () => void;
@@ -46,9 +46,25 @@ describe('startLive', () => {
     sockets[0]!.onopen!();
     await settle();
     expect(sync).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(GATHER_MS);
     sockets[0]!.onmessage!();
     await settle();
     expect(sync).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads changes that come one after the other together', async () => {
+    const { sockets, sync } = rig();
+    await settle();
+    // A phone that was offline sends 40 items, ten a second.
+    for (let i = 0; i < 40; i++) {
+      sockets[0]!.onmessage!();
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await vi.advanceTimersByTimeAsync(GATHER_MS);
+    expect(sync).toHaveBeenCalledTimes(3);
+    // The last one is not missed, and nothing is read once it is quiet.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sync).toHaveBeenCalledTimes(3);
   });
 
   it('syncs once more after frames that came during a sync', async () => {
@@ -61,7 +77,7 @@ describe('startLive', () => {
     sockets[0]!.onmessage!();
     expect(sync).toHaveBeenCalledTimes(1);
     finish();
-    await settle();
+    await vi.advanceTimersByTimeAsync(GATHER_MS);
     expect(sync).toHaveBeenCalledTimes(2);
   });
 
@@ -100,5 +116,35 @@ describe('startLive', () => {
 
   it('waits a minute at most', () => {
     expect([1, 2, 3, 7, 50].map(retryDelay)).toEqual([1_000, 2_000, 4_000, 60_000, 60_000]);
+  });
+});
+
+describe('spaced', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('reads at once, then once after the gap however often it is asked', async () => {
+    const read = vi.fn(() => Promise.resolve());
+    const ask = spaced(read, () => 10_000);
+    ask();
+    expect(read).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 5; i++) {
+      await vi.advanceTimersByTimeAsync(1_000);
+      ask();
+    }
+    expect(read).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('goes on after a read that failed', async () => {
+    const read = vi.fn(() => Promise.reject(new Error('offline')));
+    const ask = spaced(read, () => 10_000);
+    ask();
+    await vi.advanceTimersByTimeAsync(10_000);
+    ask();
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });

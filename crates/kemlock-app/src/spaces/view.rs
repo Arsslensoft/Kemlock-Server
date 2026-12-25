@@ -122,10 +122,14 @@ impl<R: SpaceRepo, U: UserRepo> GetSpace<R, U> {
             .filter(|c| sees_all || state.access(actor.user, c.id).is_some())
             .cloned()
             .collect();
+        // A Custom member who manages groups sees them all: they couldn't change one they don't see.
+        let manages_groups = sees_all
+            || (me.role == SpaceRole::Custom
+                && me.custom.contains(CustomPermissions::MANAGE_GROUPS));
         let groups: Vec<Group> = state
             .groups
             .iter()
-            .filter(|g| sees_all || g.members.contains(&actor.user))
+            .filter(|g| manages_groups || g.members.contains(&actor.user))
             .cloned()
             .collect();
         let grants: Vec<CollectionGrant> = state

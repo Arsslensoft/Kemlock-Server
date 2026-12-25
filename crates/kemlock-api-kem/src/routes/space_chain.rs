@@ -49,7 +49,7 @@ use kemlock_crypto::space_chain::{
 };
 use kemlock_domain::spaces::CollectionId;
 use kemlock_domain::spaces::CustomPermissions;
-use kemlock_domain::{ItemError, ItemId, Revision, SpaceId, UserId};
+use kemlock_domain::{ItemError, ItemId, Owner, Revision, SpaceId, UserId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -693,10 +693,13 @@ where
     // For a large body: the marked collection keys the caller may replace now, to tell afterwards
     // whether the request replaced one.
     let mut may_replace = BTreeSet::new();
-    if body.large.is_some()
-        && let Ok(Some((_, state))) = env.spaces.chain_state(space).await
-    {
-        may_replace = replaceable_marked(&state, actor.user.as_bytes());
+    let before = env.spaces.chain_state(space).await;
+    let mut people = BTreeSet::new();
+    if let Ok(Some((_, state))) = &before {
+        people.extend(state.members.keys().copied());
+        if body.large.is_some() {
+            may_replace = replaceable_marked(state, actor.user.as_bytes());
+        }
     }
     let rotates = request
         .records
@@ -715,6 +718,16 @@ where
         Some(pending) => append.answer(actor, space, pending, request).await?,
     };
     *replaced = rotates;
+    // Who is in the space, what each may open and its keys may be other than before: everyone in it
+    // now, and whoever this removed, reads it again at once rather than at their next sync.
+    if let Ok(Some((_, state))) = env.spaces.chain_state(space).await {
+        people.extend(state.members.keys().copied());
+    }
+    for person in people {
+        env.api
+            .hub
+            .wake(Owner::User(UserId(Uuid::from_bytes(person))));
+    }
     mail_new_invitations(env, actor.user, &invited, space).await;
     Ok((StatusCode::CREATED, Json(HeadDto::of(&head))))
 }

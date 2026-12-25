@@ -10,7 +10,8 @@ import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
 import '@/styles/tools.css';
 import '@/styles/lists.css';
-import { useVault, useWritableCollections } from '@/features/vault/hooks';
+import { useHidesSecrets, useVault, useWritableCollections } from '@/features/vault/hooks';
+import { hasSecrets } from '@/features/vault/secrets';
 import { detailParts } from '@/features/vault/itemDetails';
 import { type KeyFacts, useKeyFacts } from '@/features/vault/keyFacts';
 import { KIND_ORDER, kindLabel, kindPluralLabel, tileLetter, timeAgo } from '@/features/vault/kinds';
@@ -518,9 +519,14 @@ export default function Duplicates() {
   const { merge, undo } = useMergeActions();
   const vaults = useVaults(active);
   const writable = useWritableCollections().data;
+  const hidesSecrets = useHidesSecrets();
   const context = useMemo<MergeContext>(
-    () => ({ all: [...active, ...trashed], canWrite: (item) => canWriteItem(item, writable) }),
-    [active, trashed, writable],
+    // A merge can carry a password to another owner, so one a space hides from this person takes no part in one.
+    () => ({
+      all: [...active, ...trashed],
+      canWrite: (item) => canWriteItem(item, writable) && !(hidesSecrets(item) && hasSecrets(item)),
+    }),
+    [active, trashed, writable, hidesSecrets],
   );
   const [chosen, setVault] = useVaultFilter('duplicates');
   const vault = knownVault(chosen, vaults.options);

@@ -11,6 +11,8 @@ export interface FormEnv {
   items: readonly VaultItem[];
   /** Whether this person may change an item, which a link needs of both ends. */
   canWrite: (item: VaultItem) => boolean;
+  /** The space of the item being edited hides its password and hidden fields from this person: the form keeps them as they are. */
+  hideSecrets?: boolean | undefined;
   /** The id of the item being edited; absent while it is new. */
   selfId?: string | undefined;
   /** Draws a mention of an item as a link to its page. The page provides it; alone it is bold text. */

@@ -4,10 +4,12 @@ mod fakes;
 mod space_fakes;
 
 use fakes::actor;
-use kemlock_app::spaces::{CreateSpaceInput, InviteInput, NewCollection, SpacesError};
+use kemlock_app::spaces::{
+    CreateGroupInput, CreateSpaceInput, InviteInput, NewCollection, SpacesError,
+};
 use kemlock_domain::spaces::{
-    CollectionGrant, CollectionId, CollectionPermission, CustomPermissions, Grantee, Member,
-    MemberState, SEALED_KEY_LEN, SpaceError, SpaceRole,
+    CollectionGrant, CollectionId, CollectionPermission, CustomPermissions, Grantee, GroupId,
+    Member, MemberState, SEALED_KEY_LEN, SpaceError, SpaceRole,
 };
 use kemlock_domain::{ItemId, SpaceId, UserId};
 use space_fakes::{SpaceWorld, key_for, name, sealed_key, signature};
@@ -1149,4 +1151,57 @@ async fn a_confirmation_whose_signature_does_not_verify_confirms_nobody() {
         )
         .await
         .expect("confirmed");
+}
+
+#[tokio::test]
+async fn a_custom_member_who_manages_groups_sees_every_group() {
+    let w = SpaceWorld::new();
+    let sam = w.user("sam@example.org").await;
+    let cleo = w.user("cleo@example.org").await;
+    let mina = w.user("mina@example.org").await;
+    let (space, _) = w.make_space(sam).await;
+    w.join(space, sam, sam, mina, SpaceRole::Member, Vec::new())
+        .await;
+    w.invite()
+        .execute(
+            &actor(sam),
+            space,
+            InviteInput {
+                custom: CustomPermissions::MANAGE_GROUPS,
+                ..invite("cleo@example.org", SpaceRole::Custom)
+            },
+        )
+        .await
+        .expect("invited");
+    w.accept()
+        .execute(&actor(cleo), space)
+        .await
+        .expect("accepts");
+    w.confirm()
+        .execute(&actor(sam), space, cleo, w.confirm_input(cleo, Vec::new()))
+        .await
+        .expect("confirmed");
+    // A group neither of them is in.
+    w.create_group()
+        .execute(
+            &actor(sam),
+            space,
+            CreateGroupInput {
+                id: GroupId::random(),
+                name: name(21),
+                members: vec![sam],
+            },
+        )
+        .await
+        .expect("a group");
+
+    let groups = |user| {
+        let get = w.get_space();
+        async move {
+            let view = get.execute(&actor(user), space).await.expect("view");
+            view.groups.len()
+        }
+    };
+    assert_eq!(groups(cleo).await, 1);
+    assert_eq!(groups(mina).await, 0);
 }

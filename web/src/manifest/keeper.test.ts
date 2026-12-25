@@ -349,6 +349,27 @@ describe('checking what the server serves against the manifest', () => {
     expect(run.keeper.getWarning()).toEqual(found);
   });
 
+  it('asks after a change only for the list of the vault it was in, and for every list a while later', async () => {
+    const run = setup({ spaceSigner: async () => utf8(MEMBER), spaces: async () => [SPACE.slice('space:'.length)] });
+    run.stored.set(OWN, served({ owner: OWN, counter: 1, entries: [await listed(A, 1)] }));
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 1, entries: [await listed(B, 1)] }, MEMBER));
+    await run.sync([item(A, 1), item(B, 1, undefined, SPACE)]);
+    const asked = () => run.api.get.mock.calls.map(([owner]) => owner);
+    expect(asked().sort()).toEqual([SPACE, OWN].sort());
+
+    run.api.get.mockClear();
+    await run.sync([item(A, 2)], false);
+    expect(asked()).toEqual([OWN]);
+    run.api.get.mockClear();
+    await run.sync([item(B, 2, undefined, SPACE)], false);
+    expect(asked()).toEqual([SPACE]);
+
+    run.api.get.mockClear();
+    run.advance(VERIFY_EVERY_MS);
+    await run.keeper.verify();
+    expect(asked().sort()).toEqual([SPACE, OWN].sort());
+  });
+
   it('forgets everything on reset', async () => {
     const run = setup();
     run.stored.set(OWN, served({ owner: OWN, counter: 3, entries: [await listed(A, 3)] }));

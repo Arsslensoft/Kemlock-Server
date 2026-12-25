@@ -10,6 +10,33 @@ export function retryDelay(failures: number): number {
 /** A socket that was open this long had nothing wrong with it: the next one is opened soon. */
 const STEADY_MS = 30_000;
 
+/**
+ * The first change shows at once. More of them close behind it (a phone that sends what it wrote while it was
+ * offline, an import) are read together this long after the read before: one read for each would use up the
+ * requests this browser may make in a minute, and the person's own next save would be refused.
+ */
+export const GATHER_MS = 2_000;
+
+/**
+ * Runs `read` when it is asked for: at once, then at most once every `gap()` milliseconds, and once more
+ * after the last time it was asked for.
+ */
+export function spaced(read: () => Promise<unknown>, gap: () => number, now: () => number = () => Date.now()): () => void {
+  let last = -Infinity;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const run = () => {
+    timer = undefined;
+    last = now();
+    void read().catch(() => undefined);
+  };
+  return () => {
+    if (timer !== undefined) return;
+    const wait = last + gap() - now();
+    if (wait <= 0) run();
+    else timer = setTimeout(run, wait);
+  };
+}
+
 export function startLive(deps: {
   /** Whether the vault is open. */
   open(): boolean;
@@ -23,6 +50,7 @@ export function startLive(deps: {
   let socket: WebSocket | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
+  let lastSync = -Infinity;
   /** Counts the starts and stops, so what an earlier one still had under way is dropped. */
   let round = 0;
   let wanted = false;
@@ -37,7 +65,11 @@ export function startLive(deps: {
     }
     syncing = true;
     do {
+      const wait = lastSync + GATHER_MS - now();
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      if (!wanted) break;
       again = false;
+      lastSync = now();
       await deps.sync().catch(() => undefined);
     } while (again && wanted);
     syncing = false;

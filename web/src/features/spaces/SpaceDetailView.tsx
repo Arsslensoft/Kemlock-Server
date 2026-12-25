@@ -611,8 +611,11 @@ export function SpaceDetailView({
   // invitation can't be accepted yet (docs/crypto.md, "First contact", "When").
   const waiting = detail.trust?.kind === 'first-contact';
   const members = waiting ? [] : detail.members;
+  const chained = detail.trust?.kind === 'verified';
+  const exposed = offboarded?.outcome.exposed.filter((e) => e.liveItems > 0) ?? [];
   const me = view.me;
-  const manage = canManageUsers(me);
+  // Someone invited has their role from the start and may use it once confirmed: until then the server refuses.
+  const manage = me.state === 'confirmed' && canManageUsers(me);
   const pendingKeys =
     view.space.keysPendingSince !== null || view.collections.some((c) => c.staleSince !== null);
   const title =
@@ -778,11 +781,11 @@ export function SpaceDetailView({
         <Notice tone="warn" live>
           <b>{t('space.offboarded.title', { name: offboarded.name })}</b>
           <p>
-            {offboarded.outcome.exposed.length === 0
+            {exposed.length === 0
               ? t('space.offboarded.none')
               : t('space.offboarded.exposed', {
-                  collections: offboarded.outcome.exposed.length,
-                  items: offboarded.outcome.exposed.reduce((sum, e) => sum + e.liveItems, 0),
+                  collections: exposed.length,
+                  items: exposed.reduce((sum, e) => sum + e.liveItems, 0),
                 })}
           </p>
           {offboarded.outcome.keysPending ? <p>{t('space.offboarded.keys')}</p> : null}
@@ -894,13 +897,16 @@ export function SpaceDetailView({
                             >
                               {t('space.members.changeRole')}
                             </Button>
-                            <Button
-                              size="small"
-                              aria-label={t('space.members.revokeFor', { name })}
-                              onPress={() => offboarding.ask({ kind: 'revoke', member })}
-                            >
-                              {t('space.members.revoke')}
-                            </Button>
+                            {/* A space with a chain has one way out, a removal */}
+                            {chained ? null : (
+                              <Button
+                                size="small"
+                                aria-label={t('space.members.revokeFor', { name })}
+                                onPress={() => offboarding.ask({ kind: 'revoke', member })}
+                              >
+                                {t('space.members.revoke')}
+                              </Button>
+                            )}
                           </>
                         ) : null}
                         {!isMe && manage && !member.erased && member.state === 'revoked' ? (

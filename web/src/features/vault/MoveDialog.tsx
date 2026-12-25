@@ -16,6 +16,7 @@ import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
 import '@/styles/item.css';
 import { useCanWrite, useVault, useVaultActions, useWritableCollections } from './hooks';
+import { hasSecrets } from './secrets';
 import { isLinked, linkedItems } from './links';
 import { MAX_RELINKS, type MoveTarget, holdsFiles, isHere, moveRefusal, passkeySite, sharesPasskey } from './move';
 import { type VaultItem, spaceOf } from './vault';
@@ -36,11 +37,13 @@ export function MoveDialog({ item, name, onClose }: { item: VaultItem; name: str
   const userId = session.getState().userId;
   const writable = canWrite(item);
 
-  // A passkey of a space whose key this person's grants hide can't be given to another owner. The collection
+  // A passkey of a space whose key this person's grants hide, or an item with a password they hide, can't be given
+  // to another owner. The collection
   // is among the writable ones (a move needs edit), and an unknown one reads as hidden.
   const here =
     item.collectionId !== undefined ? collections.data?.find((c) => c.collectionId === item.collectionId) : undefined;
-  const keyHidden = item.kind === 'passkey' && spaceOf(item.owner) !== null && (here?.hidesPasswords ?? true);
+  const secret = item.kind === 'passkey' || hasSecrets(item);
+  const keyHidden = secret && spaceOf(item.owner) !== null && (here?.hidesPasswords ?? true);
 
   const places: Place[] = [];
   if (spaceOf(item.owner) !== null && userId && !keyHidden) {
@@ -108,7 +111,7 @@ export function MoveDialog({ item, name, onClose }: { item: VaultItem; name: str
       <p className="muted">{t('detail.move.lede', { name })}</p>
       {keyHidden && refusal === undefined ? (
         <Notice>
-          <p>{t('detail.move.passkeyKeyHidden')}</p>
+          <p>{t(item.kind === 'passkey' ? 'detail.move.passkeyKeyHidden' : 'detail.move.passwordHidden')}</p>
         </Notice>
       ) : null}
       {refusal === 'read-only' ? (

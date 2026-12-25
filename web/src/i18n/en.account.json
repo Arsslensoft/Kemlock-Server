@@ -12,7 +12,7 @@
   "space.error.collectionNotEmpty": "The collection still holds items. Move or delete them first.",
   "space.error.staleKey": "A collection's key was replaced meanwhile. Reload the space and try again.",
   "space.error.notVerified": "{name}'s keys can't be traced to a confirmation this browser can check, so no key was sealed to them. Compare their fingerprint and confirm them again.",
-  "space.keysPending.chained": "A member who held its keys is gone, so changes are paused until the keys are replaced. Replacing them here seals every item of the affected collections again under new keys, all in one step, which can take a while in a large space. If it can't be done in one step, a Klavidor app does it.",
+  "space.keysPending.chained": "Someone who held its keys may no longer open everything, so changes are paused until the keys are replaced. Replacing them here seals every item of the affected collections again under new keys, all in one step, which can take a while in a large space. If it can't be done in one step, a Klavidor app does it.",
   "space.keysPending.elsewhere": "Only a member who can edit the affected collections, from a browser that holds their keys or from a Klavidor app, can replace them.",
   "space.error.replaceTooLarge": "This space has too many items to replace its keys from the web vault: the new keys and every item written again, each with its signature, must fit in one request of 32 MiB, which is about 5,000 items of ordinary size, and your connection must upload it at 256 KiB a second or faster, after a 30 second start. Use the Klavidor app. Nothing was changed.",
   "space.error.replaceNoManifest": "This space has no signed list of its items to say which are to be sealed again, so its keys can't be replaced from the web vault: use the Klavidor app. Nothing was changed.",
@@ -28,7 +28,7 @@
   "space.reseal.done": "{rewritten, plural, one {# item} other {# items}} sealed again.",
   "space.reseal.stuck": "{stuck, plural, one {# item} other {# items}} can't be sealed again here: this browser no longer holds the old key, can't edit it, or the signed list of items doesn't have it as it is. A Klavidor app or the device that replaced the keys can.",
   "space.keys.progress": "Items sent",
-  "space.keys.done": "The keys are replaced: {rewritten, plural, one {# item} other {# items}} sealed again.",
+  "space.keys.done": "The keys are replaced{rewritten, plural, =0 {.} one {: # item sealed again.} other {: # items sealed again.}}",
   "space.keys.held": "{held, plural, one {# item stays} other {# items stay}} held and not sealed again: not in the signed list of items and signed by no current editor, so it may be a removed member's write. It can be kept or deleted in the list of held items above the vault, where an earlier copy was accepted.",
   "space.keys.unlisted": "The signed list of items isn't saved yet, so the apps may not show the new copies. Keep this page open: it is tried again.",
   "space.keys.setAside": "{count, plural, one {# item that couldn't be opened is set aside. It can only be deleted.} other {# items that couldn't be opened are set aside. They can only be deleted.}}",
@@ -42,6 +42,7 @@
   "space.error.chained": "This space's keys can't be opened in this browser, so nothing can be signed for it. Reload it, or change it from a Klavidor app.",
   "space.error.chainRefused": "The space's rules don't allow that change ({reason}).",
   "space.error.chainConflict": "Someone else changed the space at the same moment. Reload it and try again.",
+  "space.error.gone": "This space isn't there any more, or you no longer have access to it.",
   "space.error.noAccount": "There is no account with that email.",
   "space.error.unchecked": "This space can't be checked, so it can't be changed.",
 
@@ -238,6 +239,7 @@
   "space.grants.collection": "Collection",
   "space.grants.grantee": "Person or group",
   "space.grants.permission": "Permission",
+  "space.grants.same": "{who} already has this access.",
   "space.grants.add": "Grant",
 
   "devices.approval.title": "{name} is asking to sign in as you",

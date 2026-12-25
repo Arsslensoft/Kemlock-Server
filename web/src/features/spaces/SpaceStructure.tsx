@@ -68,45 +68,49 @@ function CollectionsCard({
         detail.collections.map((collection) => {
           const title = collection.title ?? t('space.collection.locked');
           const parentTitle = detail.collections.find((c) => c.id === collection.parent)?.title;
-          return (
-            <div className={renaming?.id === collection.id ? 'row editing' : 'row'} key={collection.id}>
-              <div className="grow">
-                {renaming?.id === collection.id ? (
+          if (renaming?.id === collection.id) {
+            const next = renaming.name.trim();
+            return (
+              <form
+                className="row editing"
+                key={collection.id}
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (busy || next === '') return;
+                  void succeeded(actions.renameCollection(collection.id, next)).then((ok) => {
+                    if (ok) setRenaming(null);
+                  });
+                }}
+              >
+                <div className="grow">
                   <TextInput
                     label={t('space.collections.renameFor', { name: title })}
                     value={renaming.name}
                     onChange={(value) => setRenaming({ id: collection.id, name: value })}
                     placeholder={t('ph.collection')}
+                    autoFocus
                   />
-                ) : (
-                  <div>{title}</div>
-                )}
-                {parentTitle && renaming?.id !== collection.id ? (
+                </div>
+                <Button onPress={() => setRenaming(null)}>{t('action.cancel')}</Button>
+                <Button type="submit" variant="primary" isDisabled={busy || next === ''}>
+                  {t('action.save')}
+                </Button>
+              </form>
+            );
+          }
+          return (
+            <div className="row" key={collection.id}>
+              <div className="grow">
+                <div>{title}</div>
+                {parentTitle ? (
                   <div className="hint">{t('space.collections.inside', { name: parentTitle })}</div>
                 ) : null}
               </div>
               {collection.staleSince !== null ? (
                 <span className="tag warn">{t('space.keysPending')}</span>
               ) : null}
-              {renaming?.id === collection.id ? (
-                <>
-                  <Button size="small" onPress={() => setRenaming(null)}>
-                    {t('action.cancel')}
-                  </Button>
-                  <Button
-                    size="small"
-                    variant="primary"
-                    isDisabled={busy || renaming.name.trim() === ''}
-                    onPress={() => {
-                      void succeeded(actions.renameCollection(collection.id, renaming.name.trim())).then((ok) => {
-                        if (ok) setRenaming(null);
-                      });
-                    }}
-                  >
-                    {t('action.save')}
-                  </Button>
-                </>
-              ) : manage ? (
+              {manage ? (
                 <>
                   <Button
                     size="small"
@@ -336,10 +340,16 @@ function GrantsCard({
   ];
   const chosenCollection = collection || detail.collections[0]?.id || '';
   const chosenGrantee = grantee || granteeOptions[0]?.value || '';
+  // The chain names every grant; one of a collection this person doesn't see would name nothing they know
+  const grants = detail.view.grants.filter((g) => detail.collections.some((c) => c.id === g.collection));
+  // Granting what is granted already is no change, and the chain takes no record of one
+  const same = detail.view.grants.some(
+    (g) => g.collection === chosenCollection && g.grantee === chosenGrantee && g.permission === permission,
+  );
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!chosenCollection || !chosenGrantee) return;
+    if (!chosenCollection || !chosenGrantee || same) return;
     actions.grant(chosenCollection, chosenGrantee, permission);
   }
 
@@ -348,10 +358,10 @@ function GrantsCard({
       <div className="card-head">
         <h2 id="h-grants">{t('space.grants.title')}</h2>
       </div>
-      {detail.view.grants.length === 0 ? (
+      {grants.length === 0 ? (
         <p className="empty">{t('space.grants.none')}</p>
       ) : (
-        detail.view.grants.map((grant) => {
+        grants.map((grant) => {
           const who = granteeLabel(grant.grantee);
           const what = collectionTitle(grant.collection);
           return (
@@ -400,9 +410,10 @@ function GrantsCard({
               label: t(`space.permission.${p}`),
             }))}
           />
-          <Button type="submit" variant="primary" isDisabled={busy}>
+          <Button type="submit" variant="primary" isDisabled={busy || same}>
             {t('space.grants.add')}
           </Button>
+          {same ? <p className="hint">{t('space.grants.same', { who: granteeLabel(chosenGrantee) })}</p> : null}
         </form>
       ) : null}
     </section>

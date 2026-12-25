@@ -1,9 +1,9 @@
 // Passwords a space rule hides from this person (docs/security-reports.md of kemlock-core, sections 1 and
 // 13.1): a collection granted `view-hide-passwords` or `edit-hide-passwords`, or one the person holds no
 // grant of. The rule fails closed, like the apps'. The reports never see such a password: they get
-// `password: null` for it, so it is neither compared for reuse nor sent to Pwned Passwords.
+// `password: null` for it, so it is neither compared for reuse nor sent to Pwned Passwords. The rest of the
+// vault neither shows nor copies it, nor the item's hidden custom fields, and keeps the item in its space.
 import type { GroupDto, SpaceViewDto } from '@/api/spaces';
-import type { SpaceDeps } from '@/features/spaces/model';
 import { type VaultItem, spaceOf } from '@/features/vault/vault';
 import { hidesPasswordsFrom } from './spaceAccess';
 
@@ -26,15 +26,14 @@ export function shownCollections(
   return shown;
 }
 
-/** The collections of the person's spaces whose passwords they may read (`shownCollections`), over every confirmed space. */
-export async function loadShownCollections(deps: Pick<SpaceDeps, 'api'>): Promise<Set<string>> {
-  const shown = new Set<string>();
-  for (const summary of await deps.api.list()) {
-    if (summary.member.state !== 'confirmed') continue;
-    const view = await deps.api.get(summary.space.id);
-    for (const key of shownCollections(summary.space.id, view, view.groups)) shown.add(key);
-  }
-  return shown;
+/**
+ * Whether an item is one to list for this person. A space sends every member all of its items, sealed: one
+ * of a collection that isn't shared with them doesn't open, and is nothing to them. One that should open
+ * and doesn't is listed, so that they learn of it. While the answer isn't known, none that doesn't open is.
+ */
+export function isListed(item: Pick<VaultItem, 'owner' | 'collectionId' | 'data'>, held: ReadonlySet<string> | undefined): boolean {
+  const space = spaceOf(item.owner);
+  return item.data !== null || space === null || held?.has(`${space}:${item.collectionId ?? ''}`) === true;
 }
 
 /**

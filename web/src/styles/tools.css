@@ -114,10 +114,6 @@
   flex-wrap: wrap;
   color: var(--text-2);
 }
-.sub {
-  color: var(--muted);
-  font-size: 13px;
-}
 .why-line {
   display: flex;
   align-items: center;
@@ -242,14 +238,6 @@
 .failover-banner p {
   margin: 0;
   flex: 1 1 280px;
-}
-.group-title {
-  margin: 16px 0 6px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--faint);
 }
 .servers {
   list-style: none;

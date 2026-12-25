@@ -64,6 +64,12 @@ export function mayHaveLanded(error: unknown): boolean {
   return !(error instanceof ApiError) || error.status >= 500 || error.status === 408;
 }
 
+/** Whether a request that failed may well get through later: the network, the server, or too many requests, not an answer. */
+export function isPassing(error: unknown): boolean {
+  if (error instanceof ApiError) return error.status >= 500 || error.status === 408 || error.status === 429;
+  return error instanceof NetworkError;
+}
+
 export function isApiError(error: unknown, slug?: string): error is ApiError {
   return error instanceof ApiError && (slug === undefined || error.slug === slug);
 }

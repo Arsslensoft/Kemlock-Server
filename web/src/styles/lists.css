@@ -1,15 +1,6 @@
 /* The vault list pages (All items, a type, Trash, Duplicates): the title with its round lock, the
    Vault filter and the pill that names an item's vault. Built on the canvas tokens (tokens.css). */
 
-.title-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.title-row h1 {
-  margin: 0;
-}
 .subtitle {
   margin: 6px 0 0;
   color: var(--muted);

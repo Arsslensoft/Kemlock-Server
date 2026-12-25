@@ -536,6 +536,19 @@ describe('a passkey in a space', () => {
     expect(passkeySite(b)).toBe('Bank');
   });
 
+  it('keeps a login, or a hidden field, in its space for a member whose grants hide passwords', async () => {
+    const { store, deps } = setup();
+    const place = { owner: SPACE_OWNER, collectionId: COLLECTION };
+    const login = await made(deps, store, '00000000-0000-4000-8000-0000000000e1', { name: 'A', password: 'p' }, place);
+    const field = await made(deps, store, '00000000-0000-4000-8000-0000000000e2', { name: 'B', text: 't', fields: [{ name: 'PIN', value: '1', kind: 'hidden' }] }, { kind: 'note', ...place });
+    const plain = await made(deps, store, '00000000-0000-4000-8000-0000000000e3', { name: 'C', text: 't' }, { kind: 'note', ...place });
+    expect(targetRefusal(login, { owner: USER_OWNER }, true)).toBe('password');
+    expect(targetRefusal(field, { owner: `space:${OTHER_SPACE}`, collectionId: COLLECTION }, true)).toBe('password');
+    expect(targetRefusal(login, { owner: SPACE_OWNER, collectionId: OTHER_COLLECTION }, true)).toBeUndefined();
+    expect(targetRefusal(plain, { owner: USER_OWNER }, true)).toBeUndefined();
+    expect(targetRefusal(login, { owner: USER_OWNER }, false)).toBeUndefined();
+  });
+
   it('stays in its space for a member whose grants hide passwords: its key is not theirs to hand over', async () => {
     const { batches, store, deps } = setup();
     const shared = await made(deps, store, '00000000-0000-4000-8000-0000000000f7', PASSKEY, { kind: 'passkey', owner: SPACE_OWNER, collectionId: COLLECTION });

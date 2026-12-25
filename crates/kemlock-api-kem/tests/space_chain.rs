@@ -28,9 +28,10 @@ use kemlock_crypto::space_chain::{
     Body, CollectionPerm, Grantee, KeyRef, Policies, Role, b64 as chain_b64, link,
 };
 use kemlock_domain::spaces::MemberState;
-use kemlock_domain::{ItemId, SpaceId, UserId};
+use kemlock_domain::{ItemId, Owner, SpaceId, UserId};
 use serde_json::{Value, json};
 use space_fakes::FakeSpaces;
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 struct Who {
@@ -569,6 +570,46 @@ async fn a_chain_is_read_in_pages_that_say_whether_more_follow() {
     assert_eq!(past, json!({"records": [], "more": false}));
     let none = sam.get(&format!("{}?limit=0", uri(space))).await;
     assert_eq!(none.status, StatusCode::BAD_REQUEST);
+}
+
+/// Whom the server told to read again since the last call.
+fn told(heard: &mut tokio::sync::broadcast::Receiver<Owner>) -> BTreeSet<Owner> {
+    std::iter::from_fn(|| heard.try_recv().ok()).collect()
+}
+
+#[tokio::test]
+async fn a_change_to_a_space_is_told_to_everyone_in_it_and_to_whoever_it_removes() {
+    let rig = Rig::new();
+    let sam = rig.person("sam@example.org", 1).await;
+    let ana = rig.person("ana@example.org", 2).await;
+    rig.person("zoe@example.org", 3).await;
+    let user = |who: &Who| Owner::User(UserId(Uuid::from_bytes(who.person.id)));
+    let (space, _, mut chain, _) = make(&rig, &sam).await;
+    let mut heard = rig.app.hub.subscribe();
+
+    // An invitation: a grant given with it, or later, isn't an item, so no sync tells of it.
+    let invite = chain.invite(&sam.person, ana.person.id, Role::Member);
+    let reply = sam.post(&uri(space), request(&[&invite])).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    assert_eq!(told(&mut heard), BTreeSet::from([user(&sam), user(&ana)]));
+
+    // Accepted: the space's members, one of whom confirms her.
+    ana.accept(space).await;
+    assert_eq!(
+        told(&mut heard),
+        BTreeSet::from([Owner::Space(SpaceId(space))])
+    );
+
+    // Removed: she is no longer in it, and her device drops what it held.
+    let remove = chain.remove(&sam.person, ana.person.id, Vec::new());
+    let reply = sam.post(&uri(space), request(&[&remove])).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    assert_eq!(told(&mut heard), BTreeSet::from([user(&sam), user(&ana)]));
+
+    // A change that isn't made tells nobody.
+    let reply = sam.post(&uri(space), request(&[&remove])).await;
+    assert_ne!(reply.status, StatusCode::CREATED);
+    assert!(told(&mut heard).is_empty());
 }
 
 #[tokio::test]

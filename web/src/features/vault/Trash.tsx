@@ -7,7 +7,7 @@ import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import '@/styles/lists.css';
-import { useCanWrite, useVault, useVaultActions } from './hooks';
+import { useCanWrite, useListedVault, useVaultActions } from './hooks';
 import { kindLabel, shortDate, tileLetter, timeAgo } from './kinds';
 import { inVault, knownVault } from './listFilters';
 import { VaultPill, VaultSelect } from './VaultSelect';
@@ -103,7 +103,7 @@ export function TrashTable({
 
 export default function Trash() {
   const t = useT();
-  const { trashed, isLoading } = useVault();
+  const { trashed, isLoading } = useListedVault();
   const { restore, remove, empty } = useVaultActions();
   const [confirm, setConfirm] = useState<Pending>(null);
   const vaults = useVaults(trashed);

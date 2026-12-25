@@ -5,10 +5,12 @@ import { api, queryClient, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import { floorStore, spaceDeps, vaultHooks } from '@/features/spaces/deps';
 import { createVaultChainedSpaceStore, createVaultSyncCoordinator } from '@/spaces/chainedSync';
-import { writableCollectionsKey } from '@/features/spaces/refresh';
+import { type SpaceAccess, loadSpaceAccess } from '@/features/spaces/access';
+import { spaceAccessKey } from '@/features/spaces/refresh';
 import { isOpenedUnsigned, openedReadOnlyReason } from '@/features/spaces/boxes';
-import { createSpaceKeyLoader, loadWritableCollections } from '@/features/spaces/keys';
+import { createSpaceKeyLoader } from '@/features/spaces/keys';
 import { duplicatesViewStore } from '@/features/duplicates/viewState';
+import { isListed, isPasswordHidden } from '@/features/reports/hidden';
 import { requestsAfterSave, requestsAfterSync } from '@/features/reports/requestsAfterSave';
 import { manifestKeeper, spaceHeld, writeChecker } from '@/manifest/instance';
 import { checkSpaceChain } from '@/features/spaces/chain';
@@ -437,7 +439,7 @@ export function clearVault(): void {
   // What the person had narrowed the lists to is theirs, not the next person's at this browser.
   vaultFilterStore.reset();
   duplicatesViewStore.reset();
-  queryClient.removeQueries({ queryKey: writableCollectionsKey });
+  queryClient.removeQueries({ queryKey: spaceAccessKey });
   queryClient.removeQueries({ queryKey: unlistedKey });
   queryClient.removeQueries({ queryKey: keptKey });
   queryClient.removeQueries({ queryKey: vaultKey });
@@ -482,20 +484,31 @@ export interface SidebarCounts extends KindCounts {
  * are in the Trash. Items in the Trash count in neither the total nor a kind.
  */
 export function useKindCounts(): SidebarCounts {
-  const { active, trashed, isLoading } = useVault();
+  const { active, trashed, isLoading } = useListedVault();
   return useMemo(
     () => ({ ...countByKind(active), trashed: trashed.length, isLoading }),
     [active, trashed, isLoading],
   );
 }
 
+/** How soon a read of the spaces that didn't get through is tried again. */
+const ACCESS_AGAIN_MS = 15_000;
+
+/** What the person may do in every space (features/spaces/access.ts), read once for all that asks. */
+const accessQuery = {
+  queryKey: spaceAccessKey,
+  queryFn: () => loadSpaceAccess(spaceDeps, queryClient.getQueryData<SpaceAccess>(spaceAccessKey)),
+  staleTime: 60_000,
+  refetchInterval: ({ state }: { state: { data: SpaceAccess | undefined; status: string } }) =>
+    state.status === 'error' || state.data?.partial === true ? ACCESS_AGAIN_MS : false,
+} as const;
+const writableOf = (access: SpaceAccess) => access.writable;
+const shownOf = (access: SpaceAccess) => access.shown;
+const heldOf = (access: SpaceAccess) => access.held;
+
 /** The collections of the account's spaces that a new item may be saved to. */
 export function useWritableCollections() {
-  return useQuery({
-    queryKey: writableCollectionsKey,
-    queryFn: () => loadWritableCollections(spaceDeps),
-    staleTime: 60_000,
-  });
+  return useQuery({ ...accessQuery, select: writableOf });
 }
 
 /**
@@ -506,6 +519,32 @@ export function useWritableCollections() {
 export function useCanWrite(): (item: VaultItem) => boolean {
   const collections = useWritableCollections();
   return useMemo(() => (item) => canWriteItem(item, collections.data), [collections.data]);
+}
+
+/** The collections of the account's spaces whose passwords this person may read. */
+export function useShownCollections() {
+  return useQuery({ ...accessQuery, select: shownOf });
+}
+
+/** The items to list: `useVault`'s without those of a space's collections not shared with this person (`isListed`). */
+export function useListedVault() {
+  const vault = useVault();
+  const { data: held } = useQuery({ ...accessQuery, select: heldOf });
+  return useMemo(() => {
+    const listed = (item: VaultItem) => isListed(item, held);
+    return { ...vault, active: vault.active.filter(listed), trashed: vault.trashed.filter(listed) };
+  }, [vault, held]);
+}
+
+/**
+ * Whether a space hides an item's secrets from this person: the password of a login, and the hidden
+ * custom fields of any item (features/reports/hidden.ts). It fails closed: yes for every item of a space
+ * until the spaces have been read. The person holds the key all the same, so this guards against
+ * a look over the shoulder and careless copying, not against them.
+ */
+export function useHidesSecrets(): (item: VaultItem) => boolean {
+  const { data } = useShownCollections();
+  return useCallback((item) => isPasswordHidden(item, data), [data]);
 }
 
 export function useVaultItem(id: string | undefined): {

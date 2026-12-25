@@ -15,7 +15,7 @@ merged changes by their commit titles. This file keeps the summary that people r
 - **The web vault follows the other devices at once.** While it is open it holds a live connection,
   as the phone app and the browser extension do: a login added on the phone shows within a second or
   so, not at the next read half a minute later. Behind a proxy that lets no WebSocket through, the
-  read every 30 seconds goes on as before.
+  read every 30 seconds goes on as before. Changes close behind each other are read together.
 - **A warning when your vault has only one way in.** An account made by single sign-on has no master
   password, so only its signed-in devices can open its vault. The web vault now says so until there
   is a Recovery Kit or a passkey that opens the vault.
@@ -39,6 +39,31 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ### Fixed
 
+- **"Passwords hidden" hides them in the web vault too.** Someone given a collection of a space with that
+  permission saw and copied its passwords there with one click; the extension and the phone app always
+  hid them. The web vault now shows and copies neither the password nor a hidden custom field, keeps both
+  as they are when the item is edited, and doesn't let the item be copied, sent, merged or moved out of
+  the space. As the page that gives access says, this guards against a look over the shoulder and
+  careless copying: the person's devices still hold the key.
+- **A tab left open while the server was updated opens its pages.** It said "Unable to preload CSS", and
+  "Try again" said it again. The page loads itself anew once, and stays signed in.
+- **A new space or a saved item no longer pulls you back.** If you opened another page while it was still
+  being made or saved, the web vault moved you to it a moment later.
+- A space that couldn't be read for a moment, or a server that asked for a pause, no longer takes the
+  space out of "Save to" and turns off "Restore" until the page is opened anew.
+- **A change to who may open what in a space shows at once**, and so do an accepted invitation and a
+  removal. An open page went by the old permission for up to a minute, and the phone until its next
+  sync.
+- An admin of a space who hasn't been confirmed yet is no longer offered "Invite people", which the server
+  refused.
+- The web vault no longer lists the items of a space's collections that aren't shared with you, as locked
+  rows without a name. Someone taken out of a space sees that at once on its open page.
+- After you take someone out of a space, the web vault says how many items they could open. It said there
+  were none in a space whose changes are signed. In such a space "Revoke" is gone: it did the same as
+  "Remove".
+- A member of a space whose custom role lets them manage its groups sees the groups they aren't in.
+- While a space's keys wait to be replaced, a change it can't make yet is refused with that reason, not
+  with "invalid", and giving someone access they already have is no longer offered.
 - A new request to be someone's emergency contact shows on Account security as soon as the page
   opens, and its mail no longer says "1 days".
 - After a change of address, codes mailed for two-step login go to the new address when they went to
@@ -86,6 +111,10 @@ merged changes by their commit titles. This file keeps the summary that people r
   switched files off for everyone. A 0 set by the environment still switches them off, and the page
   now says so. If you saved a 0 to switch files off, set it in the environment instead, as
   `KEMLOCK_USER_ATTACHMENT_LIMIT=0`.
+- **Every page of the web vault prints.** After Account security had been opened, any other page
+  printed blank. A page also looks the same whichever page came before it: the fingerprints on the
+  pairing pages, and the headings of cards, changed with what had been opened earlier.
+- **A space's report leads back to the space**, and a collection can be renamed with the Enter key.
 - **Settings: a value that can't be used is marked where you type it**, with what to type instead, and
   a save that fails says so in the card you saved. It said "Something went wrong" at the top of the
   page. A backup folder outside the data folder, a push relay without `https://` and a contact that is

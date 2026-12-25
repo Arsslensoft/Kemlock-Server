@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import type { FormEnv } from './forms/env';
 import { useCanWrite, useCustomFieldDefinitions, useVault } from './hooks';
 
-export function useItemFormEnv(selfId: string | undefined): FormEnv {
+export function useItemFormEnv(selfId: string | undefined, hideSecrets = false): FormEnv {
   const { active } = useVault();
   const canWrite = useCanWrite();
   // A server that can't say what its admin set up offers no admin fields; people may still add
@@ -17,12 +17,13 @@ export function useItemFormEnv(selfId: string | undefined): FormEnv {
       items: active,
       canWrite,
       selfId,
+      hideSecrets,
       renderItem: (item, label) => (
         <Link to="/vault/$itemId" params={{ itemId: item.id }}>
           {label}
         </Link>
       ),
     }),
-    [active, canWrite, definitions, selfId],
+    [active, canWrite, definitions, hideSecrets, selfId],
   );
 }

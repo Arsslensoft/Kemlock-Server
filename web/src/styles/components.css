@@ -414,6 +414,9 @@
   gap: 12px;
   padding: 16px 20px;
 }
+.card-head h2 {
+  flex: 1;
+}
 .card h2 {
   font-size: 15px;
   font-weight: 600;
@@ -447,12 +450,22 @@
 .row.editing {
   align-items: flex-end;
 }
+/* The words of a card's findings start at one line, whatever their severity is called. */
+.row.finding > .tag:first-child {
+  justify-content: center;
+  min-width: 68px;
+}
 /* A note set straight in a card, between its rows, lines up with the rows' text. */
 .card.pad > .card-head {
   padding: 0;
 }
 .card:not(.pad) > .hint:not(.panel-body) {
   padding: 0 20px 14px;
+}
+/* Below a table it's no part of the last row. */
+.card:not(.pad) > .table-wrap + .hint:not(.panel-body) {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }
 /* So does a boxed message, which would otherwise reach the card's own edges. */
 .card:not(.pad, .adm-pad) > .notice {
@@ -491,6 +504,59 @@
   height: 56px;
   border-radius: 16px;
   font-size: 22px;
+}
+/* Parts that pages of more than one area use. In the file of one area they would only be there once a page of it was opened. */
+/* A fingerprint or a phrase to compare out loud. */
+.phrase {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  letter-spacing: 0.02em;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.fp {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1.7;
+  letter-spacing: 0.04em;
+  padding: 12px 14px;
+  border-radius: var(--radius-button);
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.perm-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.perm-list label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.title-row h1 {
+  margin: 0;
+}
+.sub {
+  color: var(--muted);
+  font-size: 13px;
+}
+.group-title {
+  margin: 16px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
 }
 .tag {
   display: inline-flex;
@@ -671,6 +737,10 @@
 .tbl tbody tr:hover td {
   background: var(--hover-wash);
 }
+/* A row's buttons end where the card's do, whatever their number. */
+.tbl.folds td:last-child > .actions {
+  justify-content: flex-end;
+}
 /* A switch's few words stay on one line; the table scrolls sideways before they break. */
 .tbl .switch {
   white-space: nowrap;
@@ -826,6 +896,13 @@
 /* A short form in a wide card: its boxes stop where a line is still easy to read. */
 .narrow-form {
   max-width: 560px;
+}
+/* Inside a card, only the boxes stop: the line above the form reaches both edges, as every other does. */
+.panel-body.narrow-form {
+  max-width: none;
+}
+.panel-body.narrow-form > * {
+  max-width: 520px;
 }
 .input.fit {
   width: auto;
@@ -1386,6 +1463,9 @@ html[style*='scrollbar-gutter']:has(.overlay) {
   .tbl.folds .actions > .btn,
   .tbl.folds .actions > .btn.p {
     flex: none;
+  }
+  .tbl.folds td:last-child > .actions {
+    justify-content: flex-start;
   }
   .tbl.folds td:last-child:has(.actions:empty) {
     display: none;

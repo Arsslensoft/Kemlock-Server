@@ -27,6 +27,7 @@ vi.mock('@/app/services', () => ({
   session: { getState: () => ({ userId: '00000000-0000-4000-8000-0000000000aa' }) },
 }));
 vi.mock('./hooks', () => ({
+  useHidesSecrets: () => () => false,
   itemFiles: {},
   useVault: () => ({ active: [] }),
   useCanWrite: () => () => true,
@@ -361,5 +362,25 @@ describe('Edit', () => {
     finishSave();
     await waitFor(() => expect(state.navigate).toHaveBeenCalledTimes(1));
     expect(state.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays where the person went while it was still saving', async () => {
+    let finishSave!: () => void;
+    state.save.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishSave = () => resolve({ id: NEW_ID, owner: 'user:u1', kind: 'login', revision: 1, keyVersion: 1, data: {}, sizes: { ciphertext: 1, itemKey: 1 } });
+        }),
+    );
+    state.search = { kind: 'login' };
+    const page = renderWithIntl(<NewItem />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Name', { exact: true }), 'Slow');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(state.save).toHaveBeenCalledTimes(1));
+    page.unmount();
+    finishSave();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(state.navigate).not.toHaveBeenCalled();
   });
 });

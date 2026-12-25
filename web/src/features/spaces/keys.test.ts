@@ -3,7 +3,8 @@ import type { CollectionDto, GrantDto, MemberDto, SpaceViewDto } from '@/api/spa
 import { encodeB64, utf8 } from '@/lib/b64url';
 import type { SpaceCrypto } from '@/spaces/crypto';
 import { NO_CHAIN } from '@/test/fake-space-crypto';
-import { canEditCollection, collectionHidesPasswords, createSpaceKeyLoader, loadWritableCollections, openSpaceKeys } from './keys';
+import { loadSpaceAccess } from './access';
+import { canEditCollection, collectionHidesPasswords, createSpaceKeyLoader, openSpaceKeys } from './keys';
 import type { SpaceDeps } from './model';
 
 // The boxes these tests serve carry no signature; `signed` says to treat them as signed ones, so the
@@ -207,7 +208,7 @@ describe('collectionHidesPasswords', () => {
   });
 });
 
-describe('loadWritableCollections', () => {
+describe('loadSpaceAccess, where to save', () => {
   it('says for each collection whether my grants hide passwords', async () => {
     const d = deps(
       view('member', [
@@ -215,7 +216,7 @@ describe('loadWritableCollections', () => {
         { collection: C2, grantee: `user:${ME}`, permission: 'edit-hide-passwords' },
       ]),
     );
-    const list = await loadWritableCollections(d);
+    const list = (await loadSpaceAccess(d)).writable;
     expect(Object.fromEntries(list.map((c) => [c.collectionId, c.hidesPasswords]))).toMatchObject({ [C1]: false });
   });
 
@@ -227,7 +228,7 @@ describe('loadWritableCollections', () => {
         { collection: C3, grantee: `user:${ME}`, permission: 'manage' },
       ]),
     );
-    const list = await loadWritableCollections(d);
+    const list = (await loadSpaceAccess(d)).writable;
     // C2 is view only, and C3 has no key copy for this account.
     expect(list.map((c) => c.collectionId)).toEqual([C1]);
     expect(list[0]).toMatchObject({ spaceId: SPACE, collectionName: `collection ${C1}` });
@@ -236,9 +237,9 @@ describe('loadWritableCollections', () => {
   it('offers nothing under a key opened from an unsigned box: it is read-only', async () => {
     state.signed = false;
     const d = deps(view('owner', []));
-    expect(await loadWritableCollections(d)).toEqual([]);
+    expect((await loadSpaceAccess(d)).writable).toEqual([]);
     state.signed = true;
-    expect((await loadWritableCollections(d)).length).toBeGreaterThan(0);
+    expect((await loadSpaceAccess(d)).writable.length).toBeGreaterThan(0);
   });
 
   it('skips collections and spaces whose opened key is read-only (untrusted or former sealer)', async () => {
@@ -246,29 +247,29 @@ describe('loadWritableCollections', () => {
 
     // One collection read-only (untrusted sealer): only the other writable collection is offered.
     state.readOnlyReasons.set(`collection:${C1}`, 'untrusted');
-    expect((await loadWritableCollections(d)).map((c) => c.collectionId)).toEqual([C2]);
+    expect((await loadSpaceAccess(d)).writable.map((c) => c.collectionId)).toEqual([C2]);
 
     // Former member sealer on a collection is skipped the same way.
     state.readOnlyReasons.clear();
     state.readOnlyReasons.set(`collection:${C2}`, 'former');
-    expect((await loadWritableCollections(d)).map((c) => c.collectionId)).toEqual([C1]);
+    expect((await loadSpaceAccess(d)).writable.map((c) => c.collectionId)).toEqual([C1]);
 
     // A read-only space key skips every collection of that space.
     state.readOnlyReasons.clear();
     state.readOnlyReasons.set('space', 'untrusted');
-    expect(await loadWritableCollections(d)).toEqual([]);
+    expect((await loadSpaceAccess(d)).writable).toEqual([]);
 
     state.readOnlyReasons.set('space', 'former');
-    expect(await loadWritableCollections(d)).toEqual([]);
+    expect((await loadSpaceAccess(d)).writable).toEqual([]);
   });
 
   it('skips a space that is not confirmed yet, and one whose keys do not open', async () => {
     const pending = view('member', []);
     pending.me = member('member', { state: 'accepted', sealedSpaceKey: null });
-    expect(await loadWritableCollections(deps(pending))).toEqual([]);
+    expect((await loadSpaceAccess(deps(pending))).writable).toEqual([]);
 
     const broken = deps(view('owner', []));
     vi.mocked(broken.crypto.openSpace).mockRejectedValueOnce(new Error('invalid'));
-    expect(await loadWritableCollections(broken)).toEqual([]);
+    expect((await loadSpaceAccess(broken)).writable).toEqual([]);
   });
 });

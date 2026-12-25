@@ -25,6 +25,7 @@ import { spaceWritesHeld } from '@/spaces/holds';
 import { onForget } from '@/app/forget';
 import type { SpaceReportsApi } from '@/api/spaceReports';
 import type { ItemDto } from '@/api/types';
+import type { VaultItem } from '@/features/vault/vault';
 import type { ChainBuilt, ChainChange, ChainReplacement, ChainView } from '@/crypto/types';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import {
@@ -691,6 +692,19 @@ export function collectionsOfMember(
     .filter((id) => reachedBy(id, grants, groups).has(user));
 }
 
+/** What someone holding these grants could open: each collection with items in it, and how many. */
+export function exposedTo(
+  user: string,
+  detail: Pick<SpaceDetail, 'view'>,
+  items: ReadonlyArray<Pick<VaultItem, 'owner' | 'collectionId'>>,
+): OffboardedDto['exposed'] {
+  const { space, collections, grants, groups } = detail.view;
+  return collectionsOfMember(user, collections, grants, groups).flatMap((collection) => {
+    const liveItems = items.filter((i) => i.owner === `space:${space.id}` && i.collectionId === collection).length;
+    return liveItems > 0 ? [{ collection, liveItems }] : [];
+  });
+}
+
 export function canManageUsers(me: Pick<MemberDto, 'role' | 'custom'>): boolean {
   return me.role === 'owner' || me.role === 'admin' || me.custom.includes('manage-users');
 }
@@ -1124,6 +1138,7 @@ export async function offboardMember(
   detail: SpaceDetail,
   user: string,
   kind: 'revoke' | 'remove',
+  items: ReadonlyArray<Pick<VaultItem, 'owner' | 'collectionId'>> = [],
 ): Promise<OffboardedDto> {
   const spaceId = detail.view.space.id;
   // What this browser wrote is listed first: once the removal marks a key, no manifest of the space
@@ -1132,7 +1147,7 @@ export async function offboardMember(
   if (isChained(detail, false)) {
     const { chain } = await appendChange(deps, detail, { action: 'remove', member: user });
     return {
-      exposed: [],
+      exposed: exposedTo(user, detail, items),
       keysPending: chain.space.marked || chain.collections.some((c) => c.marked),
     };
   }
