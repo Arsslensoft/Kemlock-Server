@@ -59,7 +59,12 @@ export function StorageView({
           <section id="where" className="card pad" aria-labelledby="h-where">
             <h2 id="h-where">{t('failover.where')}</h2>
             <p className="hint">{t('failover.whereBody')}</p>
-            {placement.vaults.map((vault) => (
+            {placement.vaults.map((vault) => {
+              // Changes for a server that answers are on their way, and gone from this list within
+              // minutes: only one that doesn't answer keeps them waiting.
+              const waitedFor = vault.servers.find((server) => server.id === vault.pending?.id);
+              const pending = waitedFor?.status === 'online' ? null : vault.pending;
+              return (
               <div key={vault.id}>
                 <h3 className="group-title">{vault.name}</h3>
                 <ol className="servers" aria-label={t('failover.serversOf', { name: vault.name })}>
@@ -94,23 +99,23 @@ export function StorageView({
                     );
                   })}
                 </ol>
-                {vault.pending ? (
+                {pending ? (
                   <div className="waiting" role="group" aria-label={t('failover.waiting')}>
                     <strong>{t('failover.waiting')}</strong>
                     <span>
-                      {vault.pending.summary}
-                      {vault.pending.askedAt
-                        ? ` ${t('failover.oldest', { when: timeAgo(vault.pending.askedAt) })}`
-                        : ''}
+                      {pending.summary}.
+                      {pending.askedAt ? ` ${t('failover.oldest', { when: timeAgo(pending.askedAt) })}` : ''}
                     </span>
-                    <Button
-                      size="small"
-                      // Only a server that is down has changes queued for it that may be dropped.
-                      isDisabled={cancelling || !vault.servers.some((server) => server.status === 'offline')}
-                      onPress={() => onCancelPending(vault.id, vault.pending?.id ?? '')}
-                    >
-                      {t('failover.cancelChange')}
-                    </Button>
+                    {/* Only a server that is down has changes queued for it that may be dropped. */}
+                    {vault.servers.some((server) => server.status === 'offline') ? (
+                      <Button
+                        size="small"
+                        isDisabled={cancelling}
+                        onPress={() => onCancelPending(vault.id, pending.id)}
+                      >
+                        {t('failover.cancelChange')}
+                      </Button>
+                    ) : null}
                   </div>
                 ) : null}
                 {vault.servers
@@ -130,7 +135,8 @@ export function StorageView({
                     </div>
                   ))}
               </div>
-            ))}
+              );
+            })}
             <Link to="/security">{t('failover.seeSecurity')}</Link>
           </section>
 
@@ -138,8 +144,9 @@ export function StorageView({
             <h2 id="h-apps">{t('failover.apps.title')}</h2>
             <p className="hint">{t('failover.apps.body')}</p>
             <ul className="apps">
-              {placement.apps.map((app) => (
-                <li key={app.name}>
+              {placement.apps.map((app, index) => (
+                // Two browsers of one kind have the same name.
+                <li key={index}>
                   <span>{app.name}</span>
                   <span className="hint">
                     {app.localCopy

@@ -68,16 +68,19 @@ and Duo are not supported. Use a YubiKey as a security key (FIDO2) instead.
 Single sign-on for the Klavidor browser extension ends at the extension's own address, which only
 that extension can read: Chrome, Edge and Opera give it `https://<extension id>.chromiumapp.org/`
 (checked on Opera 142), Firefox `https://<hash>.extensions.allizom.org/`. The server hands a sign-in code to that address only for
-an extension you name, because any other installed extension could otherwise read the code. Set
-`KEMLOCK_BROWSER_EXTENSION_IDS` (or `browser_extension_ids` in `kemlock.toml`) to the
-comma-separated ids of the extensions your people use, for example
+an extension it knows, because any other installed extension could otherwise read the code. The
+published Klavidor extension works with nothing set: its ids are
+`eieocdgmhbhleacehkcaabheebbppfke` in the Chrome Web Store and
+`830286ceedcd7c05f6a7bdb1d964658b3a4b882c` for Firefox, the same on every computer.
+
+Set `KEMLOCK_BROWSER_EXTENSION_IDS` (or `browser_extension_ids` in `kemlock.toml`) only for an
+extension of another id, such as one you build yourself. It takes comma-separated ids and replaces
+the default, so list the published ids too if your people use them, for example
 `KEMLOCK_BROWSER_EXTENSION_IDS=abcdefghijklmnopabcdefghijklmnop,0123456789abcdef0123456789abcdef01234567`:
 a Chrome, Edge or Opera extension's id, and for Firefox the hash its redirect address starts with. An
 install from Opera Add-ons has its own id, different from the Chrome Web Store's, so list both. An
-Opera user who installed from the Chrome Web Store has the Chrome id. It is empty by default, so no
-extension may until you set it. The published Klavidor extension's ids are
-`eieocdgmhbhleacehkcaabheebbppfke` in the Chrome Web Store and
-`830286ceedcd7c05f6a7bdb1d964658b3a4b882c` for Firefox, the same on every computer. Letters and digits only; the server refuses to start on anything else.
+Opera user who installed from the Chrome Web Store has the Chrome id. `none` (or an empty list in
+the file) allows no extension. Letters and digits only; the server refuses to start on anything else.
 
 An address is accepted only when it is exactly `https://<id>.chromiumapp.org/` or
 `https://<hash>.extensions.allizom.org/` with the path `/` or `/sso`, the id is on the list, and
@@ -226,6 +229,11 @@ console (a stored setting is never changed by an update).
 Safer settings: set `KEMLOCK_SSO_SIGNUPS_MATCH_EMAIL=false` and let SSO make its own accounts (an existing
 account then stays out of SSO and the sign-in answers `sso-linking-off`); or keep it on, require a
 proven domain (the console's "Only accept people whose email domain is verified here") and turn `KEMLOCK_SIGNUPS_VERIFY` on.
+
+**A provider with a certificate of your own authority.** The server trusts the public authorities and
+those of the machine it runs on. In a container, mount a file that holds both the public authorities
+and yours, and set `SSL_CERT_FILE` to its path: the file replaces the image's own. Push over
+UnifiedPush reads the same file.
 
 **Leave the DNS record of a verified domain in place.** The server looks for the `kemlock-verification=`
 TXT record again about once a week. When it is gone, every admin gets a mail and the event log names the

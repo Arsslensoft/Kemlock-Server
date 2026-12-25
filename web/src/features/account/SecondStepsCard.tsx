@@ -3,6 +3,7 @@ import type { SecurityKeyDto, TwoStepSetupDto } from '@/api/twoStep';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { CopyButton } from '@/ui/CopyButton';
+import { reveal } from '@/ui/reveal';
 import { TextInput } from './controls';
 import { type KeyProof, ProofInput, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
 import { ProofAgain, ProofHint } from './proofMail';
@@ -11,6 +12,8 @@ import { ProofAgain, ProofHint } from './proofMail';
 type Done = Promise<boolean>;
 
 export interface SecondStepsProps {
+  /** The account's own address, which the one for mailed codes starts as. */
+  accountEmail?: string;
   /** undefined while loading */
   setup: TwoStepSetupDto | undefined;
   /** undefined while loading, or where this browser can not make a security key */
@@ -130,6 +133,7 @@ export function SecondStepsCard({
   busy,
   keyProof,
   actions,
+  accountEmail = '',
 }: SecondStepsProps) {
   const t = useT();
   const loading = setup === undefined;
@@ -183,6 +187,7 @@ export function SecondStepsCard({
       />
       <EmailRows
         setup={setup}
+        accountEmail={accountEmail}
         busy={busy || passkeyFirst}
         proofNeeded={proofNeeded}
         password={passwordProof}
@@ -195,6 +200,7 @@ export function SecondStepsCard({
       />
       {removing ? (
         <form
+          ref={reveal}
           className="panel-body"
           onSubmit={(event) => {
             event.preventDefault();
@@ -287,6 +293,7 @@ function SecurityKeysRows({
       </div>
       {naming ? (
         <form
+          ref={reveal}
           className="panel-body"
           onSubmit={(event) => {
             event.preventDefault();
@@ -360,8 +367,11 @@ function EmailRows({
   onBegin,
   onConfirm,
   onOff,
+  accountEmail,
 }: {
   setup: TwoStepSetupDto | undefined;
+  /** What the codes' address starts as: most people want them there. */
+  accountEmail: string;
   busy: boolean;
   proofNeeded: boolean;
   password: boolean;
@@ -374,7 +384,7 @@ function EmailRows({
 }) {
   const t = useT();
   const [stage, setStage] = useState<'closed' | 'address' | 'code'>('closed');
-  const [address, setAddress] = useState('');
+  const [address, setAddress] = useState(accountEmail);
   const [code, setCode] = useState('');
   const [proof, setProof] = useState<UiProof>('');
   const on = setup === undefined ? undefined : setup.email !== null;
@@ -407,6 +417,7 @@ function EmailRows({
       </div>
       {stage === 'address' ? (
         <form
+          ref={reveal}
           className="panel-body"
           onSubmit={(event) => {
             event.preventDefault();
@@ -431,6 +442,7 @@ function EmailRows({
       ) : null}
       {stage === 'code' ? (
         <form
+          ref={reveal}
           className="panel-body"
           onSubmit={(event) => {
             event.preventDefault();
@@ -519,6 +531,7 @@ function RecoveryRows({
       </div>
       {asking ? (
         <form
+          ref={reveal}
           className="panel-body"
           onSubmit={(event) => {
             event.preventDefault();
@@ -553,7 +566,7 @@ function RecoveryRows({
         </form>
       ) : null}
       {code ? (
-        <div className="panel-body" data-testid="recovery-code">
+        <div ref={reveal} className="panel-body" data-testid="recovery-code">
           <p className="hint">{t('security.recovery.keep')}</p>
           <span className="cmd">
             <code>{code.match(/.{1,4}/g)?.join(' ') ?? code}</code>

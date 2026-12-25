@@ -204,4 +204,6 @@ async fn an_offer_nobody_has_answered_does_not_make_the_home_visit_at_every_tick
     };
     assert!(!statuses[0].active, "the offer waits for the other admin");
     assert!(runner.tick(NOW + 5).await.is_empty());
+    // Only a visit tells that the offer was accepted, so there is one a minute until then.
+    assert_eq!(runner.tick(NOW + 60).await, [b.server]);
 }

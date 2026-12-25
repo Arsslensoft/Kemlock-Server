@@ -7,6 +7,7 @@ import { Button } from '@/ui/Button';
 import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { QrCode } from '@/ui/QrCode';
+import { reveal } from '@/ui/reveal';
 import { TextInput } from './controls';
 import { type KeyProof, ProofInput, type UiProof, proofBlank, proofValue } from './ProofInput';
 import { ProofAgain, ProofHint } from './proofMail';
@@ -101,6 +102,7 @@ export function RecoveryKitCard({
 
       {making ? (
         <form
+          ref={reveal}
           className="panel-body kit-sheet"
           onSubmit={(event) => {
             event.preventDefault();
@@ -118,12 +120,14 @@ export function RecoveryKitCard({
           <ol className="kit-pieces">
             {making.pieces.map((piece, i) => (
               <li key={piece} className="kit-piece">
-                <strong>{t('security.kit.piece', { n: i + 1 })}</strong>
+                <div className="kit-piece-head">
+                  <strong>{t('security.kit.piece', { n: i + 1 })}</strong>
+                  <CopyButton value={piece} label={t('security.kit.copy', { n: i + 1 })} secret />
+                </div>
                 <QrCode text={piece} label={t('security.kit.qr', { n: i + 1 })} size={132} />
                 <code className="mono kit-text" data-testid={`kit-piece-${i + 1}`}>
                   {displayPiece(piece)}
                 </code>
-                <CopyButton value={piece} label={t('security.kit.copy', { n: i + 1 })} secret />
               </li>
             ))}
           </ol>
@@ -168,6 +172,7 @@ export function RecoveryKitCard({
 
       {removing ? (
         <form
+          ref={reveal}
           className="panel-body"
           onSubmit={(event) => {
             event.preventDefault();

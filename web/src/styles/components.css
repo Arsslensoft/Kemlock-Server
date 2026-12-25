@@ -177,6 +177,11 @@
   font-size: 20px;
   letter-spacing: 0.1em;
 }
+/* A recovery code is 32 letters in groups of four: it shows whole. */
+.field.mono:not(.code) input[autocomplete='off'][inputmode='text'] {
+  font-size: 14px;
+  letter-spacing: 0;
+}
 /* What is typed is in the typewriter font; its label, hint, error and buttons are not. */
 .field.mono {
   font-family: inherit;
@@ -426,6 +431,17 @@
   flex: 1 1 200px;
   min-width: 0;
 }
+/* A row's state and buttons, which go to the next line together or not at all. */
+.row-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+.row > .grow:has(+ .row-acts) {
+  flex-basis: 150px;
+}
 /* A row being edited holds a labelled input: its buttons line up with the input, not with the
    middle of the label and input together. */
 .row.editing {
@@ -607,11 +623,22 @@
   white-space: nowrap;
 }
 
+/* A key to type is read whole: it wraps between its groups. */
+.scan .cmd code,
+.panel-body .cmd code {
+  white-space: normal;
+  line-height: 1.6;
+}
+
 /* ---------- Tables ---------- */
 .table-wrap {
   /* Holds what is hidden for a screen reader inside it, which would widen the page otherwise. */
   position: relative;
   overflow-x: auto;
+}
+/* The last row, coloured under the pointer, ends where the card's rounded corners do. */
+.card > .table-wrap:last-child {
+  border-radius: 0 0 calc(var(--radius-card) - 1px) calc(var(--radius-card) - 1px);
 }
 .tbl {
   width: 100%;
@@ -643,6 +670,10 @@
 }
 .tbl tbody tr:hover td {
   background: var(--hover-wash);
+}
+/* A switch's few words stay on one line; the table scrolls sideways before they break. */
+.tbl .switch {
+  white-space: nowrap;
 }
 .tbl .name {
   display: flex;

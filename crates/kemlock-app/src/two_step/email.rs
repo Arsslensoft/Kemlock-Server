@@ -276,6 +276,37 @@ where
     }
 }
 
+/// Moves the address of mailed codes along with the account's own, once the new one is confirmed.
+/// Someone who changes address because the old mailbox is gone could not sign in otherwise. An
+/// address that was set to another mailbox than the account's stays.
+pub async fn email_follows<F: TwoFactorRepo, S: SecretSeal>(
+    two_factor: &F,
+    seal: &S,
+    user: UserId,
+    from: &Email,
+    to: &Email,
+) -> Result<(), AppError> {
+    two_factor
+        .update_method(user, TwoFactorMethod::Email, move |row| {
+            let Some(row) = row else {
+                return Ok::<_, AppError>((TwoFactorWrite::Keep, ()));
+            };
+            let mut data = open_email(seal, user, &row)?;
+            if Email::parse(&data.email).ok().as_ref() != Some(from) {
+                return Ok((TwoFactorWrite::Keep, ()));
+            }
+            // A code on its way to the old mailbox is no longer good.
+            data.reset_token();
+            to.as_str().clone_into(&mut data.email);
+            let row = TwoFactor {
+                sealed_secret: sealed_row(seal, PURPOSE_EMAIL, user, &data),
+                ..row
+            };
+            Ok((TwoFactorWrite::Put(row), ()))
+        })
+        .await
+}
+
 /// What an account's email row holds.
 fn open_email<S: SecretSeal>(
     seal: &S,

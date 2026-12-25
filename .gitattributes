@@ -7,6 +7,7 @@
 # Fixtures other apps and versions wrote, which the tests compare byte
 # for byte: never convert them.
 **/fixtures/** -text
+*.der binary
 
 # Binary files as they are.
 *.png binary

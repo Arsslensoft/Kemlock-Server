@@ -238,6 +238,15 @@ describe('SecurityView', () => {
     await vi.waitFor(() => expect(props.onConfirmTotp).toHaveBeenCalledWith('123456'));
   });
 
+  it('goes to the box that comes first, and gives up without turning anything on', async () => {
+    const enrol = { secret: 'KQ7M4XZPABCD', uri: 'otpauth://totp/Kemlock:sam?secret=KQ7M4XZPABCD' }; // gitleaks:allow (a made-up test secret)
+    const props = security({ methods: ['email'], totp: { open: true, enrol } });
+    expect(screen.getByLabelText('Code from your authenticator app')).not.toHaveFocus();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(props.onCancelTotp).toHaveBeenCalled();
+    expect(props.onConfirmTotp).not.toHaveBeenCalled();
+  });
+
   it('asks for a proof before an app is added beside another second step', async () => {
     const enrol = { secret: 'KQ7M4XZPABCD', uri: 'otpauth://totp/Kemlock:sam?secret=KQ7M4XZPABCD' };
     const props = security({ methods: ['email'], totp: { open: true, enrol } });
@@ -495,7 +504,8 @@ describe('EmergencyCard', () => {
         },
       },
     );
-    expect(screen.getByLabelText("Fingerprint of jordan@example.co's keys")).toHaveTextContent('11111 22222');
+    // The page leaves out the group it asks for.
+    expect(screen.getByLabelText("Fingerprint of jordan@example.co's keys")).toHaveTextContent(/^11111 22222 .* 11111 \?{5}$/);
     // Not pressed blindly: the last group has to be typed first.
     const user = userEvent.setup();
     expect(screen.getByRole('button', { name: 'It matches' })).toBeDisabled();

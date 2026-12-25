@@ -16,7 +16,6 @@ use kemlock_app::notices::{
     SignupVerifyNotice, TwoStepChangedNotice, TwoStepCodeNotice, TwoStepRecoveredNotice,
 };
 use kemlock_domain::DeviceKind;
-use kemlock_domain::unlock::EmergencyKind;
 use time::macros::format_description;
 use time::{OffsetDateTime, UtcOffset};
 
@@ -190,58 +189,82 @@ fn new_device(notice: &NewDeviceNotice, brand: &Branding) -> Rendered {
 }
 
 /// Only viewing is offered. A grant made as a takeover reads the vault and changes nothing, so it
-/// is named as what it does.
-fn access_label(kind: EmergencyKind) -> &'static str {
-    match kind {
-        EmergencyKind::View | EmergencyKind::Takeover => "view access",
-    }
-}
-
+/// is named as what it does. Each mail names the other person: someone may have several contacts.
 fn emergency(notice: &EmergencyNotice, brand: &Branding) -> Rendered {
-    let access = access_label(notice.kind);
+    let app = brand.app_name.as_str();
     let days = notice.wait_days;
     let span = if days == 1 {
         "1 day".to_owned()
     } else {
         format!("{days} days")
     };
+    let owner = notice
+        .grantor
+        .as_ref()
+        .map(|email| plain(email.as_str()))
+        .filter(|s| !s.is_empty());
+    let who = owner.as_deref().unwrap_or("Someone");
+    let contact = plain(notice.contact.as_str());
+    let to_contact = notice.to == notice.contact;
     let (subject, lead) = match notice.event {
         EmergencyEvent::Invited => (
             "You were named an emergency contact",
             format!(
-                "Someone named you as an emergency contact for their vault, with {access} after \
-                 a waiting time of {span}. Open {} to accept or decline.",
-                brand.app_name
+                "{who} named you as an emergency contact for their vault, with view access after \
+                 a waiting time of {span}. Open {app} to accept or decline."
             ),
         ),
         EmergencyEvent::Accepted => (
             "An emergency contact accepted",
-            "A person you named as an emergency contact accepted. They are not trusted until \
-             you confirm their key fingerprint in the app."
-                .to_owned(),
+            format!(
+                "{contact} accepted to be your emergency contact. They are not trusted until \
+                 you confirm their key fingerprint in {app}."
+            ),
         ),
         EmergencyEvent::Confirmed => (
             "You are now an emergency contact",
             format!(
-                "You were confirmed as an emergency contact, with {access}. You can ask for \
-                 access from the app; the owner then has {span} to refuse."
+                "{who} confirmed you as their emergency contact, with view access. You can ask \
+                 for access in {app}; they then have {span} to refuse."
             ),
         ),
         EmergencyEvent::RecoveryInitiated => (
             "Emergency access was requested",
             format!(
-                "Your emergency contact asked for {access} to your vault. It is granted in \
-                 {span} unless you refuse. If this isn't right, open the app and reject \
+                "Your emergency contact {contact} asked for view access to your vault. It is \
+                 granted in {span} unless you refuse. If this isn't right, open {app} and refuse \
                  the request now."
+            ),
+        ),
+        EmergencyEvent::Approved if to_contact => (
+            "Emergency access was granted",
+            format!(
+                "The waiting time is over and you now have view access to the vault of {}. Open \
+                 Account security in {app} to read it.",
+                owner.as_deref().unwrap_or("the person who named you")
             ),
         ),
         EmergencyEvent::Approved => (
             "Emergency access was granted",
-            format!("The waiting time of {span} is over and {access} is granted."),
+            format!(
+                "The waiting time is over and your emergency contact {contact} now has view \
+                 access to your vault."
+            ),
+        ),
+        EmergencyEvent::ApprovedEarly => (
+            "Emergency access was granted",
+            format!(
+                "{} approved your request, and you now have view access to their vault. Open \
+                 Account security in {app} to read it.",
+                owner.as_deref().unwrap_or("The owner")
+            ),
         ),
         EmergencyEvent::Rejected => (
             "Emergency access was refused",
-            "The owner refused your request for emergency access.".to_owned(),
+            format!(
+                "{} refused your request for emergency access.",
+                owner.as_deref().unwrap_or("The owner")
+            ),
         ),
     };
     let body = Body::new(&[&lead]);
@@ -651,7 +674,7 @@ pub fn render(notice: &Notice, brand: &Branding) -> Rendered {
 mod tests {
     use super::*;
     use kemlock_domain::Email;
-    use kemlock_domain::unlock::GrantId;
+    use kemlock_domain::unlock::{EmergencyKind, GrantId};
     use time::macros::datetime;
 
     fn brand() -> Branding {
@@ -684,6 +707,8 @@ mod tests {
     fn emergency_notice(event: EmergencyEvent, kind: EmergencyKind) -> Notice {
         Notice::Emergency(EmergencyNotice {
             to: email(),
+            grantor: Some(email()),
+            contact: Email::parse("robin@example.co").expect("email"),
             grant: GrantId::random(),
             event,
             kind,
@@ -766,7 +791,6 @@ mod tests {
             EmergencyEvent::Invited,
             EmergencyEvent::Confirmed,
             EmergencyEvent::RecoveryInitiated,
-            EmergencyEvent::Approved,
         ] {
             let Notice::Emergency(mut notice) = emergency_notice(event, EmergencyKind::View) else {
                 unreachable!("an emergency notice");
@@ -786,6 +810,46 @@ mod tests {
         );
         assert!(r.text.contains("view access"));
         assert!(!r.text.contains("takeover"));
+    }
+
+    #[test]
+    fn an_emergency_mail_names_the_other_person_and_what_happened() {
+        let text = |to: &str, event, grantor: Option<&str>| {
+            let mail = render(
+                &Notice::Emergency(EmergencyNotice {
+                    to: Email::parse(to).expect("email"),
+                    grantor: grantor.map(|g| Email::parse(g).expect("email")),
+                    contact: Email::parse("robin@example.co").expect("email"),
+                    grant: GrantId::random(),
+                    event,
+                    kind: EmergencyKind::View,
+                    wait_days: 1,
+                }),
+                &Branding::new("https://vault.example"),
+            );
+            mail.text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let sam = Some("sam@example.co");
+        assert!(
+            text("robin@example.co", EmergencyEvent::Invited, sam)
+                .contains("sam@example.co named you as an emergency contact")
+        );
+        let asked = text("sam@example.co", EmergencyEvent::RecoveryInitiated, sam);
+        assert!(asked.contains("Your emergency contact robin@example.co asked for view access"));
+        assert!(asked.contains("granted in 1 day unless you refuse"));
+        // The end of the wait is said only where it ended.
+        let early = text("robin@example.co", EmergencyEvent::ApprovedEarly, sam);
+        assert!(early.contains("sam@example.co approved your request"));
+        assert!(!early.contains("waiting time"));
+        let due = text("robin@example.co", EmergencyEvent::Approved, sam);
+        assert!(due.contains("you now have view access to the vault of sam@example.co"));
+        let owner = text("sam@example.co", EmergencyEvent::Approved, sam);
+        assert!(owner.contains("your emergency contact robin@example.co now has view access"));
+        // An account that couldn't be read is not named.
+        assert!(
+            text("robin@example.co", EmergencyEvent::Rejected, None)
+                .contains("The owner refused your request")
+        );
     }
 
     #[test]

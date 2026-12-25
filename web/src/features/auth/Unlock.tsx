@@ -66,7 +66,7 @@ export default function Unlock() {
   const t = useT();
   const router = useRouter();
   const navigate = useNavigate();
-  const { next } = route.useSearch();
+  const { next, kit } = route.useSearch();
   const state = useSessionState(session);
   const email = state.email ?? '';
   // The kit opens one account's vault: wait until the session knows which, never ask with ''.
@@ -87,7 +87,7 @@ export default function Unlock() {
   const [step, setStep] = useState<'password' | 'code'>('password');
   const [methods, setMethods] = useState<string[]>([]);
   const [needsSecretKey, setNeedsSecretKey] = useState(false);
-  const [useKit, setUseKit] = useState(false);
+  const [useKit, setUseKit] = useState(kit === true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ReturnType<typeof describeSignInError>>();
   // What the tab already knows, so the form of a password that does not exist is never shown first.
@@ -146,6 +146,7 @@ export default function Unlock() {
       {useKit && kitUser ? (
         <RecoveryKitUnlock
           accountId={kitUser}
+          hasPassword={!noPassword}
           onBack={() => setUseKit(false)}
           onUnlocked={() => {
             const target = safeNext(next);
@@ -190,7 +191,9 @@ export default function Unlock() {
           hint={t('unlock.approveHint')}
           onPress={() => void navigate({ to: '/sign-in/device', search: { email, next } })}
         />
-        <Way icon="key" title={t('unlock.kit')} hint={t('unlock.kitHint')} onPress={kitUser ? () => setUseKit(true) : undefined} />
+        {useKit && kitUser ? null : (
+          <Way icon="key" title={t('unlock.kit')} hint={t('unlock.kitHint')} onPress={kitUser ? () => setUseKit(true) : undefined} />
+        )}
       </div>
       <p className="hint">
         <Link

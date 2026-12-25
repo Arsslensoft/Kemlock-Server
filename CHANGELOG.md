@@ -16,9 +16,19 @@ merged changes by their commit titles. This file keeps the summary that people r
   as the phone app and the browser extension do: a login added on the phone shows within a second or
   so, not at the next read half a minute later. Behind a proxy that lets no WebSocket through, the
   read every 30 seconds goes on as before.
+- **A warning when your vault has only one way in.** An account made by single sign-on has no master
+  password, so only its signed-in devices can open its vault. The web vault now says so until there
+  is a Recovery Kit or a passkey that opens the vault.
+
+- **An admin can copy a vault to another server at any time**, change which servers copy it, or stop
+  copying it, on the Federation page. It could only be done while pairing.
 
 ### Changed
 
+- **Single sign-on and passkeys work from the Klavidor browser extension with nothing to set.** The
+  server knows the ids of the extension in the Chrome Web Store and on Firefox Add-ons.
+  `KEMLOCK_BROWSER_EXTENSION_IDS` is only for an extension of another id: it replaces the list, and
+  `none` empties it. Servers that set it keep what they set.
 - **There is no default push relay any more.** The old default, `push.kemlock.app`, was never
   registered. The Push card shows a relay only when you set `KEMLOCK_PUSH_RELAY_URL` to one of your
   own, and a server registered with the old default forgets that registration.
@@ -31,6 +41,29 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 - A new request to be someone's emergency contact shows on Account security as soon as the page
   opens, and its mail no longer says "1 days".
+- After a change of address, codes mailed for two-step login go to the new address when they went to
+  the account's old one. Someone who had lost the old mailbox could not sign in.
+- Setting up an authenticator app shows the whole key to type (it was cut after four of its eight
+  groups), and then reminds you to keep your recovery code. A pasted recovery code shows whole too.
+- The mails about emergency access name the other person, and no longer say the waiting time is over
+  when the owner approved before it was.
+- Confirming a person's key now takes a real comparison: the page leaves out the last group of digits
+  and asks for it, where it used to show the answer beside the question.
+- After single sign-on on a new browser you can open your vault with your Recovery Kit at once. The
+  page offered only another device.
+- Single sign-on works with a provider whose certificate comes from a private authority that the
+  server's machine trusts (`SSL_CERT_FILE` in a container). It accepted only public ones.
+- **Two paired servers copy vaults when their certificates come from a private authority.** They paired
+  and then never connected again: the lasting connection trusted only public authorities.
+- The first changes after another server accepts a vault reach it within a minute; it took up to five.
+- "Where your vault is stored" no longer warns of changes waiting for a server that is up: they are on
+  their way.
+- After pairing, the server that showed the code asks plainly whether it may connect to the other one
+  when that is on a private network. It said "offline", and the approval was hidden under a sentence
+  about a changed identity key.
+- Pairing says when a code is wrong or used, or when the other server can't be reached. Several
+  buttons of the Federation page no longer report an error after doing what was asked.
+- Account security no longer says that an account without a master password signs in with one.
 - The web vault no longer logs a blocked script in the browser's console at every load.
 - **Single sign-on works from the Firefox extension.** Firefox never opened the provider's page, and the
   extension said the sign-in was cancelled. Nothing to set or update in the extension.

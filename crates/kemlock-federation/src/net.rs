@@ -199,8 +199,9 @@ impl std::fmt::Debug for WsTransport {
 }
 
 fn tls() -> Result<TlsConnector> {
+    // The authorities the machine trusts, as the HTTP calls do: a home lab may have its own.
     let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
     // The provider is named, not left to the process default, so a binary that links more than one
     // rustls provider still works.
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(

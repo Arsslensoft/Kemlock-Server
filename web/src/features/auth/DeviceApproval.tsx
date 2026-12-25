@@ -1,7 +1,8 @@
-import { Link, getRouteApi, useRouter } from '@tanstack/react-router';
+import { Link, getRouteApi, useNavigate, useRouter } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createNewDeviceApi } from '@/api/devices';
 import { api, session } from '@/app/services';
+import { useSessionState } from '@/app/session';
 import { vaultCrypto } from '@/crypto-port';
 import { type MessageId, useT } from '@/i18n';
 import { type Described, describeError } from '@/lib/errors';
@@ -10,6 +11,7 @@ import { TextInput } from '@/features/account/controls';
 import { AuthPage } from '@/ui/AuthPage';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
+import { Way } from './Unlock';
 import { afterSignIn } from './afterSignIn';
 import {
   ApprovalRefused,
@@ -113,6 +115,7 @@ export function DeviceApprovalView({
   onCancel,
   onRetry,
   onCompare,
+  onKit,
   next,
 }: {
   email: string;
@@ -122,6 +125,8 @@ export function DeviceApprovalView({
   onRetry: () => void;
   /** The person's answer to the fingerprint comparison: `true` when the two were the same. */
   onCompare?: ((matches: boolean) => void) | undefined;
+  /** Opens the vault with a Recovery Kit instead; given once the person is signed in, vault shut. */
+  onKit?: (() => void) | undefined;
   /** The page the person was headed for, kept when they go back to sign in. */
   next?: string | undefined;
 }) {
@@ -186,6 +191,12 @@ export function DeviceApprovalView({
           {t(progress.step === 'requesting' ? 'deviceApproval.requesting' : 'deviceApproval.signingIn')}
         </p>
       )}
+      {onKit && (ended || progress.step === 'waiting') ? (
+        <div className="stack">
+          <h2 className="hint">{t('unlock.other')}</h2>
+          <Way icon="key" title={t('unlock.kit')} hint={t('unlock.kitHint')} onPress={onKit} />
+        </div>
+      ) : null}
     </AuthPage>
   );
 }
@@ -203,6 +214,9 @@ const realDeps: ScreenDeps = {
 
 export default function DeviceApproval({ deps = realDeps }: { deps?: ScreenDeps }) {
   const router = useRouter();
+  const navigate = useNavigate();
+  // Single sign-on, or a passkey that opens nothing, has already said who this is: a kit will do.
+  const signedIn = useSessionState(session).status === 'locked';
   const { email = '', next } = route.useSearch();
   const [progress, setProgress] = useState<ApprovalProgress>({ step: 'requesting' });
   const [ended, setEnded] = useState<Ended | undefined>();
@@ -253,6 +267,7 @@ export default function DeviceApproval({ deps = realDeps }: { deps?: ScreenDeps 
       onCancel={cancel}
       onRetry={() => setAttempt((n) => n + 1)}
       onCompare={compare}
+      onKit={signedIn ? () => void navigate({ to: '/unlock', search: { next, kit: true } }) : undefined}
       next={next}
     />
   );

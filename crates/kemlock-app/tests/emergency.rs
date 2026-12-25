@@ -146,6 +146,23 @@ async fn each_step_tells_the_other_party() {
             (GRANTOR.to_owned(), EmergencyEvent::Approved),
         ]
     );
+    // Each one names both people, for the mail to say who the other is.
+    assert!(s.notices.emergency().iter().all(|n| {
+        n.contact.as_str() == CONTACT && n.grantor.as_ref().is_some_and(|g| g.as_str() == GRANTOR)
+    }));
+}
+
+#[tokio::test]
+async fn an_approval_before_the_wait_is_over_says_so() {
+    let s = scene().await;
+    let access = emergency_access(&s.world, &s.notices);
+    let grant = s.confirmed(EmergencyKind::View, 3).await;
+    access.initiate(&s.kim, grant.id).await.expect("asks");
+    access.approve(&s.sam, grant.id).await.expect("approves");
+
+    let last = s.notices.emergency().pop().expect("a notice");
+    assert_eq!(last.to.as_str(), CONTACT);
+    assert_eq!(last.event, EmergencyEvent::ApprovedEarly);
 }
 
 #[tokio::test]

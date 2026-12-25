@@ -89,7 +89,8 @@ pub struct Config {
     pub ip_header_ignored: Option<String>,
     /// `KEMLOCK_BROWSER_EXTENSION_IDS`: the ids of the Klavidor browser extensions whose redirect
     /// addresses (`https://<id>.chromiumapp.org/`, `https://<hash>.extensions.allizom.org/`) a
-    /// `KemlockBrowser` device may use for SSO, lower case. Default empty: none may.
+    /// `KemlockBrowser` device may use for SSO, lower case. Default: the published extension's
+    /// (`PUBLISHED_EXTENSIONS`). `none` allows none.
     pub browser_extension_ids: Vec<String>,
     /// `KEMLOCK_SOURCE_URL`: where the Corresponding Source of the code this server runs can be
     /// had, when it isn't the project's own (AGPL-3.0 section 13). `None` offers the project's
@@ -194,6 +195,14 @@ fn parse_proxies<'a>(items: impl IntoIterator<Item = &'a str>) -> Result<Vec<Pro
         })
         .collect()
 }
+
+/// The Klavidor browser extension as we publish it: its id in the Chrome Web Store (which Edge and
+/// Opera keep when it is installed from there), and the hash Firefox makes of its add-on id. Only
+/// that extension can read what is sent to its address, on every computer the same.
+const PUBLISHED_EXTENSIONS: [&str; 2] = [
+    "eieocdgmhbhleacehkcaabheebbppfke",
+    "830286ceedcd7c05f6a7bdb1d964658b3a4b882c",
+];
 
 /// `KEMLOCK_BROWSER_EXTENSION_IDS`: extension ids, each 1 to 64 letters and digits (a Chrome id is 32
 /// letters, a Firefox hash 40 hex digits), so a dot, a slash or a scheme can't widen what they
@@ -436,14 +445,14 @@ impl Config {
         } else {
             None
         };
-        let browser_extension_ids = match lookup(env, "KEMLOCK_BROWSER_EXTENSION_IDS") {
-            Some(value) => parse_extension_ids(value.split(','))?,
-            None => parse_extension_ids(
-                file.browser_extension_ids
-                    .iter()
-                    .flatten()
-                    .map(String::as_str),
-            )?,
+        let browser_extension_ids = match (
+            lookup(env, "KEMLOCK_BROWSER_EXTENSION_IDS"),
+            &file.browser_extension_ids,
+        ) {
+            (Some(value), _) if value.trim().eq_ignore_ascii_case("none") => Vec::new(),
+            (Some(value), _) => parse_extension_ids(value.split(','))?,
+            (None, Some(ids)) => parse_extension_ids(ids.iter().map(String::as_str))?,
+            (None, None) => parse_extension_ids(PUBLISHED_EXTENSIONS)?,
         };
         let source_url = lookup(env, "KEMLOCK_SOURCE_URL")
             .or(file.source_url.filter(|v| !v.trim().is_empty()))
@@ -712,19 +721,28 @@ mod tests {
     }
 
     #[test]
-    fn no_browser_extension_is_allowed_by_default() {
-        assert!(
-            config(&[], None)
-                .expect("valid")
-                .browser_extension_ids
-                .is_empty()
-        );
-        assert!(
-            config(&[("KEMLOCK_BROWSER_EXTENSION_IDS", "  ")], None)
-                .expect("valid")
-                .browser_extension_ids
-                .is_empty()
-        );
+    fn the_published_browser_extension_is_allowed_by_default() {
+        for env in [&[][..], &[("KEMLOCK_BROWSER_EXTENSION_IDS", "  ")][..]] {
+            assert_eq!(
+                config(env, None).expect("valid").browser_extension_ids,
+                PUBLISHED_EXTENSIONS
+            );
+        }
+    }
+
+    #[test]
+    fn every_browser_extension_can_be_turned_off() {
+        for (env, file) in [
+            (&[("KEMLOCK_BROWSER_EXTENSION_IDS", "none")][..], None),
+            (&[][..], Some("browser_extension_ids = []\n")),
+        ] {
+            assert!(
+                config(env, file)
+                    .expect("valid")
+                    .browser_extension_ids
+                    .is_empty()
+            );
+        }
     }
 
     #[test]

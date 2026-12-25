@@ -41,6 +41,26 @@ describe('DeviceApprovalView', () => {
     expect(onCancel).toHaveBeenCalledOnce();
   });
 
+  it('offers the Recovery Kit to someone who is signed in, and to nobody else', async () => {
+    const onKit = vi.fn();
+    const view = (kit?: () => void) => (
+      <DeviceApprovalView
+        email="sam@example.co"
+        progress={{ step: 'waiting', phrase: 'abacus lemon river stone paper', expiresAt: '2026-11-25T10:05:00Z' }}
+        ended={{ status: 'expired' }}
+        onCancel={noop}
+        onRetry={noop}
+        onKit={kit}
+      />
+    );
+    const { unmount } = renderWithIntl(view(onKit));
+    await userEvent.setup().click(screen.getByRole('button', { name: /Recovery Kit/ }));
+    expect(onKit).toHaveBeenCalledOnce();
+    unmount();
+    renderWithIntl(view());
+    expect(screen.queryByRole('button', { name: /Recovery Kit/ })).not.toBeInTheDocument();
+  });
+
   it('hides four groups of the fingerprint and opens only once all are typed as shown elsewhere', async () => {
     const onCompare = vi.fn();
     const groups = ['11111', '22222', '33333', '44444', '55555', '66666', '77777', '88888', '99999', '00000', '12345', '67890'];

@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useState } from 'react';
-import { type AddressChange, type FedVault, type FederationOverview, type KeyRotation, type Peer, type PeerState, isCopyFromAnotherServer } from '@/api/admin';
+import { type AddressChange, type FedVault, type FederationOverview, type KeyRotation, type Peer, type PeerState, type ShareableVault, isCopyFromAnotherServer } from '@/api/admin';
 import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import { readEvery } from '../../app/readEvery';
 import { admin } from './client';
+import { CopiesDialog } from './Copies';
 import { clock, dateTime, bytes, relative, shortId, span } from './format';
 import { type LabelsOf, KeyBadge } from './keys';
 import { type AdminNav, useAdminNav } from './nav';
@@ -117,6 +118,10 @@ export interface FederationViewProps {
   onClearContest?: (peer: Peer) => void;
   /** Unpairs a contested peer, to pair it again with a new code. */
   onUnpair?: (peer: Peer) => void;
+  /** The vaults homed here that no other server holds yet. */
+  shareable?: ShareableVault[] | undefined;
+  /** Sets which servers copy a vault, in the order apps turn to them; none makes it local again. */
+  onSetCopies?: (owner: string, replicas: string[]) => void;
   labelsOf?: LabelsOf;
   busy?: boolean;
   error?: unknown;
@@ -144,6 +149,8 @@ export function FederationView({
   onAcceptRehome,
   onClearContest,
   onUnpair,
+  shareable,
+  onSetCopies,
   labelsOf,
   busy,
   error,
@@ -155,6 +162,8 @@ export function FederationView({
   const [down, setDown] = useState(false);
   // The contested peer whose Unpair was pressed, until the dialog is answered.
   const [unpairing, setUnpairing] = useState<Peer | null>(null);
+  // The vault whose copies are being chosen, or "new" for one no other server holds yet.
+  const [copying, setCopying] = useState<FedVault | 'new' | null>(null);
   const nameOf = (id: string) => (id === self.serverId ? self.name : (peers.find((p) => p.serverId === id)?.name ?? id.slice(0, 8)));
   const stateOf = (id: string): PeerState =>
     id === self.serverId ? self.state : (peers.find((p) => p.serverId === id)?.state ?? 'online');
@@ -168,7 +177,14 @@ export function FederationView({
     const order = terms.replicas.join() === vault.replicas.join() ? null : terms.replicas;
     return { home: terms.home === vault.homeId ? null : terms.home, adds, removes, order };
   };
-  const offline = peers.filter((p) => p.state === 'offline');
+  // The server that showed the code never had the other one's address typed in: when it is on a
+  // private network it waits here for the admin, and until then the other server can't be called.
+  const firstCall = (change: AddressChange) =>
+    change.addresses.length === 1 && peers.some((p) => p.serverId === change.peerId && p.address === change.addresses[0]);
+  const toAllow = (addressChanges ?? []).filter(firstCall);
+  const moved = (addressChanges ?? []).filter((change) => !firstCall(change));
+  const waits = (peer: Peer) => peer.state === 'offline' && toAllow.some((change) => change.peerId === peer.serverId);
+  const offline = peers.filter((p) => p.state === 'offline' && !waits(p));
   const promoted = vaults.find((v) => v.id === promoting);
 
   return (
@@ -184,14 +200,33 @@ export function FederationView({
       />
       {error ? <ErrorNotice error={error} /> : null}
 
+      {toAllow.map((change) => (
+        <div className="adm-banner" role="status" key={change.peerId}>
+          <p>
+            <b>{t('admin.fed.allow', { name: nameOf(change.peerId), address: change.addresses[0] ?? '' })}</b>{' '}
+            {t('admin.fed.allowBody')}
+          </p>
+          {onApproveAddresses ? (
+            <Button
+              size="small"
+              variant="primary"
+              isDisabled={busy}
+              aria-label={t('admin.fed.allow.of', { name: nameOf(change.peerId) })}
+              onPress={() => onApproveAddresses(change)}
+            >
+              {t('admin.fed.allow.button')}
+            </Button>
+          ) : null}
+        </div>
+      ))}
+
       {offline.map((peer) => (
         <div className="adm-banner" role="status" key={peer.serverId}>
           <p>
             <b>
               {t('admin.fed.offline', {
                 name: peer.name,
-                for: span(Math.max(0, Math.round((now ?? Date.now() / 1000) - (peer.offlineSince ?? 0)))),
-                since: peer.offlineSince === null ? '' : clock(peer.offlineSince),
+                since: peer.offlineSince === null ? '' : dateTime(peer.offlineSince),
               })}
             </b>{' '}
             {t('admin.fed.offlineBody', { name: peer.name })}
@@ -270,7 +305,11 @@ export function FederationView({
                     </div>
                   </td>
                   <td>
-                    <span className={stateTag(peer.state)}>{t(STATE[peer.state])}</span>
+                    {waits(peer) ? (
+                      <span className="tag warn">{t('admin.fed.state.allow')}</span>
+                    ) : (
+                      <span className={stateTag(peer.state)}>{t(STATE[peer.state])}</span>
+                    )}
                     <div className="adm-cell-sub">
                       {peer.lastSeen === null
                         ? t('admin.fed.lastSeen.never')
@@ -379,6 +418,11 @@ export function FederationView({
       <section className="card" aria-labelledby="h-vaults">
         <div className="adm-head">
           <h2 id="h-vaults">{t('admin.fed.vaults')}</h2>
+          {onSetCopies && peers.length > 0 ? (
+            <Button size="small" isDisabled={busy} onPress={() => setCopying('new')}>
+              {t('admin.fed.copies.add')}
+            </Button>
+          ) : null}
         </div>
         <p className="hint adm-pad">{t('admin.fed.vaultsHint')}</p>
         {/* It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1). */}
@@ -490,6 +534,16 @@ export function FederationView({
                             ) : null}
                           </Fragment>
                         ))}
+                        {homeHere && onSetCopies ? (
+                          <Button
+                            size="small"
+                            isDisabled={busy}
+                            aria-label={t('admin.fed.copies.change.of', { name })}
+                            onPress={() => setCopying(vault)}
+                          >
+                            {t('admin.fed.copies.change')}
+                          </Button>
+                        ) : null}
                         {/* A request to change the set of a vault held here doesn't take promoting away. */}
                         {vault.federated && !homeHere && !vault.request?.newVault ? (
                           <Button
@@ -700,14 +754,14 @@ export function FederationView({
         </section>
       ) : null}
 
-      {addressChanges && addressChanges.length > 0 ? (
+      {moved.length > 0 ? (
         <section className="card" aria-labelledby="h-addresses">
           <div className="adm-head">
             <h2 id="h-addresses">{t('admin.fed.addresses.title')}</h2>
           </div>
           <p className="hint adm-pad">{t('admin.fed.addresses.hint')}</p>
           <ul className="adm-list">
-            {addressChanges.map((change) => (
+            {moved.map((change) => (
               <li key={change.peerId}>
                 <div>
                   <b>{nameOf(change.peerId)}</b>
@@ -779,6 +833,19 @@ export function FederationView({
           </div>
         </section>
       </div>
+      {copying !== null && onSetCopies ? (
+        <CopiesDialog
+          vault={copying === 'new' ? null : copying}
+          shareable={shareable}
+          peers={peers}
+          onClose={() => setCopying(null)}
+          onSave={(owner, replicas) => {
+            onSetCopies(owner, replicas);
+            setCopying(null);
+          }}
+        />
+      ) : null}
+
       <ConfirmDialog
         isOpen={unpairing !== null}
         onOpenChange={(open) => {
@@ -896,12 +963,24 @@ export default function Federation() {
       guard((grant) => admin.refuseDemotion(v.vault.id, grant, v.newHomeId)),
     onSuccess: refresh,
   });
+  const shareable = useQuery({
+    queryKey: ['admin', 'federation', 'shareable'],
+    queryFn: () => admin.shareable(),
+    enabled: (overview.data?.peers.length ?? 0) > 0,
+  });
+  const copies = useMutation({
+    mutationFn: (v: { owner: string; replicas: string[] }) =>
+      guard((grant) => admin.setVaultPolicy(v.owner, v.replicas.length > 0 ? 'federated' : 'local', v.replicas, grant)),
+    onSuccess: refresh,
+  });
   if (overview.isPending) return <Loading />;
   if (!overview.data) return <LoadFailed title="admin.federation" error={overview.error} retrying={overview.isFetching} onRetry={() => void overview.refetch()} />;
   return (
     <>
       <FederationView
         overview={overview.data}
+        // "Last seen" is told as of the last answer, so it moves on though nothing else changed.
+        now={overview.dataUpdatedAt / 1000}
         onNavigate={navigate}
         onSetLogs={(peer, send, pull) => logs.mutate({ peer, send, pull })}
         onCheckKeys={() => check.mutate()}
@@ -921,6 +1000,8 @@ export default function Federation() {
         onRefuseAddresses={(change) => refuseAddresses.mutate(change)}
         onClearContest={(peer) => clearContest.mutate(peer)}
         onUnpair={(peer) => unpair.mutate(peer)}
+        shareable={shareable.data}
+        onSetCopies={(owner, replicas) => copies.mutate({ owner, replicas })}
         busy={
           logs.isPending ||
           check.isPending ||
@@ -935,7 +1016,8 @@ export default function Federation() {
           approveAddresses.isPending ||
           refuseAddresses.isPending ||
           clearContest.isPending ||
-          unpair.isPending
+          unpair.isPending ||
+          copies.isPending
         }
         error={
           logs.error ??
@@ -952,7 +1034,8 @@ export default function Federation() {
           approveAddresses.error ??
           refuseAddresses.error ??
           clearContest.error ??
-          unpair.error
+          unpair.error ??
+          copies.error
         }
       />
       {dialog}

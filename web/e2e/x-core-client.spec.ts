@@ -216,10 +216,18 @@ async function openSpace(page: Page, button: string | RegExp = `Open ${SPACE}`):
   await expect(page.getByRole('button', { name: 'All spaces' })).toBeVisible();
 }
 
-/** Types the last group of the fingerprint on show, as someone who compared it would. */
-async function matchFingerprint(page: Page): Promise<void> {
-  const shown = (await page.locator('.confirm-panel .fp').innerText()).trim().split(/\s+/);
-  await page.getByLabel("Type the last group of digits as the other person's app shows it").fill(shown.at(-1) ?? '');
+/** The numbers of a person's own key, as their Devices page shows them. */
+async function ownFingerprint(page: Page): Promise<string[]> {
+  await chooseFromAccountMenu(page, 'Devices & apps');
+  const groups = page.getByRole('region', { name: "Your account's key fingerprint" }).locator('.fp-digits');
+  await expect(groups).toHaveCount(12);
+  return groups.allTextContents();
+}
+
+/** Compares the fingerprint on show with the other person's own, and types the group left out. */
+async function matchFingerprint(page: Page, theirs: string[]): Promise<void> {
+  await expect(page.locator('.confirm-panel .fp')).toHaveText([...theirs.slice(0, -1), '?????'].join(' '));
+  await page.getByLabel('Type the last group of digits, which only their app shows').fill(theirs.at(-1) ?? '');
   await page.getByRole('button', { name: 'It matches' }).click();
 }
 
@@ -452,8 +460,10 @@ test('the web vault and kemlock-core read and write the same vault and space', a
       await expect(page.getByRole('row', { name: new RegExp(MEMBER.name) })).toBeVisible({ timeout: 60_000 });
 
       // First contact: the member compares the owner who invited them, then accepts.
+      const ownersKey = await ownFingerprint(page);
+      const membersKey = await ownFingerprint(member);
       await openSpace(member, /^Open /);
-      await matchFingerprint(member);
+      await matchFingerprint(member, ownersKey);
       await member.getByRole('button', { name: 'Accept the invitation' }).click();
       await expect(member.getByText('Needs confirming')).toBeVisible({ timeout: 60_000 });
 
@@ -463,7 +473,7 @@ test('the web vault and kemlock-core read and write the same vault and space', a
         await expect(confirm).toBeVisible({ timeout: 5_000 });
       }).toPass({ timeout: 90_000 });
       await confirm.click();
-      await matchFingerprint(page);
+      await matchFingerprint(page, membersKey);
       await expect(confirm).toHaveCount(0, { timeout: 60_000 });
 
       const written = {

@@ -8,10 +8,9 @@
 //!
 //! So an address has a [`Trust`]:
 //!
-//! - [`Trust::Admin`]: the admin of this server typed it when pairing, or it was in the peer's
-//!   descriptor when the admin confirmed the pairing, or the admin approved it later. It may be
-//!   `http` and may name a private network (a home lab, a LAN).
-//! - [`Trust::Descriptor`]: it came in a descriptor refreshed since. It must be `https`, and its
+//! - [`Trust::Admin`]: the admin of this server typed it when pairing, or approved it later. It may
+//!   be `http` and may name a private network (a home lab, a LAN).
+//! - [`Trust::Descriptor`]: the peer's descriptor lists it, at pairing or since. It must be `https`, and its
 //!   name must resolve to public addresses only ([`is_public_ip`]); the connection then goes to
 //!   exactly the addresses that were checked, so a second lookup can't answer differently.
 //!

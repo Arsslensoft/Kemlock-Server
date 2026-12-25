@@ -96,10 +96,13 @@ function problemMessage(problem: KitProblem): Described {
 /** The unlock screen's way in with 2 of the 3 pieces of a Recovery Kit. */
 export function RecoveryKitUnlock({
   accountId,
+  hasPassword = true,
   onUnlocked,
   onBack,
 }: {
   accountId: string;
+  /** False for an account with no master password, which has none to go back to. */
+  hasPassword?: boolean;
   onUnlocked: () => void;
   onBack: () => void;
 }) {
@@ -221,7 +224,7 @@ export function RecoveryKitUnlock({
           <Button type="submit" variant="primary" isDisabled={!ready || pending}>
             {t('unlock.kit.submit')}
           </Button>
-          <Button onPress={onBack}>{t('unlock.kit.back')}</Button>
+          <Button onPress={onBack}>{t(hasPassword ? 'unlock.kit.back' : 'action.back')}</Button>
         </div>
       </form>
     </section>

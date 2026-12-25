@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   afterSignIn: vi.fn(async () => undefined),
   router: { history: { replace: vi.fn() } },
   navigate: vi.fn(),
+  search: {} as { next?: string; kit?: boolean },
 }));
 
 vi.mock('@/ui/AuthPage', () => ({
@@ -33,7 +34,7 @@ vi.mock('@/ui/AuthPage', () => ({
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-router')>()),
   Link: ({ children }: { children: ReactNode }) => <a href="/sign-in">{children}</a>,
-  getRouteApi: () => ({ useSearch: () => ({ next: undefined }) }),
+  getRouteApi: () => ({ useSearch: () => mocks.search }),
   useNavigate: () => mocks.navigate,
   useRouter: () => mocks.router,
 }));
@@ -76,6 +77,7 @@ describe('Way', () => {
 describe('Unlock', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.search = {};
     resetFakeCrypto();
     session.signedIn({
       email: 'ada@example.co',
@@ -107,6 +109,17 @@ describe('Unlock', () => {
       bundleSignature: '',
       sealedPrivateKeys: '',
     } satisfies AccountKeysResponse);
+  });
+
+  it('opens on the Recovery Kit when that is what the person asked for', async () => {
+    mocks.search = { kit: true };
+    mocks.api.request.mockResolvedValue({ email: 'ada@example.co', hasPassword: false });
+    mocks.api.methodsInfo.mockResolvedValue({ methods: ['sso'], sso: { providerName: 'Example Co' } });
+    renderWithIntl(<Unlock />);
+    expect(await screen.findByLabelText('Piece 1')).toBeInTheDocument();
+    // There is no master password to go back to, and the kit is not offered while it is on screen.
+    expect(await screen.findByRole('button', { name: 'Back' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Recovery Kit/ })).not.toBeInTheDocument();
   });
 
   it('offers an account with no password its single sign-on instead of a password', async () => {

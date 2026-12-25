@@ -186,6 +186,7 @@ export default function Security() {
       <ProofSecretKeyProvider value={usesSecretKey}>
         <SecurityView
         email={accountEmail}
+        hasPassword={hasPassword}
         host={hostOf(config.data?.domain)}
         methods={methods}
         totp={totp}

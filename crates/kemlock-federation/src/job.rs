@@ -50,6 +50,9 @@ const _: () = assert!(VISIT_DEADLINE.as_secs() < LEASE_SECS);
 pub const RECONCILE_EVERY_SECS: u64 = 60 * 60;
 /// A peer is visited at least this often, whether or not anything changed.
 pub const VISIT_EVERY_SECS: u64 = 5 * 60;
+/// While a peer's admin hasn't answered an offer, it is visited this often: only a visit tells that
+/// the offer was accepted, and until then the peer is told of no change.
+pub const OFFER_EVERY_SECS: u64 = 60;
 /// How often the loop looks for a peer that is due.
 pub const TICK: Duration = Duration::from_secs(5);
 /// After a failed run, the peer is left alone for 15 seconds, doubling to a ceiling of 5 minutes.
@@ -561,11 +564,16 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         for vault in vaults {
             // Nothing can be told of a vault whose work stopped short (an offer nobody has
             // answered, say): a visit every tick wouldn't change that.
-            if status
+            if let Some(seen) = status
                 .vaults
                 .iter()
-                .any(|seen| seen.vault == vault.owner && !seen.active)
+                .find(|seen| seen.vault == vault.owner && !seen.active)
             {
+                if seen.offer == Some(OfferState::Pending)
+                    && now >= since.saturating_add(OFFER_EVERY_SECS)
+                {
+                    return true;
+                }
                 continue;
             }
             let Ok(latest) = self.replica.store().latest(vault.owner).await else {

@@ -110,8 +110,10 @@ pub enum EmergencyEvent {
     Confirmed,
     /// To the grantor: the contact asked for access; refuse before the wait ends if it isn't right.
     RecoveryInitiated,
-    /// To both: the contact may now fetch the key.
+    /// To both: the wait is over and the contact may now fetch the key.
     Approved,
+    /// To the contact: the grantor approved before the wait was over.
+    ApprovedEarly,
     /// To the contact: the grantor refused.
     Rejected,
 }
@@ -120,6 +122,9 @@ pub enum EmergencyEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EmergencyNotice {
     pub to: Email,
+    /// Whose vault it is about, when their account could be read.
+    pub grantor: Option<Email>,
+    pub contact: Email,
     pub grant: GrantId,
     pub event: EmergencyEvent,
     pub kind: EmergencyKind,

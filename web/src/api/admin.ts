@@ -1063,7 +1063,7 @@ export function createAdminApi(api: AdminTransport) {
      * token (403 `step-up-required` without one).
      */
     acceptDemotion: (owner: string, grant?: string, newHome?: string) =>
-      post<unknown>(`/federation/vaults/${encodeURIComponent(owner)}/demotion${pickOf(newHome)}`, undefined, grant),
+      act('POST', `/federation/vaults/${encodeURIComponent(owner)}/demotion${pickOf(newHome)}`, undefined, grant),
     /**
      * `DELETE /admin/v1/federation/vaults/{owner}/demotion`: drops the held promotion without
      * applying it, at the home or at a replica that holds promotions for its admin. Needs a
@@ -1079,7 +1079,7 @@ export function createAdminApi(api: AdminTransport) {
       act('DELETE', `/federation/peers/${encodeURIComponent(peerId)}/contest`, undefined, grant),
     /** `POST /admin/v1/federation/peers/{id}/unpair`: stops copying and asks the peer to delete. Needs a step-up token. */
     unpairPeer: (peerId: string, grant?: string) =>
-      post<unknown>(`/federation/peers/${encodeURIComponent(peerId)}/unpair`, undefined, grant),
+      act('POST', `/federation/peers/${encodeURIComponent(peerId)}/unpair`, undefined, grant),
     /** `GET /admin/v1/federation/rotations`: peer key rotations held for the admin to accept or refuse. */
     rotations: () =>
       get<Array<Omit<KeyRotation, 'peerId'> & { peer: string }>>('/federation/rotations').then((all) =>
@@ -1091,7 +1091,7 @@ export function createAdminApi(api: AdminTransport) {
      * a rotation that arrived since is not applied unseen). Needs a step-up token.
      */
     acceptRotation: (peerId: string, grant?: string, fingerprint?: string) =>
-      post<unknown>(`/federation/peers/${encodeURIComponent(peerId)}/rotation${fingerOf(fingerprint)}`, undefined, grant),
+      act('POST', `/federation/peers/${encodeURIComponent(peerId)}/rotation${fingerOf(fingerprint)}`, undefined, grant),
     /**
      * `DELETE /admin/v1/federation/peers/{id}/rotation`: drops the held key without pinning it, the
      * one with the `fingerprint` when given. Needs a step-up token.
@@ -1109,7 +1109,7 @@ export function createAdminApi(api: AdminTransport) {
      * step-up token.
      */
     approveAddressChange: (peerId: string, addresses: string[], grant?: string) =>
-      post<unknown>(`/federation/peers/${encodeURIComponent(peerId)}/address-change`, { addresses }, grant),
+      act('POST', `/federation/peers/${encodeURIComponent(peerId)}/address-change`, { addresses }, grant),
     /** `DELETE /admin/v1/federation/peers/{id}/address-change`: keep the addresses this server knew. Needs a step-up token. */
     refuseAddressChange: (peerId: string, grant?: string) =>
       act('DELETE', `/federation/peers/${encodeURIComponent(peerId)}/address-change`, undefined, grant),
@@ -1119,7 +1119,7 @@ export function createAdminApi(api: AdminTransport) {
       policy: 'local' | 'federated',
       replicas: string[],
       token?: string,
-    ) => put<unknown>(`/federation/vaults/${encodeURIComponent(owner)}`, { policy, replicas }, token),
+    ) => act('PUT', `/federation/vaults/${encodeURIComponent(owner)}`, { policy, replicas }, token),
     /** `GET /admin/v1/federation/vaults/{owner}/quarantined`: home records of an older epoch. */
     quarantined: (owner: string) =>
       get<WireHomeRecord[]>(`/federation/vaults/${encodeURIComponent(owner)}/quarantined`),
@@ -1132,7 +1132,7 @@ export function createAdminApi(api: AdminTransport) {
      * stored offer is no longer that one.
      */
     federate: (owner: string, token?: string, rehome = false, terms?: OfferTerms) =>
-      post<unknown>(`/federation/offers/${encodeURIComponent(owner)}/accept${rehome ? '?rehome=true' : ''}`, terms, token),
+      act('POST', `/federation/offers/${encodeURIComponent(owner)}/accept${rehome ? '?rehome=true' : ''}`, terms, token),
     /** `POST /admin/v1/federation/offers/{owner}/decline` */
     declineFederation: (owner: string, token?: string) =>
       act('POST', `/federation/offers/${encodeURIComponent(owner)}/decline`, undefined, token),
@@ -1170,16 +1170,18 @@ export function createAdminApi(api: AdminTransport) {
         const me = await get<AdminMe>('/me');
         body.acknowledgement = { metadata: true, deletion: true, crossBorder: true, by: me.userId };
       }
-      await post<unknown>(`/federation/pairings/${id}/confirm`, body, grant);
+      await act('POST', `/federation/pairings/${id}/confirm`, body, grant);
       if (confirm.sendLogs || confirm.pullLogs) {
-        await put<unknown>(
+        await act(
+          'PUT',
           `/federation/peers/${id}/logs`,
           { send: confirm.sendLogs, pull: confirm.pullLogs },
           grant,
         );
       }
       for (const owner of confirm.offer) {
-        await put<unknown>(
+        await act(
+          'PUT',
           `/federation/vaults/${encodeURIComponent(owner)}`,
           { policy: 'federated', replicas: [id] },
           grant,

@@ -200,6 +200,8 @@ pub struct EmailChangeDone {
     pub user: UserId,
     /// The address the account has now.
     pub email: Email,
+    /// The one it had.
+    pub previous: Email,
 }
 
 /// Opening the link: the pending address, record, settings and wrap replace the account's, and
@@ -329,7 +331,7 @@ impl<U: UserRepo, R: ProfileRepo, D: DeviceRepo, T: TokenRepo, E: Platform>
         }
         self.notices
             .send(Notice::EmailChanged(EmailChangedNotice {
-                to: account.email,
+                to: account.email.clone(),
                 new_address: change.email.clone(),
                 at: now,
             }))
@@ -337,6 +339,7 @@ impl<U: UserRepo, R: ProfileRepo, D: DeviceRepo, T: TokenRepo, E: Platform>
         Ok(EmailChangeDone {
             user: account.id,
             email: change.email,
+            previous: account.email,
         })
     }
 

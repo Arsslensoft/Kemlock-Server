@@ -15,7 +15,7 @@ import type { RestorePreview } from './restore';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import { canRunSpaceReport } from '@/features/reports/spaceAccess';
-import { TypeLastGroup } from '@/ui/TypeLastGroup';
+import { FingerprintToCompare, TypeLastGroup } from '@/ui/TypeLastGroup';
 import '@/styles/account.css';
 import { CheckList, SelectInput, TextInput } from '../account/controls';
 import type { Described } from '../account/errors';
@@ -253,9 +253,7 @@ function ConfirmPanel({
         </Notice>
       ) : (
         <>
-          <p className="fp" aria-label={t('space.confirm.fingerprintLabel', { name })}>
-            {fp.text}
-          </p>
+          <FingerprintToCompare fingerprint={fp.text} label={t('space.confirm.fingerprintLabel', { name })} />
           {!fp.consistent ? (
             <Notice tone="error" live>
               <p>{t('space.confirm.inconsistent')}</p>
@@ -366,12 +364,10 @@ function ChainNotice({
       )}
       {digits ? (
         <>
-          <p
-            className="fp"
-            aria-label={name ? t('space.chain.contact.label', { name }) : t('space.chain.contact.labelAdder')}
-          >
-            {digits}
-          </p>
+          <FingerprintToCompare
+            fingerprint={digits}
+            label={name ? t('space.chain.contact.label', { name }) : t('space.chain.contact.labelAdder')}
+          />
           <TypeLastGroup key={digits} fingerprint={digits} onMatch={setTypedRight} />
         </>
       ) : null}

@@ -164,7 +164,7 @@ pub struct ApiConfig {
     /// `KEMLOCK_IP_HEADER`: the header naming the client behind a trusted proxy.
     pub ip_header: Option<String>,
     /// `KEMLOCK_BROWSER_EXTENSION_IDS`: the ids of the Klavidor browser extensions that may take an
-    /// SSO code at their own redirect address. Empty by default: any other extension gets none.
+    /// SSO code at their own redirect address. Any other extension gets none.
     pub browser_extension_ids: Vec<String>,
 }
 

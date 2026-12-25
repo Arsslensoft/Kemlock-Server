@@ -119,7 +119,7 @@ export function EmergencyVault({ grant, api, crypto, onClose }: EmergencyVaultPr
   const open = typeof vault === 'object' ? vault.items.find((item) => item.id === openId) : undefined;
 
   return (
-    <div>
+    <div className="em-vault">
       <div className="actions">
         {open ? <Button onPress={() => setOpenId(null)}>{t('emergency.view.back')}</Button> : null}
         <Button onPress={onClose}>{t('emergency.view.close')}</Button>

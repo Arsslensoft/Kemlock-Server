@@ -78,6 +78,15 @@ impl PairingLink for HttpLink {
     }
 }
 
+/// The other server answered, and refused what was sent: the code is wrong, used or out of time.
+/// That is a failed pairing, not a server that can't be used.
+fn not_this_code(error: FedError) -> FedError {
+    match error {
+        FedError::Remote(why) if why == crate::job::TURNED_DOWN => FedError::Pairing,
+        other => other,
+    }
+}
+
 /// Which side of the pairing this server was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -241,12 +250,19 @@ impl<S: FedStore> Pairings<S> {
         let code = PairingCode::parse(typed)?;
         let identity = self.replica.identity();
         let (initiator, first) = PairingInitiator::start(&code, &identity)?;
-        let second = self.link.start(address, first).await?;
+        let second = self
+            .link
+            .start(address, first)
+            .await
+            .map_err(not_this_code)?;
         let (paired, third) = initiator.finish(&second, now)?;
         if paired.descriptor.descriptor.server == identity.server {
             return Err(FedError::Refused("a server can't pair with itself"));
         }
-        self.link.finish(address, identity.server, third).await?;
+        self.link
+            .finish(address, identity.server, third)
+            .await
+            .map_err(not_this_code)?;
         let awaiting = AwaitingPeer {
             descriptor: paired.descriptor,
             fingerprint: paired.fingerprint,
@@ -399,6 +415,43 @@ mod tests {
             _message: Vec<u8>,
         ) -> BoxFut<'_, Result<()>> {
             Box::pin(async { Err(FedError::Pairing) })
+        }
+    }
+
+    /// A server that answers every message the same way.
+    struct Says(&'static str);
+
+    impl PairingLink for Says {
+        fn start(&self, _address: &str, _message: Vec<u8>) -> BoxFut<'_, Result<Vec<u8>>> {
+            Box::pin(async { Err(FedError::Remote(self.0.to_owned())) })
+        }
+
+        fn finish(
+            &self,
+            _address: &str,
+            _initiator: ServerId,
+            _message: Vec<u8>,
+        ) -> BoxFut<'_, Result<()>> {
+            Box::pin(async { Err(FedError::Remote(self.0.to_owned())) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_code_is_told_from_a_server_that_cannot_be_used() {
+        for (answer, refused) in [
+            (crate::job::TURNED_DOWN, true),
+            (crate::job::ANSWERED_WITH_ERROR, false),
+            ("the peer could not be reached", false),
+        ] {
+            let me = identity(1, NOW, &Suite::IMPLEMENTED);
+            let store = MemoryStore::new(me.server);
+            let typer = Pairings::new(
+                Arc::new(Replica::new(store, Arc::new(me))),
+                Arc::new(Says(answer)),
+            );
+            let code = PairingCode::generate().display();
+            let got = typer.start("http://b.example.org", &code, NOW).await;
+            assert_eq!(matches!(got, Err(FedError::Pairing)), refused, "{got:?}");
         }
     }
 
