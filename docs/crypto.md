@@ -1646,24 +1646,39 @@ vault:
 
 Each version is an item as `items` carries it, write signature included, and `collectionId` is the
 item's collection. The server lists them for every owner the account syncs: whoever is sent the
-item's envelope is sent its siblings, and nobody else. `POST /kem/v1/items/{id}/siblings/resolve`
-for an item of a space needs edit on its collection (`403` without it, `404` to someone who doesn't
-sync the space).
+item's envelope is sent its siblings, and nobody else. They are on the last page of a sync (`more`
+is `false`); the pages before carry an empty list.
+
+`POST /kem/v1/items/{id}/siblings/resolve` drops siblings once their merge is written. Its body,
+which is optional, names the ones the client merged, and only those go:
+
+```json
+{"merged": [{"revision": 3, "hash": "<base64url of SHA-256(ciphertext), 32 zeros for a tombstone>"}]}
+```
+
+A client sends it: a version that arrived after it read the siblings then stays. Without a body only
+the siblings of a revision below the head's go. For an item of a space the caller needs edit on its
+collection, which the server checks again in the transaction that drops them (`403` without it,
+`404` to someone who doesn't sync the space).
 
 A client takes a live head whose ciphertext hash differs from the live, non-blank manifest entry at
 the same revision only when **all** of these hold:
 
 1. the head is `signed` by a writer who may write now (not the copy a former member wrote);
-2. the answer that served it also lists, under `siblings` for this item, a version with this `id`
+2. the same sync (the pages of one run) lists, under `siblings` for this item, a version with this `id`
    and `owner`, neither deleted nor `held`, whose `revision` is the entry's, whose `collectionId` is
    the head's, and whose ciphertext hash is the entry's;
 3. that version's verdict is `signed`: the signature verifies, and its writer may write the item's
    collection now (and the collection of the accepted copy, when that is another).
 
 Both versions are then on the server and signed by writers, so nothing is hidden. In every other case
-the head is **held**, as above. Siblings of an earlier answer count for nothing. A head that is taken
+the head is **held**, as above. Siblings of an earlier sync count for nothing. A head that is taken
 but doesn't open never takes the place of a copy that did: it is held. Once taken, the head is the
 floor, and is taken again as that very copy.
+
+A held head is judged again at every sync. An answer of `304` carries no siblings, and a sibling that
+arrives without a new head moves no cursor, so such a hold ends with the next change of anything the
+account syncs, or with a sync that names no cursor.
 
 The manifest goes on listing the entry it had: a client signs the head's hash for a space only for a
 copy it wrote itself, so a copy taken beside the listed one is not signed for until someone who may
@@ -2430,16 +2445,35 @@ State: the recovery key is `key`, or none.
 State: the epoch rises by one, and the home is `home` with this promotion hash.
 
 **Making one.** An Owner's client learns of a move from `GET /kem/v1/config?vault=space:<id>` at the
-home: the federation epoch there is above the chain's. It signs one `fence` for each epoch between
-the two, oldest first, each naming that epoch's promotion record and the server the record made the
-home. The current record is `promotion`; a space that moved more than once lists the records before
-it, oldest first, as `earlierPromotions` (left out when there are none; a server keeps the last 8).
+home: the federation epoch there is above the chain's. It signs only when the Owner says so: it shows
+the new home's address and waits. Then it signs one `fence` for each epoch between the two, oldest
+first, each naming that epoch's promotion record and the server the record made the home. Before each
+one, and again after a conflict, it reads and verifies the chain and passes over a move whose epoch
+the chain already has (another Owner, or another tab, confirmed it); none left means done.
+
+The current record is `promotion`. A space that moved more than once lists the records before it,
+oldest first (left out when there are none; a server keeps the last 8):
+
+```json
+"earlierPromotions": [{"promotion": envelope, "serverId": uuid, "identityKey": key}]
+```
+
+`serverId` is the server the record made the home, and `identityKey` that server's key: its own, a
+peer's, or one it learned for this vault, and only one that verifies the record. It is left out when
+the server holds no such key any more (the peer was removed, say), and then nothing is signed.
+
 Before it signs, the client checks each record itself: the envelope is deterministic CBOR, its
 signature verifies under `"federation-promotion"` with the identity key of the server it names as the
-new home (the `servers` of the same answer), its vault is the space's (`0x02` then the id), its
-epoch is the chain's plus one, and the last record's new home is the server it is signing at. A
+new home (for `promotion`, that of the `servers` of the same answer), its vault is the space's (`0x02`
+then the id), its epoch is the chain's plus one, the last record's new home is the server it is
+signing at and, once the chain has a `fence`, its previous home is the `home` of the last one. A
 record that fails any of these is not signed for. A missing record leaves the space as it is: its
 items still work, and nothing about its members, rights or keys can change.
+
+**Known limit.** A space's home can move again before the first move's `fence` has reached the server
+that becomes home. An Owner there then signs a second `fence` for the same epoch, and a server that
+holds the first has a chain that differs from the new home's at that record; nothing reconciles the
+two yet.
 
 The identity keys come from the same server as the record. A client that pinned a server's key
 earlier checks the record with the pinned one.

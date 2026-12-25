@@ -543,8 +543,10 @@ check, which is why an admin does it, with a step-up token.
 
 **A space's chain follows with a `fence`.** The new home takes no record of a space's signed chain
 until an Owner's client confirms the move with a `fence` naming this record (docs/crypto.md,
-"`fence`"), one for each epoch the chain is behind. `/config` gives a device the current record as
-`promotion` and, for a space, the records before it as `earlierPromotions`, oldest first.
+"`fence`"), one for each epoch the chain is behind, when the Owner asks it to. `/config` gives a
+device the current record as `promotion` and, for a space, the records before it as
+`earlierPromotions`, oldest first, each with the server it made the home and that server's identity
+key while this server holds one that verifies the record.
 
 **Promoting because the old home was broken into.** A promotion moves the vault, not the accounts:
 the old home stays paired, stays a replica, and stays the server that speaks for the accounts that
@@ -1272,11 +1274,13 @@ key stays until the last descriptor that names it has expired.
 vault this server holds, the epoch, the servers in failover order (the home first; each with its
 base URL, its identity key and its role) and the signed promotion record of the current epoch.
 `GET /kem/v1/sync` lists, beside the items, the versions held beside an item's head (`siblings`), for
-the account's own vault and each space it is confirmed in; a space's versions carry the item's
-`collectionId`, as its items do. A device merges them with the head, writes the result as the next
-revision and calls `POST /kem/v1/items/{id}/siblings/resolve`, which names the siblings in the new
-head's lineage and drops them (it is refused once the head has been sent to a peer). For a space's
-item the caller needs edit on its collection.
+the account's own vault and each space it is confirmed in, on its last page; a space's versions carry
+the item's `collectionId`, as its items do. A device merges them with the head, writes the result as
+the next revision and calls `POST /kem/v1/items/{id}/siblings/resolve`, naming the versions it merged
+(`{"merged": [{"revision", "hash"}]}`, as docs/crypto.md says). The server drops those, names them in
+the new head's lineage and leaves any other beside it; with no body it drops those of a revision
+below the head's. It refuses once the head has been sent to a peer. For a space's item the caller
+needs edit on its collection, checked again as they are dropped.
 
 ## What the console reads beyond the rows
 

@@ -70,8 +70,8 @@ merged changes by their commit titles. This file keeps the summary that people r
   it stopped. A server added again while its copy was being brought back keeps it.
 - **A space that moved to another server can be changed again.** After a promotion nothing about a
   space's members, rights or keys could change: every attempt said "Something went wrong". The web
-  vault of an owner now confirms the move as they open the space, once for each move it missed, and
-  everyone else is told that an owner has to open it.
+  vault now shows an owner where the space moved, with one button that confirms it, and tells
+  everyone else that an owner has to open it.
 - **Two people editing one item on two paired servers no longer hides it.** When both saved at the
   same moment, clients said that what the server held did not match what the devices had signed, and
   showed neither version. Spaces now get both versions, as your own vault does, and the web vault
