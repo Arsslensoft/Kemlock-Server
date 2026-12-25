@@ -205,3 +205,7 @@ ca310f2979e6760c4b2d2f60243edd433e763b91:crates/kemlock-server/src/reports.rs:ge
 26a13d6070819b291cb37bec4201d462c1792e12:web/src/features/vault/Item.test.tsx:generic-api-key:326
 cf1e293659e43ab5bc02a54cda17ab52c80beb4c:crates/kemlock-import/src/bitwarden_export.rs:private-key:1042
 d1f79bc9389ad90c8e02178ad38a2d9e78220560:web/src/import/sshKey.test.ts:private-key:39
+
+# The public half of the example key in age's own documentation, in the backup settings test. Only the
+# commit that named it `key` is read as a secret.
+05f1b7864ea22830bdcf40afebdb4076dd5f73b6:crates/kemlock-app/src/admin/settings.rs:generic-api-key:1178

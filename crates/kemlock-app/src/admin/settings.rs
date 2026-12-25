@@ -1175,14 +1175,14 @@ mod tests {
         ] {
             assert!(validate(dest, bad).is_err(), "{bad}");
         }
-        let key = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p";
-        assert!(validate(def("backup_recipient"), key).is_ok());
+        let recipient = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p";
+        assert!(validate(def("backup_recipient"), recipient).is_ok());
         assert!(validate(def("backup_recipient"), "").is_ok());
         for bad in [
             "ssh-ed25519 AAAA",
             "age1abc",
-            &key[..61],
-            &key.replace('q', "b"),
+            &recipient[..61],
+            &recipient.replace('q', "b"),
         ] {
             assert!(validate(def("backup_recipient"), bad).is_err(), "{bad}");
         }
