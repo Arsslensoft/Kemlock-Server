@@ -12,10 +12,11 @@ use kemlock_app::ports::{
 };
 use kemlock_app::two_step::{
     PROTECTED_REQUEST_DELAY_SECS, PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY, ProtectedError,
-    StepFilter, TwoStep, TwoStepInput, TwoStepSettings, TwoStepSignIn, obscure_email,
+    StepFilter, TwoStep, TwoStepInput, TwoStepSettings, TwoStepSignIn, email_follows,
+    obscure_email,
 };
 use kemlock_app::{AppError, SecondStep, SignedIn};
-use kemlock_domain::{User, UserId};
+use kemlock_domain::{Email, User, UserId};
 use passkey_fakes::FakePasskeys;
 use std::sync::{Arc, Mutex};
 use time::Duration;
@@ -556,6 +557,40 @@ async fn a_stored_email_setup_signs_in_and_keeps_its_address() {
         .verify(fx.input(&step, TwoFactorMethod::Email, &code))
         .await
         .expect("signed in with the stored setup");
+}
+
+#[tokio::test]
+async fn the_codes_follow_the_account_to_its_new_address_and_stay_at_another_one() {
+    let parse = |address: &str| Email::parse(address).expect("an address");
+    let new = parse("sam.new@example.org");
+    for (codes_go_to, after) in [
+        // As the account's address is written elsewhere: capitals don't matter.
+        (EMAIL.to_uppercase(), "sam.new@example.org"),
+        ("codes@example.org".to_owned(), "codes@example.org"),
+    ] {
+        let fx = Fx::new();
+        let user = fx.user().await.id;
+        let row = serde_json::json!({
+            "email": codes_go_to, "last_token": "123456", "token_sent": 1_700_000_000, "attempts": 0
+        });
+        fx.stored(
+            user,
+            TwoFactorMethod::Email,
+            PURPOSE_EMAIL,
+            &row.to_string(),
+        )
+        .await;
+        let steps = fx.steps();
+
+        email_follows(&steps.two_factor, &steps.seal, user, &parse(EMAIL), &new)
+            .await
+            .expect("moved or left");
+
+        assert_eq!(
+            steps.email_address(user).await.expect("read").as_deref(),
+            Some(after)
+        );
+    }
 }
 
 #[test]

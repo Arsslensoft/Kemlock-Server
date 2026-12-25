@@ -51,6 +51,7 @@ use kemlock_app::profile::{
     ConfirmEmailChange, Credentials, EmailChanges, NewCredentials, OtherDevices, Profile,
     ProfileError, ProfileRepo, ProfileView,
 };
+use kemlock_app::two_step::email_follows;
 use kemlock_crypto::bundle::Bundle;
 use kemlock_crypto::first_password::{self, FirstPassword};
 use kemlock_crypto::sig1;
@@ -984,6 +985,18 @@ where
     let request: ConfirmEmailRequest = body.json()?;
     let done = confirm(&api, &repos).confirm(&request.token).await?;
     record(&api, done.user, None, "account.email_changed", None).await;
+    // The change is made: codes that can't follow it still have the recovery code beside them.
+    if let Err(error) = email_follows(
+        &api.store,
+        &api.crypto,
+        done.user,
+        &done.previous,
+        &done.email,
+    )
+    .await
+    {
+        tracing::warn!(%error, "couldn't move the address of the mailed codes after a change of address");
+    }
     Ok(Json(ConfirmedEmailDto {
         email: done.email.as_str().to_owned(),
     }))

@@ -38,6 +38,10 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 - A new request to be someone's emergency contact shows on Account security as soon as the page
   opens, and its mail no longer says "1 days".
+- After a change of address, codes mailed for two-step login go to the new address when they went to
+  the account's old one. Someone who had lost the old mailbox could not sign in.
+- Setting up an authenticator app shows the whole key to type (it was cut after four of its eight
+  groups), and then reminds you to keep your recovery code. A pasted recovery code shows whole too.
 - The mails about emergency access name the other person, and no longer say the waiting time is over
   when the owner approved before it was.
 - Confirming a person's key now takes a real comparison: the page leaves out the last group of digits

@@ -26,7 +26,7 @@ pub use data::{
     EmailData, PROVIDER_DUO, PROVIDER_EMAIL, PROVIDER_YUBIKEY, PURPOSE_DUO, PURPOSE_EMAIL,
     PURPOSE_YUBIKEY, method_of_provider, obscure_email, provider_type,
 };
-pub use email::EmailChecked;
+pub use email::{EmailChecked, email_follows};
 pub use ports::{MailReady, TwoStepSettings};
 pub use protected::{PROTECTED_REQUEST_DELAY_SECS, ProtectedError};
 pub use recovery::{PURPOSE_RECOVERY, RecoveryCodeRepo, RecoveryCodes, spend_code};
