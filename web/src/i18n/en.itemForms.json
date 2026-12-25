@@ -79,7 +79,7 @@
   "itemForm.passkey.body": "A passkey is made when a website asks for one, so there is nothing to type here. Sign up or add a passkey on the website, and Klavidor saves it to your vault.",
   "itemForm.passkey.browser": "In a browser, use Klavidor for browsers.",
   "itemForm.passkey.phone": "On a phone, choose Klavidor as the passkey provider in the system settings.",
-  "itemForm.passkey.hint": "The passkey's private key is sealed in the vault like everything else; the website only ever sees the public key.",
+  "itemForm.passkey.hint": "The passkey's private key is encrypted in the vault like everything else; the website only ever sees the public key.",
   "itemForm.passkey.done": "Done",
 
   "itemForm.website.label": "Website",

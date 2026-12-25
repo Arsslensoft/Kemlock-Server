@@ -52,7 +52,7 @@ describe('PairView, step 1', () => {
 
   it('leaves this server\'s name out of the lede until a pairing session brings it', () => {
     view({ code: null, session: null });
-    expect(screen.getByText(/copy the vaults you choose to each other, as ciphertext\.$/)).toBeInTheDocument();
+    expect(screen.getByText(/copy the vaults you choose to each other, still encrypted\.$/)).toBeInTheDocument();
     expect(screen.queryByText(/This server is/)).not.toBeInTheDocument();
   });
 

@@ -133,7 +133,7 @@ describe('SpaceListView', () => {
     renderWithIntl(
       <SpaceListView rows={[]} loading={false} creating={false} cryptoAvailable={false} onOpen={vi.fn()} onCreate={vi.fn()} />,
     );
-    expect(screen.getByText(/can't seal or sign keys yet/)).toBeInTheDocument();
+    expect(screen.getByText(/can't make or sign keys yet/)).toBeInTheDocument();
   });
 
   it('shows a failure to create', () => {
@@ -271,7 +271,7 @@ describe('SpaceDetailView', () => {
       confirming: { member: theo, fingerprint: { text: '00000', bytes: new Uint8Array(64), consistent: true } },
     });
     expect(screen.getByRole('button', { name: 'It matches' })).toBeDisabled();
-    expect(screen.getAllByText(/can't seal or sign keys yet/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/can't make or sign keys yet/).length).toBeGreaterThan(0);
   });
 
   it('asks before revoking and then revokes', async () => {
@@ -548,9 +548,9 @@ describe('SpaceDetailView', () => {
     expect(startPin).toHaveBeenCalledWith(expect.objectContaining({ user: LEE }));
   });
 
-  it('says a key sealed by a former member awaits an admin to re-seal it', () => {
+  it('says a key shared by a former member waits for an admin to share it again', () => {
     view({ detail: detail({ formerSealer: true }) });
-    expect(screen.getByText('Sealed by a former member')).toBeInTheDocument();
+    expect(screen.getByText('Keys shared by a former member')).toBeInTheDocument();
   });
 
   it('shows no roster and no way to accept or invite while first contact is pending', () => {
@@ -579,7 +579,7 @@ describe('SpaceDetailView', () => {
 
   it('shows a plain notice when the space can not be opened here', () => {
     view({ detail: detail({ readable: false, name: null }) });
-    expect(screen.getByText(/can't seal or sign keys yet/)).toBeInTheDocument();
+    expect(screen.getByText(/can't make or sign keys yet/)).toBeInTheDocument();
   });
 
   it('says a space can not be checked, and why, instead of the keys notice', () => {
@@ -592,7 +592,7 @@ describe('SpaceDetailView', () => {
     });
     expect(screen.getByText("This space can't be checked")).toBeInTheDocument();
     expect(screen.getByText(/didn't verify here \(forked\)/)).toBeInTheDocument();
-    expect(screen.queryByText(/can't seal or sign keys yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/can't make or sign keys yet/)).not.toBeInTheDocument();
   });
 
   it('offers to review a space whose history goes back, and accepts only after the review', async () => {
@@ -749,7 +749,7 @@ describe('SpaceDetailView, a space with a chain', () => {
   it('offers to replace the keys that wait, runs it, and shows how far it is', async () => {
     const replaceKeys = vi.fn();
     view({ detail: waiting(), actions: { ...actions(), replaceKeys } });
-    expect(screen.getByText(/Replacing them here seals every item/)).toBeInTheDocument();
+    expect(screen.getByText(/Replacing them here encrypts every item/)).toBeInTheDocument();
     expect(screen.queryByText(/Only a member who can edit/)).not.toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Replace the keys' }));
     expect(replaceKeys).toHaveBeenCalledOnce();
@@ -777,7 +777,7 @@ describe('SpaceDetailView, a space with a chain', () => {
 
   it('says what a finished replacement did, and how many items stay held', () => {
     view({ replaced: { rewritten: 4, held: 2 } });
-    expect(screen.getByText(/4 items sealed again/)).toBeInTheDocument();
+    expect(screen.getByText(/4 items encrypted again/)).toBeInTheDocument();
     expect(screen.getByText(/2 items stay held/)).toBeInTheDocument();
   });
 
@@ -829,13 +829,13 @@ describe('SpaceDetailView, items left under an old key', () => {
       },
     });
 
-  it('says how many items wait to be sealed again and runs it', async () => {
+  it('says how many items wait to be encrypted again and runs it', async () => {
     const resealItems = vi.fn();
     view({ detail: replaced(), toReseal: 3, actions: { ...actions(), resealItems } });
     expect(screen.getByText(/3 items are still under an old key/)).toBeInTheDocument();
     // It doesn't promise the web can fix them after a reload.
     expect(screen.getByText(/After a reload this page can't/)).toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Try to seal them again' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try to encrypt them again' }));
     expect(resealItems).toHaveBeenCalledOnce();
   });
 
@@ -847,14 +847,14 @@ describe('SpaceDetailView, items left under an old key', () => {
       replacing: { phase: 'sending', done: 1, total: 3 },
     });
     expect(screen.getByText(/Sending 1 of 3/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Try to seal them again' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Try to encrypt them again' })).toBeDisabled();
   });
 
-  it('says nothing when none waits, and what a sealing again did, with the items it could not', () => {
+  it('says nothing when none waits, and what encrypting again did, with the items it could not', () => {
     view({ detail: replaced(), toReseal: 0, resealed: { rewritten: 2, stuck: 1 } });
-    expect(screen.queryByRole('button', { name: 'Try to seal them again' })).not.toBeInTheDocument();
-    expect(screen.getByText(/2 items sealed again/)).toBeInTheDocument();
-    expect(screen.getByText(/1 item can't be sealed again here/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try to encrypt them again' })).not.toBeInTheDocument();
+    expect(screen.getByText(/2 items encrypted again/)).toBeInTheDocument();
+    expect(screen.getByText(/1 item can't be encrypted again here/)).toBeInTheDocument();
   });
 });
 

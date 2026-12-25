@@ -30,7 +30,7 @@ describe('RotateKeysCard', () => {
   it('explains what happens before it asks for anything', async () => {
     card({ impact: { contacts: [], passkeys: 2, emergency: 1, asContact: 2, recovery: 0, hasKit: true, hasPassword: true } });
     await userEvent.click(screen.getByRole('button', { name: 'Rotate keys' }));
-    expect(screen.getByText(/deletes every copy of the old root key/)).toBeTruthy();
+    expect(screen.getByText(/deletes every copy of the old account key/)).toBeTruthy();
     expect(screen.getByText(/Every other device is signed out/)).toBeTruthy();
     expect(screen.getByText(/2 passkeys stop opening the vault/)).toBeTruthy();
     expect(screen.getByText(/1 emergency contact is kept only if you compare/)).toBeTruthy();
@@ -130,7 +130,7 @@ describe('RotateKeysCard', () => {
     });
     expect(screen.getByTestId('rotated')).toBeTruthy();
     expect(screen.getByText(/11111 22222/)).toBeTruthy();
-    expect(screen.getByText(/1 passkey wrap/)).toBeTruthy();
+    expect(screen.getByText(/1 passkey that opened the vault/)).toBeTruthy();
     expect(screen.getByTestId('rotated-kit-piece-2')).toBeTruthy();
     // The account has a master password, so storing the unlock asks it again.
     const back = screen.getByRole('button', { name: 'Add the unlock of Work laptop back' });

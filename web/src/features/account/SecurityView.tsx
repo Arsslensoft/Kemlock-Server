@@ -7,6 +7,7 @@ import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { QrCode } from '@/ui/QrCode';
 import { reveal } from '@/ui/reveal';
+import { CryptoDetails } from '@/ui/TechnicalDetails';
 import '@/styles/account.css';
 import { FingerprintCard } from './FingerprintCard';
 import { DeleteAccountCard, type DeleteAccountProps } from './DeleteAccountCard';
@@ -197,6 +198,7 @@ export function SecurityView({
                 </Button>
               ) : null}
             </div>
+            <CryptoDetails />
           </section>
 
           {ownFingerprint ? <FingerprintCard fingerprint={ownFingerprint} hint={t('security.fingerprint.hint')} /> : null}

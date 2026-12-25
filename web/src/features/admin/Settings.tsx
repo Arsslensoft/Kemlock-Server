@@ -165,7 +165,7 @@ function Field({
     : setting.key.endsWith('_days')
       ? t('admin.settings.placeholder.days', range)
       : t('admin.settings.placeholder.range', range);
-  const suffix = setting.key.endsWith('_kib') ? 'KiB' : setting.key.endsWith('_mib') ? 'MiB' : undefined;
+  const suffix = setting.key.endsWith('_kib') ? 'KB' : setting.key.endsWith('_mib') ? 'MB' : undefined;
   const switchHint = SWITCH_HINTS[setting.key];
   const boxHint = BOX_HINTS[setting.key];
   const example = EXAMPLES[setting.key];

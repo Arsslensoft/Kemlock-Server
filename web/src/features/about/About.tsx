@@ -5,6 +5,7 @@ import { configQuery } from '@/app/services';
 import { useT } from '@/i18n';
 import { webAddress } from '@/lib/web-address';
 import { AuthPage } from '@/ui/AuthPage';
+import { CryptoDetails } from '@/ui/TechnicalDetails';
 import '@/styles/about.css';
 
 /** The part of the server's config this page reads. */
@@ -107,6 +108,7 @@ export function AboutView({ config }: { config: AboutConfig | undefined }) {
           {t('about.loading')}
         </p>
       )}
+      <CryptoDetails />
       <BackLink />
     </AuthPage>
   );

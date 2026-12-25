@@ -644,7 +644,7 @@ describe('trust in the table', () => {
     const mine = screen.getByText('This browser').closest('.row') as HTMLElement;
     const mineTip = within(mine).getByRole('tooltip');
     expect(mineTip).toHaveTextContent('Trusted since 21 days ago');
-    expect(mineTip).toHaveTextContent('wrapped by a key only it holds, so it can open the vault without the master password');
+    expect(mineTip).toHaveTextContent('encrypted with a key only it holds, so it can open the vault without the master password');
     expect(within(mine).getByRole('button', { name: 'Trusted device' })).toHaveAccessibleDescription(
       /^Trusted since 21 days ago/,
     );
@@ -705,7 +705,7 @@ describe('trust in the table', () => {
     const user = userEvent.setup();
     await openMenu(user, 'this browser');
     expect(screen.getByRole('menuitem', { name: 'Trust this device' })).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByText(/This browser can't seal or sign keys yet/)).toBeInTheDocument();
+    expect(screen.getByText(/This browser can't make or sign keys yet/)).toBeInTheDocument();
     await user.click(screen.getByRole('menuitem', { name: 'Trust this device' }));
     expect(props.onTrust).not.toHaveBeenCalled();
   });

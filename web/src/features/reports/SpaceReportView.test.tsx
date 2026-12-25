@@ -225,7 +225,7 @@ describe('SpaceReportView', () => {
     it('tells an owner or admin, offers no star, and resets them only after they agree', async () => {
       const p = page({ metaLost: true, criticalSites: [] });
       await render(p);
-      expect(screen.getByText(/can't be read: they were sealed under an older key/)).toBeInTheDocument();
+      expect(screen.getByText(/can't be read: they were encrypted with an older key/)).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /as a critical site/ })).not.toBeInTheDocument();
       const user = userEvent.setup();
       await user.click(screen.getByRole('button', { name: 'Reset critical sites' }));

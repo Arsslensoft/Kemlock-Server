@@ -105,7 +105,7 @@ describe('what is held', () => {
     mocks.canWrite = true;
     renderWithIntl(<UnlistedNotice />);
     expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
-    expect(screen.getByText(/can seal it again from the space's page/)).toBeInTheDocument();
+    expect(screen.getByText(/can encrypt it again from the space's page/)).toBeInTheDocument();
   });
 
   it('offers nothing for what is only newer than the chain read here', () => {

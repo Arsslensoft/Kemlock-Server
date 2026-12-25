@@ -232,8 +232,8 @@ describe('What the server holds, in a dialog', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'What the server holds' }));
     const dialog = await screen.findByRole('dialog', { name: 'What the server holds' });
     expect(within(dialog).getByTestId('server-record')).toHaveTextContent('revision 14 · key version 3');
-    expect(within(dialog).getByTestId('server-record')).toHaveTextContent('key 1648 B wrapped');
-    expect(within(dialog).getByTestId('server-record')).toHaveTextContent('body AES-256-GCM, 1214 B');
+    expect(within(dialog).getByTestId('server-record')).toHaveTextContent('key 1648 B, encrypted');
+    expect(within(dialog).getByTestId('server-record')).toHaveTextContent('body 1214 B, encrypted');
     expect(within(dialog).getByTestId('server-record')).toHaveTextContent(`owner user:${ME}`);
     // The note sits in the dialog, with nothing of the item's own content.
     expect(dialog).toHaveTextContent('No name, address, password or note.');
@@ -545,13 +545,13 @@ describe('an item opened under an unsigned key', () => {
 describe('an item opened under a signed key held read-only', () => {
   it('says what puts it right, not that the key is unsigned', () => {
     show(make('login', github, { readOnlyKey: 'untrusted' }));
-    expect(screen.getByText('Read only until you compare the member who sealed its key')).toBeInTheDocument();
+    expect(screen.getByText('Read only until you compare the member who shared its key')).toBeInTheDocument();
     expect(screen.queryByText('Opened with an unsigned key')).not.toBeInTheDocument();
   });
 
-  it('says a former member sealed the key, and an admin re-seals it', () => {
+  it('says a former member shared the key, and an admin shares it again', () => {
     show(make('login', github, { readOnlyKey: 'former' }));
-    expect(screen.getByText('Its key was sealed by a former member')).toBeInTheDocument();
+    expect(screen.getByText('Its key was shared by a former member')).toBeInTheDocument();
   });
 });
 

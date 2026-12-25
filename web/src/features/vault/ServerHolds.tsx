@@ -1,9 +1,10 @@
-// "What the server holds": the record the server keeps for an item, in a dialog. Ciphertext, its
+// "What the server holds": the record the server keeps for an item, in a dialog. Encrypted data, its
 // kind, its sizes and revision; no name, address, password or note. The sizes are of the sealed
 // bytes the sync brought, so this is exactly what is on the server, not a guess.
 import { type MessageId, useT } from '@/i18n';
 import { AppDialog } from '@/ui/AppDialog';
 import { Button } from '@/ui/Button';
+import { TechnicalDetails } from '@/ui/TechnicalDetails';
 import '@/styles/item.css';
 import type { VaultItem } from './vault';
 
@@ -56,6 +57,9 @@ export function ServerHolds({
         {serverRecord(item, t)}
       </pre>
       <p className="muted hint">{t('item.server.note')}</p>
+      <TechnicalDetails>
+        <p>{t('detail.server.tech')}</p>
+      </TechnicalDetails>
     </AppDialog>
   );
 }

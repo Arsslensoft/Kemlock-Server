@@ -512,7 +512,7 @@ test('the web vault and kemlock-core read and write the same vault and space', a
       await page.getByRole('button', { name: 'Remove', exact: true }).click();
       await expect(page.getByText(`${MEMBER.name} no longer has access`)).toBeVisible({ timeout: 60_000 });
       await page.getByRole('button', { name: 'Replace the keys' }).click();
-      const done = page.getByText(/The keys are replaced: \d+ items? sealed again\./);
+      const done = page.getByText(/The keys are replaced: \d+ items? encrypted again\./);
       const anyway = page.getByRole('button', { name: 'Replace keys anyway' });
       await expect(done.or(anyway)).toBeVisible({ timeout: 120_000 });
       if (await anyway.isVisible()) {
@@ -520,7 +520,7 @@ test('the web vault and kemlock-core read and write the same vault and space', a
         await anyway.click();
       }
       await expect(done).toBeVisible({ timeout: 120_000 });
-      await expect.soft(page.getByText(/held and not sealed again/)).toHaveCount(0);
+      await expect.soft(page.getByText(/held and not encrypted again/)).toHaveCount(0);
 
       const report = await phone<SpaceReport>(device, 'space', {
         space,
