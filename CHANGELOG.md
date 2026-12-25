@@ -16,6 +16,9 @@ merged changes by their commit titles. This file keeps the summary that people r
   as the phone app and the browser extension do: a login added on the phone shows within a second or
   so, not at the next read half a minute later. Behind a proxy that lets no WebSocket through, the
   read every 30 seconds goes on as before.
+- **A warning when your vault has only one way in.** An account made by single sign-on has no master
+  password, so only its signed-in devices can open its vault. The web vault now says so until there
+  is a Recovery Kit or a passkey that opens the vault.
 
 ### Changed
 
@@ -31,6 +34,9 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 - A new request to be someone's emergency contact shows on Account security as soon as the page
   opens, and its mail no longer says "1 days".
+- After single sign-on on a new browser you can open your vault with your Recovery Kit at once. The
+  page offered only another device.
+- Account security no longer says that an account without a master password signs in with one.
 - The web vault no longer logs a blocked script in the browser's console at every load.
 - **Single sign-on works from the Firefox extension.** Firefox never opened the provider's page, and the
   extension said the sign-in was cancelled. Nothing to set or update in the extension.

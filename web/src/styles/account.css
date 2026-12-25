@@ -265,6 +265,15 @@
   border-radius: 8px;
   break-inside: avoid;
 }
+.kit-piece-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+.kit-piece .qr {
+  justify-self: center;
+}
 .kit-text {
   overflow-wrap: anywhere;
   font-size: 0.85em;

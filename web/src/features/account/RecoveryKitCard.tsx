@@ -118,12 +118,14 @@ export function RecoveryKitCard({
           <ol className="kit-pieces">
             {making.pieces.map((piece, i) => (
               <li key={piece} className="kit-piece">
-                <strong>{t('security.kit.piece', { n: i + 1 })}</strong>
+                <div className="kit-piece-head">
+                  <strong>{t('security.kit.piece', { n: i + 1 })}</strong>
+                  <CopyButton value={piece} label={t('security.kit.copy', { n: i + 1 })} secret />
+                </div>
                 <QrCode text={piece} label={t('security.kit.qr', { n: i + 1 })} size={132} />
                 <code className="mono kit-text" data-testid={`kit-piece-${i + 1}`}>
                   {displayPiece(piece)}
                 </code>
-                <CopyButton value={piece} label={t('security.kit.copy', { n: i + 1 })} secret />
               </li>
             ))}
           </ol>

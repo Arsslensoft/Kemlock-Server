@@ -60,6 +60,8 @@ interface NewItemSearch {
 }
 
 const nextSearch = z.object({ next: optionalString });
+/** `kit`: straight to the Recovery Kit, for someone who has just signed in where nothing else opens it. */
+const unlockSearch = z.object({ next: optionalString, kit: z.boolean().optional().catch(undefined) });
 const passwordSearch = z.object({ email: optionalString, next: optionalString });
 const tokenSearch = z.object({ token: optionalString });
 const ssoSearch = z.object({ code: optionalString, state: optionalString, error: optionalString });
@@ -244,7 +246,7 @@ const ssoReturn = createRoute({
 const unlock = createRoute({
   getParentRoute: () => rootRoute,
   path: '/unlock',
-  validateSearch: (search): NextSearch => nextSearch.parse(search),
+  validateSearch: (search): z.infer<typeof unlockSearch> => unlockSearch.parse(search),
   beforeLoad: ({ context, search }) => {
     const status = context.session.getState().status;
     if (status === 'signed-out') throw redirect({ to: '/sign-in' });
