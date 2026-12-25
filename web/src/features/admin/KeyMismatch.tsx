@@ -329,7 +329,8 @@ export default function KeyMismatchPage() {
     onSuccess: () => navigate({ to: 'pair' }),
   });
   if (mismatch.isPending) return <Loading />;
-  if (!mismatch.data) return <LoadFailed title="admin.mismatch.title" error={mismatch.error} retrying={mismatch.isFetching} onRetry={() => void mismatch.refetch()} />;
+  // No mismatch to show (an unknown id, or no answer): the heading must not raise an alarm.
+  if (!mismatch.data) return <LoadFailed title="admin.mismatch.crumb" error={mismatch.error} retrying={mismatch.isFetching} onRetry={() => void mismatch.refetch()} />;
   return (
     <>
       <KeyMismatchView

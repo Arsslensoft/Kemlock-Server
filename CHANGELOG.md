@@ -176,6 +176,8 @@ merged changes by their commit titles. This file keeps the summary that people r
 - The password generator's slider is labelled "Length", not "Strength".
 - The Trash and its menu entry say what really happens: the apps delete items after 30 days, the web
   vault only when you do.
+- Single sign-on settings can be saved from the end of the page too, and an unknown address no longer shows
+  "Possible man in the middle".
 
 ## [0.5.0] - 2026-12-24
 
