@@ -47,6 +47,8 @@ merged changes by their commit titles. This file keeps the summary that people r
   careless copying: the person's devices still hold the key.
 - **A tab left open while the server was updated opens its pages.** It said "Unable to preload CSS", and
   "Try again" said it again. The page loads itself anew once, and stays signed in.
+- **A new space or a saved item no longer pulls you back.** If you opened another page while it was still
+  being made or saved, the web vault moved you to it a moment later.
 - A space that couldn't be read for a moment, or a server that asked for a pause, no longer takes the
   space out of "Save to" and turns off "Restore" until the page is opened anew.
 - **A change to who may open what in a space shows at once**, and so do an accepted invitation and a

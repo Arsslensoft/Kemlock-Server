@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { describeAccountError } from '../account/errors';
 import { useRun } from '../account/useRun';
 import { readEvery } from '../../app/readEvery';
+import { useStillHere } from '../../app/stillHere';
 import { spaceDeps, spacesKey } from './deps';
 import { refreshSpaces } from './refresh';
 import { createSpace, loadSpaceList } from './model';
@@ -18,6 +19,7 @@ export default function SpaceList() {
     refetchInterval: readEvery(30_000),
   });
   const create = useRun();
+  const stillHere = useStillHere();
 
   return (
     <SpaceListView
@@ -32,7 +34,7 @@ export default function SpaceList() {
         void create.run(() => createSpace(spaceDeps, input)).then(async (made) => {
           if (!made) return;
           await refreshSpaces(queryClient);
-          await navigate({ to: '/spaces/$spaceId', params: { spaceId: made.space.id } });
+          if (stillHere()) await navigate({ to: '/spaces/$spaceId', params: { spaceId: made.space.id } });
         });
       }}
     />

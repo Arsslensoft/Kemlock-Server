@@ -6,6 +6,7 @@ import { Link, useCanGoBack, useNavigate, useParams, useRouter, useSearch } from
 import { useEffect, useRef, useState } from 'react';
 import { isApiError } from '@/api/errors';
 import { session } from '@/app/services';
+import { useStillHere } from '@/app/stillHere';
 import { type MessageId, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
 import { Button, buttonClass } from '@/ui/Button';
@@ -58,6 +59,7 @@ export default function NewItem() {
   const [pending, setPending] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<Described>();
+  const stillHere = useStillHere();
   // The item an earlier try saved before something after it failed, and the files it sent: Save goes
   // on from them, so the item is never made twice and no file is sent twice.
   const [savedItem, setSavedItem] = useState<VaultItem>();
@@ -237,7 +239,7 @@ export default function NewItem() {
         return;
       }
       // The form is replaced by the item, so Back after Save doesn't reopen the form.
-      void navigate({ to: '/vault/$itemId', params: { itemId: outcome.item.id }, replace: true });
+      if (stillHere()) void navigate({ to: '/vault/$itemId', params: { itemId: outcome.item.id }, replace: true });
     } catch (caught) {
       if (caught instanceof UploadError) {
         setSavedItem(caught.saved);
