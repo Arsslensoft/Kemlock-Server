@@ -115,8 +115,9 @@ void restored.then(() =>
 startSessionCheck({ open: () => session.getState().status === 'unlocked', ping: () => api.accountKeys() });
 
 // What another device changes shows here at once: the vault, and the lists a sign-in request, a
-// space or an emergency contact changes. Only what is on screen is read again.
-const LIVE = /^(vault|devices|spaces|security,emergency)(,|$)/;
+// space (with what may be written and read in it) or an emergency contact changes. Only what is on screen is
+// read again.
+const LIVE = /^(vault|devices|spaces|writable-collections|shown-collections|security,emergency)(,|$)/;
 startLive({
   open: () => session.getState().status === 'unlocked',
   subscribe: (listener) => session.subscribe(listener),
