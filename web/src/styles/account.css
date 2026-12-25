@@ -126,6 +126,15 @@
   flex-direction: column;
   gap: 12px;
 }
+/* The vault an emergency contact reads, inside the card: its rows line up with the text above. */
+.em-vault {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.em-vault > .row {
+  padding: 12px 0 0;
+}
 .tag.off {
   color: var(--muted);
 }
