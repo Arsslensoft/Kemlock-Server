@@ -43,6 +43,8 @@ export function startLive(deps: {
   /** Called whenever `open` may have changed. */
   subscribe(listener: () => void): () => void;
   connect(): Promise<WebSocket>;
+  /** The server said that something changed; the sync follows, at once or a moment later. */
+  changed?(): void;
   sync(): Promise<unknown>;
   now?: () => number;
 }): () => void {
@@ -100,7 +102,10 @@ export function startLive(deps: {
       // Whatever changed while no socket was open.
       void sync();
     };
-    opened.onmessage = () => void sync();
+    opened.onmessage = () => {
+      deps.changed?.();
+      void sync();
+    };
     opened.onclose = () => {
       if (mine !== round) return;
       socket = undefined;
