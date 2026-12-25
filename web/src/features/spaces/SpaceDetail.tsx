@@ -8,6 +8,7 @@ import { ConfirmDialog } from '@/ui/ConfirmDialog';
 // the space's signed manifest.
 import { manifestKeeper } from '@/manifest/instance';
 import type { MemberViewDto, OffboardedDto } from '@/api/spaces';
+import { isApiError } from '@/api/errors';
 import { decodeB64 } from '@/lib/b64url';
 import { type Fingerprint, checkedFingerprint } from '@/sharing/bundle';
 import { vaultCrypto } from '@/crypto-port';
@@ -45,6 +46,7 @@ import {
   type Replaced,
   type Resealed,
   itemsToReseal,
+  keysAwaitReplacement,
   renameCollection,
   replaceKeys,
   resealItems,
@@ -112,7 +114,12 @@ export default function SpaceDetail() {
   const queryClient = useQueryClient();
   const key = ['spaces', spaceId] as const;
   const query = useQuery({ queryKey: key, queryFn: () => loadSpaceDetail(spaceDeps, spaceId) });
-  const { run, pending, error } = useRun(describeSpaceError);
+  // The chain refuses most changes while a key waits to be replaced, and says no more than "invalid"
+  const describe = (failure: unknown): Described =>
+    failure instanceof ChainRefused && query.data && keysAwaitReplacement(query.data)
+      ? { id: 'space.error.keysPending' }
+      : describeSpaceError(failure);
+  const { run, pending, error } = useRun(describe);
   const [restoreSteps] = useState(() => createRestoreSteps({ putHeldBy, acceptRestored }));
   const [confirming, setConfirming] = useState<ConfirmState | null>(null);
   const [replacing, setReplacing] = useState<ReplaceProgress | null>(null);
@@ -135,7 +142,9 @@ export default function SpaceDetail() {
   const [toReseal, setToReseal] = useState(0);
   const [resealed, setResealed] = useState<Resealed | null>(null);
   const [offboarded, setOffboarded] = useState<{ name: string; outcome: OffboardedDto } | null>(null);
-  const detail: Detail | undefined = query.data;
+  // Someone taken out of the space while its page is open: what was read before is no longer theirs to see
+  const gone = isApiError(query.error) && query.error.status === 404;
+  const detail: Detail | undefined = gone ? undefined : query.data;
   const { api } = spaceDeps;
 
   // Items left under an old key version (a replacement that stopped halfway, or held items), found
@@ -274,7 +283,7 @@ export default function SpaceDetail() {
       detail={detail}
       review={review}
       loading={query.isPending}
-      loadError={query.error ? describeAccountError(query.error) : undefined}
+      loadError={gone ? { id: 'space.error.gone' } : query.error ? describeAccountError(query.error) : undefined}
       confirming={confirming}
       busy={pending}
       error={error}
@@ -389,7 +398,7 @@ export default function SpaceDetail() {
           !!detail && (await worked(() => changeRole(spaceDeps, detail, user, role, custom))),
         revoke: (user) =>
           detail
-            ? change(() => offboardMember(spaceDeps, detail, user, 'revoke')).then((outcome) => {
+            ? change(() => offboardMember(spaceDeps, detail, user, 'revoke', vaultStore.snapshot())).then((outcome) => {
                 if (outcome) setOffboarded({ name: nameOf(user), outcome });
                 return outcome !== undefined;
               })
@@ -397,7 +406,7 @@ export default function SpaceDetail() {
         restore: (user) => void change(() => api.restore(spaceId, user)),
         remove: (user) =>
           detail
-            ? change(() => offboardMember(spaceDeps, detail, user, 'remove')).then((outcome) => {
+            ? change(() => offboardMember(spaceDeps, detail, user, 'remove', vaultStore.snapshot())).then((outcome) => {
                 if (outcome) setOffboarded({ name: nameOf(user), outcome });
                 return outcome !== undefined;
               })

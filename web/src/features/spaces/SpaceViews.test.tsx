@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '@/test/render';
 import { NO_CHAIN } from '@/test/fake-space-crypto';
-import { detail, LEE, ME, THEO, member, memberView, spaceView } from './fixtures';
+import { INFRA, LEE, ME, OPS, THEO, detail, member, memberView, spaceView } from './fixtures';
 import type { ChainView } from '@/crypto/types';
 import { type SpaceActions, type SpaceDetailViewProps, SpaceDetailView } from './SpaceDetailView';
 import { SpaceListView } from './SpaceListView';
@@ -252,6 +252,12 @@ describe('SpaceDetailView', () => {
     expect(props.actions.revoke).toHaveBeenCalledWith(expect.stringContaining('20000000'));
   });
 
+  it('offers one way out of a space with a chain, a removal', () => {
+    view({ detail: detail({ trust: { kind: 'verified', view: { ...NO_CHAIN, chained: true, trusted: true } } }) });
+    expect(screen.queryByRole('button', { name: 'Revoke Lee Wong' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove Lee Wong' })).toBeInTheDocument();
+  });
+
   it('says what a revoked or removed member could open and that keys wait', () => {
     view({
       offboarded: {
@@ -303,6 +309,19 @@ describe('SpaceDetailView', () => {
     await user.selectOptions(within(form).getByLabelText('Permission'), 'manage');
     await user.click(within(form).getByRole('button', { name: 'Grant' }));
     expect(props.actions.grant).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(/^user:/), 'manage');
+  });
+
+  it('does not grant what is granted already', async () => {
+    view();
+    const user = userEvent.setup();
+    const form = screen.getByRole('form', { name: 'Grant access' });
+    await user.selectOptions(within(form).getByLabelText('Collection'), INFRA);
+    await user.selectOptions(within(form).getByLabelText('Person or group'), `group:${OPS}`);
+    await user.selectOptions(within(form).getByLabelText('Permission'), 'edit');
+    expect(within(form).getByRole('button', { name: 'Grant' })).toBeDisabled();
+    expect(within(form).getByText(/already has this access\.$/)).toBeInTheDocument();
+    await user.selectOptions(within(form).getByLabelText('Permission'), 'view');
+    expect(within(form).getByRole('button', { name: 'Grant' })).toBeEnabled();
   });
 
   it('adds a collection and a group', async () => {

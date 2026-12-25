@@ -336,10 +336,16 @@ function GrantsCard({
   ];
   const chosenCollection = collection || detail.collections[0]?.id || '';
   const chosenGrantee = grantee || granteeOptions[0]?.value || '';
+  // The chain names every grant; one of a collection this person doesn't see would name nothing they know
+  const grants = detail.view.grants.filter((g) => detail.collections.some((c) => c.id === g.collection));
+  // Granting what is granted already is no change, and the chain takes no record of one
+  const same = detail.view.grants.some(
+    (g) => g.collection === chosenCollection && g.grantee === chosenGrantee && g.permission === permission,
+  );
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!chosenCollection || !chosenGrantee) return;
+    if (!chosenCollection || !chosenGrantee || same) return;
     actions.grant(chosenCollection, chosenGrantee, permission);
   }
 
@@ -348,10 +354,10 @@ function GrantsCard({
       <div className="card-head">
         <h2 id="h-grants">{t('space.grants.title')}</h2>
       </div>
-      {detail.view.grants.length === 0 ? (
+      {grants.length === 0 ? (
         <p className="empty">{t('space.grants.none')}</p>
       ) : (
-        detail.view.grants.map((grant) => {
+        grants.map((grant) => {
           const who = granteeLabel(grant.grantee);
           const what = collectionTitle(grant.collection);
           return (
@@ -400,9 +406,10 @@ function GrantsCard({
               label: t(`space.permission.${p}`),
             }))}
           />
-          <Button type="submit" variant="primary" isDisabled={busy}>
+          <Button type="submit" variant="primary" isDisabled={busy || same}>
             {t('space.grants.add')}
           </Button>
+          {same ? <p className="hint">{t('space.grants.same', { who: granteeLabel(chosenGrantee) })}</p> : null}
         </form>
       ) : null}
     </section>

@@ -105,6 +105,9 @@
   padding: 14px 20px;
   border-top: 1px solid var(--border);
 }
+.inline-form > .hint {
+  flex-basis: 100%;
+}
 .inline-form .field {
   flex: 1 1 200px;
 }

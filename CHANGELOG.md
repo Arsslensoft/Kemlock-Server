@@ -50,6 +50,14 @@ merged changes by their commit titles. This file keeps the summary that people r
   sync.
 - An admin of a space who hasn't been confirmed yet is no longer offered "Invite people", which the server
   refused.
+- The web vault no longer lists the items of a space's collections that aren't shared with you, as locked
+  rows without a name. Someone taken out of a space sees that at once on its open page.
+- After you take someone out of a space, the web vault says how many items they could open. It said there
+  were none in a space whose changes are signed. In such a space "Revoke" is gone: it did the same as
+  "Remove".
+- A member of a space whose custom role lets them manage its groups sees the groups they aren't in.
+- While a space's keys wait to be replaced, a change it can't make yet is refused with that reason, not
+  with "invalid", and giving someone access they already have is no longer offered.
 - A new request to be someone's emergency contact shows on Account security as soon as the page
   opens, and its mail no longer says "1 days".
 - After a change of address, codes mailed for two-step login go to the new address when they went to

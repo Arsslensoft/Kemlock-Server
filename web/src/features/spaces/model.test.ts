@@ -701,8 +701,12 @@ describe('changing a space that has a chain', () => {
     expect(outcome).toEqual({ exposed: [], keysPending: true });
     expect(api.revoke).not.toHaveBeenCalled();
     expect(api.remove).not.toHaveBeenCalled();
-    // Removing and revoking are the same record in a space with a chain.
-    await offboardMember(spaceDeps, loaded, LEE, 'remove');
+    // Removing and revoking are the same record in a space with a chain. What they could open is counted here.
+    const { id } = loaded.view.space;
+    const inInfra = { owner: `space:${id}`, collectionId: INFRA };
+    const elsewhere = [{ owner: `space:${id}`, collectionId: 'other' }, { owner: 'space:other', collectionId: INFRA }];
+    const removed = await offboardMember(spaceDeps, loaded, LEE, 'remove', [inInfra, inInfra, ...elsewhere]);
+    expect(removed.exposed).toEqual([{ collection: INFRA, liveItems: 2 }]);
     expect(crypto.changes.map((c) => c.action)).toEqual(['remove', 'remove']);
   });
 
