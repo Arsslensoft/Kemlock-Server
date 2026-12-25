@@ -557,7 +557,9 @@ const LIVE_RETRY_SECS: u64 = 30;
 /// `GET /kem/v1/live`: a WebSocket of "sync now" nudges for the account's vault and the spaces
 /// it is in when the socket opens. The upgrade is authenticated like any other request; a
 /// membership that ends later stops that space's nudges at the socket's next session check (a
-/// minute), and one that starts is picked up when the client reconnects with a fresh token.
+/// minute), and one that starts is picked up when the client reconnects with a fresh token. A web
+/// page can't set headers here, so it offers its credentials as subprotocols
+/// ([`page_credentials`](crate::live::page_credentials)).
 async fn live<S, P, K, R>(
     State(env): State<Env<S, P, K, R>>,
     caller: Caller,
@@ -591,6 +593,7 @@ where
     // The client sends nothing but pings and a close, so a frame of more than a few KiB is
     // refused before it is buffered, not after 64 MiB of it.
     let upgrade = upgrade
+        .protocols([crate::live::PAGE_PROTOCOL])
         .max_message_size(crate::live::MAX_CLIENT_MESSAGE_BYTES)
         .max_frame_size(crate::live::MAX_CLIENT_MESSAGE_BYTES);
     Ok(upgrade.on_upgrade(move |socket| async move {
@@ -647,7 +650,10 @@ where
             "/kem/v1/sync",
             get(sync::<S, P, K, R>).post(sync_post::<S, P, K, R>),
         )
-        .route("/kem/v1/live", get(live::<S, P, K, R>))
+        .route(
+            "/kem/v1/live",
+            get(live::<S, P, K, R>).layer(axum::middleware::from_fn(crate::live::page_credentials)),
+        )
         .layer(middleware::from_fn_with_state(
             env.clone(),
             nonce_header::<S, P, K, R>,

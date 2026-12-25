@@ -575,7 +575,7 @@ fn doc_sync_post() {}
     get, path = "/kem/v1/live", tag = "sync",
     security(("dpop" = [])),
     responses(
-        (status = 101, description = "A WebSocket that sends {\"type\":\"sync\"} when the account's items change"),
+        (status = 101, description = "A WebSocket that sends {\"type\":\"sync\"} when the account's items change. A web page, which can't set headers on a WebSocket, offers the subprotocols `kemlock-live`, `kemlock-access.` followed by its access token, and `kemlock-proof.` followed by its DPoP proof"),
         (status = 429, description = "The account holds 16 sockets open already", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
