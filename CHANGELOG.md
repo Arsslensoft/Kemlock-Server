@@ -178,6 +178,7 @@ merged changes by their commit titles. This file keeps the summary that people r
   vault only when you do.
 - Single sign-on settings can be saved from the end of the page too, and an unknown address no longer shows
   "Possible man in the middle".
+- A server with no other servers is no longer asked every few seconds where your vault is stored.
 
 ## [0.5.0] - 2026-12-24
 

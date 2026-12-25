@@ -4,11 +4,14 @@ import { api } from '@/app/services';
 
 export const placementApi = createPlacementApi(api);
 
-/** Polled slowly: the banner has to notice a home server that went away or came back. */
+/**
+ * Polled slowly: the banner has to notice a home server that went away or came back. A server with
+ * no others answers 404 (`null` here), which only an admin changes: it is not asked again on a timer.
+ */
 export const placementQuery = queryOptions({
   queryKey: ['placement'],
   queryFn: () => placementApi.placement(),
-  refetchInterval: 30_000,
-  staleTime: 10_000,
+  refetchInterval: (query) => (query.state.data === null ? false : 30_000),
+  staleTime: (query) => (query.state.data === null ? 300_000 : 10_000),
   retry: false,
 });
