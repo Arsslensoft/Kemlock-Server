@@ -33,7 +33,7 @@ use kemlock_crypto::{
     kem1,
     keys::{ITEM_WRAP_LABEL, SecretKey},
     owner::Owner,
-    sealed_box,
+    promotion, sealed_box,
     sig::SigSigningKey,
     space_chain::{
         self as sc, Body, ChainError, CollectionPerm, Commitment, CustomPerm, Grantee, Hash, Id,
@@ -135,6 +135,14 @@ impl PoliciesIn {
     }
 }
 
+/// A server a space's home may have moved to, for a `fence`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct HomeServerIn {
+    server: String,
+    identity_key: String,
+}
+
 /// A change to a space the unlocked account makes as a record.
 #[derive(Deserialize)]
 #[serde(
@@ -205,6 +213,15 @@ pub(crate) enum Change {
     GroupDelete { group: String },
     /// `policies`: the space's rules.
     Policies { policies: PoliciesIn },
+    /// `fence`: the space's home moved to another server, and an Owner confirms it. `promotion` is
+    /// the envelope of the federation promotion record and `servers` those it may have moved to,
+    /// each with its identity key. Nothing is signed unless the record is of this space, is for
+    /// the epoch after the chain's, names one of `servers` as the new home and is signed by that
+    /// server's key ("`fence`").
+    Fence {
+        promotion: String,
+        servers: Vec<HomeServerIn>,
+    },
     /// A `seal` of every key this account holds that a member awaits; no record when none does.
     Seal,
 }
@@ -433,6 +450,8 @@ enum Fail {
     Error(Error),
     /// The verifier refused the record.
     Refused(ChainError),
+    /// The promotion record a `fence` would name doesn't check out.
+    Promotion,
 }
 
 const INVALID: Fail = Fail::Error(Error::Invalid);
@@ -552,6 +571,11 @@ impl<'a> Build<'a> {
         let (seq, prev, epoch) = match self.state.head {
             None => (0u64, [0u8; 32], 1u32),
             Some(head) => (head.seq + 1, head.link, self.state.epoch),
+        };
+        // A fence is the one record that raises the epoch ("Epochs").
+        let epoch = match body {
+            Body::Fence { .. } => epoch.saturating_add(1),
+            _ => epoch,
         };
         let record = Record {
             space: self.space,
@@ -1080,8 +1104,30 @@ impl<'a> Build<'a> {
                 let policies = policies.onto(self.state.policies)?;
                 self.push(Body::Policies { policies })
             }
+            Change::Fence { promotion, servers } => self.fence(promotion, servers),
             Change::Seal => self.seal_held(),
         }
+    }
+
+    /// A `fence` record naming a promotion this has checked.
+    fn fence(&mut self, promotion: &str, servers: &[HomeServerIn]) -> Result<(), Fail> {
+        let envelope = b64::decode(promotion)?;
+        let vault = Owner::space(self.space).to_bytes();
+        let epoch = self.state.epoch.checked_add(1).map(u64::from);
+        for server in servers {
+            let id = ids::parse_uuid(&server.server)?;
+            let identity_key = b64::decode(&server.identity_key)?;
+            let Ok(record) = promotion::verify(&envelope, &identity_key) else {
+                continue;
+            };
+            if record.vault == vault && Some(record.epoch) == epoch && record.new_home == id {
+                return self.push(Body::Fence {
+                    home: id,
+                    promotion: record.hash,
+                });
+            }
+        }
+        Err(Fail::Promotion)
     }
 
     /// A `collection` record: the new key sealed to the confirmed members who reach it through
@@ -1150,6 +1196,11 @@ fn finish(built: Result<Build<'_>, Fail>) -> Result<Built, Error> {
             ok: false,
             reason: error.reason.as_str(),
             seq: error.seq,
+        })),
+        Err(Fail::Promotion) => Ok(Built::Refused(RefusedOut {
+            ok: false,
+            reason: "bad promotion",
+            seq: None,
         })),
         Err(Fail::Error(error)) => Err(error),
     }

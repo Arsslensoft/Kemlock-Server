@@ -97,6 +97,7 @@ pub mod p256;
 pub mod password_wrap;
 pub mod prf_wrap;
 pub mod private_keys;
+pub mod promotion;
 pub mod rand;
 pub mod recovery_kit;
 pub mod rotation;
