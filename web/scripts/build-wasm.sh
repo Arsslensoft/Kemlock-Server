@@ -18,8 +18,8 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 
 if [ "${1:-}" = "test" ]; then
-  wasm-pack test --node crates/kemlock-wasm
-  exec wasm-pack test --node crates/kemlock-import-wasm
+  wasm-pack test --node crates/kemlock-wasm --locked
+  exec wasm-pack test --node crates/kemlock-import-wasm --locked
 fi
 
 if ! command -v wasm-opt >/dev/null 2>&1; then

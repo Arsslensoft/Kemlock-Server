@@ -46,6 +46,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked     --mou
 FROM scratch AS wasm-out
 COPY --from=wasm /pkg /
 
+# The two modules' own tests, run under node (`web/scripts/build-wasm.sh test`). Only CI asks for
+# this stage; no image is made from it.
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS node
+FROM wasm AS wasm-test
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked --mount=type=cache,target=/src/target,id=kemlock-wasm-test-target web/scripts/build-wasm.sh test
+
 # ---------------------------------------------------------------------------------------------
 # The web vault. `web/` has not landed yet, so WITH_WEB=auto builds it only when web/package-lock.json
 # exists; `true` makes a missing web/ an error (use it for releases), `false` skips it.
