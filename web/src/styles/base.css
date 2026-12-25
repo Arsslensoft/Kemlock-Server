@@ -165,3 +165,8 @@ h1.page-title,
     padding-right: 12px;
   }
 }
+
+/* A failure an open dialog is showing is not shown a second time on the page behind it. */
+body:has(.dialog .notice.error) .page > .notice.error {
+  visibility: hidden;
+}
