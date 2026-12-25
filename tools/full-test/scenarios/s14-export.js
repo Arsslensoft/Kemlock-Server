@@ -1,5 +1,6 @@
 // S-14: export Kai's vault each way, import each into Noa's, and count what arrived by kind; then empty Noa's again.
 const fs = await import('node:fs'); const k = await ensure('kai', '/vault'), n = await ensure('noa', '/vault');
+const tick = (p, name) => p.getByRole('radio', { name }).locator('xpath=ancestor::label').click();
 const counts = async (p) => { const t = (await p.locator('nav, aside').first().innerText()).replace(/\s*\n+\s*/g, ' | '); const o = {}; for (const m of t.matchAll(/([A-Z][A-Za-z ]+) \| (\d+)/g)) o[m[1]] = Number(m[2]); return o; };
 const diff = (a, b) => Object.fromEntries(Object.keys(b).filter((x) => (b[x] ?? 0) !== (a[x] ?? 0)).map((x) => [x, (b[x] ?? 0) - (a[x] ?? 0)]));
 const mine = await counts(k); say('   kai has', JSON.stringify(mine));

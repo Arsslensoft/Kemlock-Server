@@ -1,4 +1,11 @@
-// S-08, the settings that limit something: file sizes, the room a person has, wrong passwords, the web vault. Needs `set` of s08-settings.js.
+// S-08, the settings that limit something: file sizes, the room a person has, wrong passwords, the web vault.
+const s = await ensure('sam', '/admin/settings');
+const set = async (group, values) => {
+  await go(s, '/admin/settings', 900);
+  for (const [l, v] of Object.entries(values)) { const f = s.locator('main').getByLabel(l, { exact: true }); if (typeof v === 'boolean') { if ((await f.isChecked()) !== v) await f.locator('xpath=ancestor-or-self::label[1]').first().click(); } else if (await f.evaluate((e) => e.tagName === 'SELECT')) await f.selectOption(v); else await f.fill(v); }
+  if (await btn(s, 'Save ' + group).isEnabled()) { await btn(s, 'Save ' + group).click(); await proof(s, 'sam'); } await sleep(900); const t = await s.locator('main').innerText(); const bad = (await s.locator('main [role=alert]').allInnerTexts()).join(' | '); await go(s, '/admin/events', 300); await go(s, '/admin/settings', 900);
+  for (const [l, v] of Object.entries(values)) { const f = s.locator('main').getByLabel(l, { exact: true }); const now = typeof v === 'boolean' ? await f.isChecked() : await f.inputValue(); if (now !== v) throw new Error(`${l} is ${now}, not ${v}. ${bad}`); } return bad;
+};
 const una = await person('una'); st.people.una.email = 'una@example.dev';
 const addFile = async (p, name, bytes) => { await go(p, '/vault/new?kind=file', 900); await p.locator('input[type=file]').first().setInputFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.alloc(bytes, 7) }); await sleep(500); const n = p.getByLabel('Name', { exact: true }); if ((await n.count()) && !(await n.inputValue())) await n.fill(name); const b = btn(p, 'Save'); if (await b.isEnabled()) await b.click(); for (let i = 0; i < 40 && /new$/.test(new URL(p.url()).pathname) && !(await p.locator('main [role=alert], main .err').count()); i++) await sleep(200); return new URL(p.url()).pathname + ' ' + (await p.locator('main [role=alert], main .err').allInnerTexts()).join(' | '); };
 await step('S-08 the largest file', async () => { await set('Files', { 'Largest file': '1' }); await signIn('una'); const big = await addFile(una, 'two.bin', 2 << 20); await shot(una, 's08-big', false); const small = await addFile(una, 'half.bin', 1 << 19); await set('Files', { 'Largest file': '100' }); return 'too big: ' + big + ' // small: ' + small; });

@@ -25,7 +25,6 @@ main 7777 250 20 s08-settings
 main 7777 250 20 s08-limits
 main 7777 200 20 s06-users
 main 7777 150 10 s07-events
-main 7777 200 20 s12-two-step
 main 7777 200 20 s12-passkey
 main 7777 200 20 s12-security-key
 main 7777 200 20 s04-mailed-code
@@ -33,7 +32,6 @@ main 7777 200 20 s03-address
 main 7777 250 20 s05-emergency
 main 7777 250 20 i01-sso
 main 7777 250 20 i06-only-sso
-main 7777 200 20 i07-kit-new-browser
 main 7777 600 10 u-looks
 fed 7778 200 10 f01-pair
 fed 7778 250 20 f03-copy

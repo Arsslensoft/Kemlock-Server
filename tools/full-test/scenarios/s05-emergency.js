@@ -1,5 +1,5 @@
 // S-05: Sam names Robin as emergency contact, Robin accepts, Sam confirms with the number groups.
-const s = P.sam, r = P.robin;
+const s = await ensure('sam', '/vault'), r = await ensure('robin', '/vault');
 const tail = async (p, from, n = 900) => { const t = await text(p, 9000); const i = t.indexOf(from); return i < 0 ? 'NOT THERE: ' + from + ' in ' + t.slice(-500) : t.slice(i, i + n); };
 await step('S-05 make a login to read later', async () => { await go(s, '/vault/new?type=login', 900); await fill(s, 'Name', 'Bank'); await fill(s, 'Username', 'sam.r'); await fill(s, 'Password', 'S3cret-for-the-bank'); await click(s, 'Save'); await sleep(1500); return s.url(); });
 await step('S-05 invite Robin', async () => { await go(s, '/security', 900); await click(s, 'Add a contact'); await fill(s, 'Their email', 'robin@example.co'); await fill(s, 'Days to wait, 1 to 90', '1'); await click(s, 'Send the invitation'); await proof(s, 'sam'); await sleep(1200); return tail(s, 'Emergency access', 700); });
