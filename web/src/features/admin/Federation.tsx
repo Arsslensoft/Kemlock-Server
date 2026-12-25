@@ -5,6 +5,7 @@ import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
+import { readEvery } from '../../app/readEvery';
 import { admin } from './client';
 import { clock, dateTime, bytes, relative, shortId, span } from './format';
 import { type LabelsOf, KeyBadge } from './keys';
@@ -807,7 +808,7 @@ export default function Federation() {
   const overview = useQuery({
     queryKey: ['admin', 'federation'],
     queryFn: () => admin.federation(),
-    refetchInterval: 15_000,
+    refetchInterval: readEvery(15_000),
   });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['admin', 'federation'] });
   const logs = useMutation({

@@ -6,6 +6,7 @@ import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
+import { readEvery } from '../../app/readEvery';
 import { admin } from './client';
 import { day, dateTime, relative } from './format';
 import { type LabelsOf, KeyBadge } from './keys';
@@ -491,7 +492,7 @@ export default function PeerSecurityPage() {
     queryKey: ['admin', 'peer-security', peerId],
     queryFn: () => admin.peerSecurity(peerId ?? ''),
     enabled: peerId !== undefined,
-    refetchInterval: 15_000,
+    refetchInterval: readEvery(15_000),
   });
   const self = useQuery({ queryKey: ['admin', 'self-security'], queryFn: () => admin.selfSecurity() });
   const federation = useQuery({

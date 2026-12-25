@@ -222,6 +222,8 @@ function answer(request: Request): Answer {
       return { body: pushRelay() };
     case 'GET /federation':
       return { body: federationOverview(now) };
+    case 'GET /federation/pairings':
+      return { body: [] };
     case 'POST /federation/pairing/code':
       return { body: { code: 'HXQ7-42MD-R9KT', expiresAt: now + 540 } };
     case 'POST /federation/pairing':

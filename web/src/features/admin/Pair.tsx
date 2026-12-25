@@ -14,6 +14,7 @@ import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
+import { readEvery } from '../../app/readEvery';
 import { admin } from './client';
 import { clock, bytes, shortId } from './format';
 import { pairFingerprint, shortFingerprint } from './fingerprint';
@@ -432,7 +433,7 @@ export default function Pair() {
   const pairing = useQuery({
     queryKey: ['admin', 'pairing'],
     queryFn: () => admin.pairing(),
-    refetchInterval: 3000,
+    refetchInterval: readEvery(3000),
   });
   const newCode = useMutation({
     mutationFn: () => guard((grant) => admin.newPairingCode(grant)),
