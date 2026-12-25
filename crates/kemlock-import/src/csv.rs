@@ -3,8 +3,9 @@
 //! line, quoted fields may hold line breaks, and a row longer than the header keeps its extra
 //! cells (RoboForm writes its form fields that way).
 //!
-//! Unlike Papa Parse with `skipEmptyLines: false`, a blank line gives no row at all; Bitwarden
-//! turns each into an empty entry named "--".
+//! Unlike Papa Parse with `skipEmptyLines: false`, a blank line gives no row at all, nor does
+//! a line of separators only (a spreadsheet leaves those at the end); Bitwarden turns each into an
+//! empty entry named "--".
 
 use std::borrow::Cow;
 
@@ -202,7 +203,9 @@ fn read_rows(
 
     let finish_row = |rows: &mut Vec<Vec<String>>, row: &mut Vec<String>, field: &mut String| {
         row.push(std::mem::take(field));
-        let blank = row.len() == 1 && row[0].trim().is_empty();
+        // The first row is the header, whose columns may all be unnamed.
+        let blank =
+            (row.len() == 1 || !rows.is_empty()) && row.iter().all(|cell| cell.trim().is_empty());
         let done = std::mem::take(row);
         if !blank {
             rows.push(done);
@@ -309,6 +312,12 @@ mod tests {
         assert_eq!(t.rows.len(), 1);
         assert_eq!(parse("   \n ").headers.len(), 0);
         assert_eq!(parse("").rows.len(), 0);
+    }
+
+    #[test]
+    fn a_line_of_separators_only_makes_no_row() {
+        let t = parse("a,b,c\n1,2,3\n,,\n , ,\n4,,\n,,");
+        assert_eq!(t.rows, [["1", "2", "3"], ["4", "", ""]]);
     }
 
     #[test]
