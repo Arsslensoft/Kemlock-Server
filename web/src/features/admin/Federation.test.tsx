@@ -33,6 +33,21 @@ describe('FederationView', () => {
     expect(peers.getByText(/· 48 ms/)).toBeInTheDocument();
   });
 
+  it('names the vault that changed last and the ones compared, not their ids', () => {
+    const mine: FedVault = { ...OVERVIEW.vaults[0]!, id: 'user:44444444-4444-4444-8444-444444444444', name: null, kind: 'personal', ownerEmail: 'riley@example.net' };
+    const gone = 'space:55555555-5555-4555-8555-555555555555';
+    view({
+      ...OVERVIEW,
+      vaults: [mine],
+      peers: [peer({ lastChangeVault: mine.id })],
+      consistency: [{ at: NOW, peerId: peer().serverId, vaults: [mine.id, gone], ok: true }],
+    });
+    const peers = within(screen.getByRole('region', { name: 'Servers in this federation' }));
+    expect(peers.getByText('riley@example.net')).toBeInTheDocument();
+    expect(screen.getByText(/riley@example\.net, 55555555 match/)).toBeInTheDocument();
+    expect(screen.queryByText(/user:/)).toBeNull();
+  });
+
   it('shows a peer that was never seen, and one that is slow', () => {
     view({
       ...OVERVIEW,

@@ -165,6 +165,11 @@ export function FederationView({
   // The vault whose copies are being chosen, or "new" for one no other server holds yet.
   const [copying, setCopying] = useState<FedVault | 'new' | null>(null);
   const nameOf = (id: string) => (id === self.serverId ? self.name : (peers.find((p) => p.serverId === id)?.name ?? id.slice(0, 8)));
+  /** A vault as the table below names it: the server knows it by an id only. */
+  const vaultName = (id: string) => {
+    const vault = vaults.find((v) => v.id === id);
+    return vault?.name ?? vault?.ownerEmail ?? shortId(id);
+  };
   const stateOf = (id: string): PeerState =>
     id === self.serverId ? self.state : (peers.find((p) => p.serverId === id)?.state ?? 'online');
   /** What accepting an offer for a vault already held changes: the admin accepts these by name. */
@@ -347,7 +352,7 @@ export function FederationView({
                   </td>
                   <td>
                     {peer.lastChangeAt === null ? '—' : relative(peer.lastChangeAt, now)}
-                    {peer.lastChangeVault ? <div className="adm-cell-sub">{peer.lastChangeVault}</div> : null}
+                    {peer.lastChangeVault ? <div className="adm-cell-sub">{vaultName(peer.lastChangeVault)}</div> : null}
                   </td>
                   <td>
                     <KeyBadge identityKey={peer.identityKey} labelsOf={labelsOf} />
@@ -447,7 +452,7 @@ export function FederationView({
             </thead>
             <tbody>
               {vaults.map((vault) => {
-                const name = vault.name ?? vault.ownerEmail ?? shortId(vault.id);
+                const name = vaultName(vault.id);
                 const homeHere = vault.homeId === self.serverId;
                 return (
                   <tr key={vault.id}>
@@ -611,7 +616,7 @@ export function FederationView({
             <h3 id="h-promote">
               {t('admin.fed.promote.title', {
                 self: self.name,
-                vault: promoted.name ?? promoted.ownerEmail ?? shortId(promoted.id),
+                vault: vaultName(promoted.id),
               })}
             </h3>
             <p>
@@ -814,7 +819,7 @@ export function FederationView({
                 <div>
                   {t(entry.ok ? 'admin.fed.consistency.match' : 'admin.fed.consistency.differ', {
                     peer: nameOf(entry.peerId),
-                    vaults: entry.vaults.join(', '),
+                    vaults: entry.vaults.map(vaultName).join(', '),
                   })}
                 </div>
               </li>

@@ -67,6 +67,7 @@ merged changes by their commit titles. This file keeps the summary that people r
 - The web vault no longer logs a blocked script in the browser's console at every load.
 - **Single sign-on works from the Firefox extension.** Firefox never opened the provider's page, and the
   extension said the sign-in was cancelled. Nothing to set or update in the extension.
+- **The Federation page names the vaults**: the last change and the consistency check say whose vault it is, not its internal id, and when some vaults differ only those are listed.
 
 ## [0.5.0] - 2026-12-24
 
