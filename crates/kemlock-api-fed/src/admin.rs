@@ -547,20 +547,19 @@ struct VaultDto {
     /// At the home: the servers it stopped copying the vault to that have not removed it yet.
     /// They are asked again at every visit.
     withdrawing: Vec<WithdrawingDto>,
-    /// The servers that stopped copying the vault to this one, which kept it: it calls itself the
-    /// home, or the account lives here.
-    #[schema(value_type = Vec<String>)]
-    stopped_by: Vec<ServerId>,
+    /// The servers that stopped copying the vault to this one, which kept it, and why.
+    stopped_by: Vec<WithdrawingDto>,
 }
 
-/// A server that still holds a vault no longer copied to it.
+/// A server a vault is no longer copied to, or from, while the copy is still held.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 struct WithdrawingDto {
     #[schema(value_type = String)]
     peer: ServerId,
-    /// Why it keeps the vault, as it last answered: `home` (it calls itself the home),
-    /// `own-account` or `other`. Absent while it has not answered.
+    /// Why the copy is kept: `home` (the server that holds it calls itself the home),
+    /// `own-account`, `unsynced` (it holds changes the home has not taken), `sends` (it holds
+    /// Sends made there) or `other`. Absent while the server has not answered.
     kept: Option<&'static str>,
 }
 
@@ -886,7 +885,14 @@ fn vault_dto(view: &VaultView) -> VaultDto {
             kept: kept.map(Kept::as_str),
         })
         .collect();
-    dto.stopped_by.clone_from(&view.stopped_by);
+    dto.stopped_by = view
+        .stopped_by
+        .iter()
+        .map(|(peer, kept)| WithdrawingDto {
+            peer: *peer,
+            kept: Some(kept.as_str()),
+        })
+        .collect();
     dto
 }
 

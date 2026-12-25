@@ -10,23 +10,25 @@ use kemlock_app::devices::ApprovalRepo;
 use kemlock_app::ports::{DeviceRepo, ItemStore, RefreshToken, ServerInfo, TokenRepo, UserRepo};
 use kemlock_app::privacy::{AccountEraser, PrivacyLog};
 use kemlock_app::profile::ProfileRepo;
+use kemlock_app::sends::SendRepo;
 use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
 use kemlock_app::sso::{SsoIdentity, SsoIdentityRepo, SsoSettings, SsoSettingsRepo};
+use kemlock_domain::sends::{SendId, SendKind, SendRecord};
 use kemlock_domain::spaces::{CustomPermissions, Member, MemberState, Space, SpaceRole};
 use kemlock_domain::unlock::{ApprovalId, ApprovalState, AuthRequest};
 use kemlock_domain::{
     DedupTag, DeviceId, DeviceKind, Email, EmailChange, ItemId, Owner, Revision, Role, ServerId,
-    SpaceId, TagSet, User, UserId,
+    SpaceId, TagSet, User, UserId, VersionVector,
 };
 use kemlock_federation::eventsync::{EventSync, LogEntry};
 use kemlock_federation::extra::{
     AccountStanding, ErasureOutbox, FedAdminRepo, MemberApply, MemberStore, StoredOffer,
-    VaultErasure,
+    VaultErased, VaultErasure, Withdrawal,
 };
 use kemlock_federation::home::VaultFederation;
 use kemlock_federation::members::{MemberAccount, MemberDevice};
 use kemlock_federation::message::OfferState;
-use kemlock_federation::ports::{PeerRepo, VaultRepo};
+use kemlock_federation::ports::{PeerRepo, ReplicaStore, VaultRepo};
 use kemlock_federation::relay::{LearnedKey, OriginKeys};
 use kemlock_store_sql::SqlStore;
 use time::macros::datetime;
@@ -41,6 +43,35 @@ async fn account_with_items(store: &SqlStore, name: &str, items: usize) -> (User
         ids.push(id);
     }
     (account, ids)
+}
+
+fn gone(done: Result<Withdrawal, kemlock_app::ports::StoreError>) -> VaultErased {
+    match done.expect("a withdrawal") {
+        Withdrawal::Erased(erased) => erased,
+        kept => panic!("kept: {kept:?}"),
+    }
+}
+
+fn note(owner: UserId) -> SendRecord {
+    let made = datetime!(2026-06-01 12:00:00 UTC);
+    SendRecord {
+        id: SendId::random(),
+        owner,
+        kind: SendKind::Text,
+        meta: vec![1; 40],
+        sealed_key: vec![2; 64],
+        payload: vec![3; 60],
+        file: None,
+        password: None,
+        max_access: None,
+        access_count: 0,
+        hide_email: false,
+        disabled: false,
+        expires_at: None,
+        deletion_at: made + time::Duration::days(7),
+        created_at: made,
+        revised_at: made,
+    }
 }
 
 async fn events_named(store: &SqlStore, action: &str) -> usize {
@@ -1703,9 +1734,22 @@ async fn a_withdrawn_copy_goes_and_can_be_copied_here_again() {
     let item = ItemId::random();
     put(&store, draft(item, vault, None, 1)).await;
 
-    let erased = VaultErasure::withdraw_vault(&store, vault, home)
+    // A change the home is not known to hold keeps the whole copy.
+    let kept = VaultErasure::withdraw_vault(&store, vault, home, &VersionVector::new()).await;
+    assert_eq!(kept, Ok(Withdrawal::Untaken));
+    assert!(ItemStore::get(&store, item).await.expect("read").is_some());
+
+    // So does a Send made here, which the home never takes.
+    let has = ReplicaStore::latest(&store, vault).await.expect("latest");
+    let send = note(id);
+    SendRepo::add_send(&store, &send).await.expect("a Send");
+    let kept = VaultErasure::withdraw_vault(&store, vault, home, &has).await;
+    assert_eq!(kept, Ok(Withdrawal::Sends));
+    SendRepo::remove_send(&store, send.id)
         .await
-        .expect("removed");
+        .expect("deleted");
+
+    let erased = gone(VaultErasure::withdraw_vault(&store, vault, home, &has).await);
 
     assert_eq!(erased.items, 1);
     assert_eq!(erased.accounts, 1);
@@ -1724,10 +1768,15 @@ async fn a_withdrawal_never_removes_an_account_that_lives_here() {
     let store = memory().await;
     let (ada, items) = account_with_items(&store, "ada", 2).await;
 
-    let refused =
-        VaultErasure::withdraw_vault(&store, Owner::User(ada.id), ServerId::random()).await;
+    let refused = VaultErasure::withdraw_vault(
+        &store,
+        Owner::User(ada.id),
+        ServerId::random(),
+        &VersionVector::new(),
+    )
+    .await;
 
-    assert_eq!(refused, Err(kemlock_app::ports::StoreError::Duplicate));
+    assert_eq!(refused, Ok(Withdrawal::OwnAccount));
     assert!(
         UserRepo::by_id(&store, ada.id)
             .await
@@ -1780,9 +1829,10 @@ async fn a_withdrawn_space_goes_with_the_account_copies_that_were_only_here_for_
         .await
         .expect("settings");
 
-    let erased = VaultErasure::withdraw_vault(&store, Owner::Space(space), home)
-        .await
-        .expect("removed");
+    let erased = gone(
+        VaultErasure::withdraw_vault(&store, Owner::Space(space), home, &VersionVector::new())
+            .await,
+    );
 
     assert_eq!(erased.accounts, 1);
     assert_eq!(SpaceRepo::load(&store, space).await, Ok(None));

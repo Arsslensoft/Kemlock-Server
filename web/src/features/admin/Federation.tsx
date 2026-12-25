@@ -207,8 +207,8 @@ export function FederationView({
   // A server that was told to delete its copy and kept it, and one that stopped copying here
   // while this server kept the vault: both are for the admin to settle.
   const keptBy = vaults.flatMap((vault) => (vault.withdrawing ?? []).flatMap((w) => (w.kept ? [{ vault, peerId: w.peerId, kept: w.kept }] : [])));
-  const stopped = vaults.flatMap((vault) => (vault.stoppedBy ?? []).map((peerId) => ({ vault, peerId })));
-  const KEPT = { home: 'home', 'own-account': 'account', other: 'other' } as const;
+  const stopped = vaults.flatMap((vault) => (vault.stoppedBy ?? []).map((s) => ({ vault, peerId: s.peerId, kept: s.kept })));
+  const KEPT = { home: 'home', 'own-account': 'account', unsynced: 'unsynced', sends: 'sends', other: 'other' } as const;
 
   return (
     <>
@@ -298,14 +298,18 @@ export function FederationView({
         </div>
       ))}
 
-      {stopped.map(({ vault, peerId }) => (
-        <div className="adm-banner bad" role="alert" key={`${vault.id} ${peerId}`}>
-          <p>
-            <b>{t('admin.fed.stopped.title', { peer: nameOf(peerId), vault: nameOfVault(vault.id) })}</b>{' '}
-            {t(vault.homeId === self.serverId ? 'admin.fed.stopped.home' : 'admin.fed.stopped.account', { peer: nameOf(peerId) })}
-          </p>
-        </div>
-      ))}
+      {stopped.map(({ vault, peerId, kept }) => {
+        // A copy that waits for the home to take what it holds is no conflict.
+        const waits = kept === 'unsynced' || kept === 'sends';
+        return (
+          <div className={waits ? 'adm-banner' : 'adm-banner bad'} role={waits ? 'status' : 'alert'} key={`${vault.id} ${peerId}`}>
+            <p>
+              <b>{t('admin.fed.stopped.title', { peer: nameOf(peerId), vault: nameOfVault(vault.id) })}</b>{' '}
+              {t(`admin.fed.stopped.${waits ? kept : vault.homeId === self.serverId ? 'home' : 'account'}`, { peer: nameOf(peerId) })}
+            </p>
+          </div>
+        );
+      })}
 
       <section className="card" aria-labelledby="h-peers">
         <div className="adm-head">

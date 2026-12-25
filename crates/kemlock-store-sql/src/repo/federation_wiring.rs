@@ -30,11 +30,11 @@ use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::spaces::MemberState;
 use kemlock_domain::{
     Attachment, AttachmentId, BlobId, Device, DeviceId, Email, ItemId, Owner, Role, ServerId, User,
-    UserId,
+    UserId, VersionVector,
 };
 use kemlock_federation::extra::{
     AccountStanding, Acknowledgement, BlobSync, ErasureOutbox, FedAdminRepo, Leases, MemberApply,
-    MemberStore, PendingErasure, PromotionMode, StoredOffer, VaultErased, VaultErasure,
+    MemberStore, PendingErasure, PromotionMode, StoredOffer, VaultErased, VaultErasure, Withdrawal,
 };
 use kemlock_federation::home::{Policy, VaultFederation};
 use kemlock_federation::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
@@ -1495,12 +1495,13 @@ impl VaultErasure for SqlStore {
         &self,
         vault: Owner,
         home: ServerId,
-    ) -> Result<VaultErased, StoreError> {
+        has: &VersionVector,
+    ) -> Result<Withdrawal, StoreError> {
         let txn = self.writer().begin().await.store()?;
-        match withdraw_replica_vault(&txn, self.origin(), vault, home).await {
-            Ok(erased) => {
+        match withdraw_replica_vault(&txn, self.origin(), vault, home, has).await {
+            Ok(done) => {
                 txn.commit().await.store()?;
-                Ok(erased)
+                Ok(done)
             }
             Err(err) => {
                 if let Err(rollback) = txn.rollback().await {

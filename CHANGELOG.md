@@ -19,6 +19,10 @@ merged changes by their commit titles. This file keeps the summary that people r
   items it already has, behind its own lock, so a lost one means changing the important passwords
   too. An app connected from that page now shows up in it without a reload.
 - **An open web vault reads the next change within 20 seconds**, even if an earlier read never ended.
+- **Stopping to copy a vault no longer deletes what only the copy holds.** If people saved at the
+  other server while the two could not reach each other, those changes and files come home first,
+  and only then is the copy deleted. A copy with Sends that were made there is kept until they are
+  deleted, and both consoles say so.
 
 ## [0.5.1] - 2026-12-25
 

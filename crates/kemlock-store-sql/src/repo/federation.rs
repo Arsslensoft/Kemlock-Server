@@ -407,6 +407,21 @@ fn uncovered_siblings(since: &VersionVector) -> Condition {
     any.add(item_siblings::Column::Origin.is_not_in(known))
 }
 
+/// Whether `owner` has a version, head or sibling, that `since` does not cover.
+pub(super) async fn holds_uncovered(
+    txn: &DatabaseTransaction,
+    owner: Owner,
+    since: &VersionVector,
+) -> Result<bool, StoreError> {
+    let mut heads = items::Entity::find().filter(items_of(owner));
+    let mut siblings = item_siblings::Entity::find().filter(siblings_of(owner));
+    if !since.is_empty() {
+        heads = heads.filter(uncovered_items(since));
+        siblings = siblings.filter(uncovered_siblings(since));
+    }
+    Ok(heads.one(txn).await.store()?.is_some() || siblings.one(txn).await.store()?.is_some())
+}
+
 /// The head of an item and its siblings.
 async fn held_versions(
     txn: &DatabaseTransaction,

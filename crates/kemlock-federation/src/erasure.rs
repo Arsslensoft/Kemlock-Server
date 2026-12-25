@@ -20,16 +20,23 @@
 //! vault's settings. The server is then sent an [`Request::Offer`] that doesn't name it, over the
 //! same authenticated session, and deletes its copy as an unpairing would
 //! ([`Replica::receive_withdrawal`]). Nothing on the wire is new.
+//!
+//! The copy may be the only place a change is, so the home first takes what the server holds
+//! ([`Replica::take_back`]), and the server keeps its copy while it holds anything the home has
+//! not taken, or a Send made there.
 
 use crate::error::{FedError, Result};
-use crate::extra::{PendingErasure, VaultErased};
-use crate::message::{OfferState, Request, Response};
+use crate::extra::{PendingErasure, VaultErased, Withdrawal};
+use crate::message::{MAX_PAGES_PER_VISIT, OfferState, Request, Response};
 use crate::notes::Kept;
 use crate::ports::PeerState;
 use crate::replicate::{Channel, FedStore, Replica};
 use kemlock_domain::{Owner, ServerId};
 
+use crate::blobs::MAX_FETCH;
+use crate::job::VISIT_DEADLINE;
 use kemlock_app::ports::StoreError;
+use std::time::Instant;
 
 /// What a replica answers when the vault's account lives on it (it is not a copy), so that no
 /// peer, whoever it has become, can have a local account's vault erased. It is final: the home
@@ -39,6 +46,12 @@ pub const ERASE_LOCAL_ACCOUNT: &str = "this server holds that vault's account it
 /// What a server that calls itself a vault's home answers a former home that asks it to remove
 /// its copy. The asker reads it back, so both say the same words.
 pub const HOME_IS_HERE: &str = "this server is the vault's home now";
+
+/// What a replica answers while it holds changes the home has not taken.
+pub const NOT_TAKEN: &str = "this server holds changes the home has not taken";
+
+/// What a replica answers while it holds Sends made on it, which no other server has.
+pub const SENDS_HERE: &str = "this server holds Sends that were made here";
 
 /// What a queued entry asks of a peer.
 enum Owed {
@@ -147,7 +160,7 @@ impl<S: FedStore> Replica<S> {
             // Told apart from "not held here" only for a server that was this vault's home: to
             // any other the answer is the same, so it can't ask which vaults live here.
             if held.home == me && held.home_history.iter().any(|(_, home)| *home == peer) {
-                self.notes().stopped.insert((peer, vault));
+                self.notes().stopped.insert((peer, vault), Kept::Home);
                 return Err(FedError::Refused(HOME_IS_HERE));
             }
             return Ok(());
@@ -155,15 +168,33 @@ impl<S: FedStore> Replica<S> {
         if epoch < held.epoch {
             return Err(FedError::Refused("the vault has had another home since"));
         }
-        let erased = match self.store.withdraw_vault(vault, peer).await {
-            Ok(erased) => erased,
-            Err(StoreError::Duplicate) => {
-                self.notes().stopped.insert((peer, vault));
-                return Err(FedError::Refused(ERASE_LOCAL_ACCOUNT));
+        // What the home holds: what was pulled from it, and what it said it holds when it pulled
+        // here. After a cancel its pulls pass over versions it never got, so they prove nothing.
+        let mut has = self.store.peer_cursor(peer, vault).await?;
+        if self.store.withheld(peer, vault).await?.is_none()
+            && let Some(taken) = self.notes().taken.get(&(peer, vault))
+        {
+            has.merge(taken);
+        }
+        let (kept, why) = match self.store.withdraw_vault(vault, peer, &has).await? {
+            Withdrawal::Erased(erased) => {
+                self.notes().stopped.remove(&(peer, vault));
+                return self.after_withdrawal(peer, vault, erased).await;
             }
-            Err(e) => return Err(e.into()),
+            Withdrawal::OwnAccount => (Kept::OwnAccount, ERASE_LOCAL_ACCOUNT),
+            Withdrawal::Untaken => (Kept::Unsynced, NOT_TAKEN),
+            Withdrawal::Sends => (Kept::Sends, SENDS_HERE),
         };
-        self.notes().stopped.remove(&(peer, vault));
+        self.notes().stopped.insert((peer, vault), kept);
+        Err(FedError::Refused(why))
+    }
+
+    async fn after_withdrawal(
+        &self,
+        peer: ServerId,
+        vault: Owner,
+        erased: VaultErased,
+    ) -> Result<()> {
         let files_failed = self.delete_erased_files(&erased).await?;
         tracing::info!(
             %peer,
@@ -206,6 +237,39 @@ impl<S: FedStore> Replica<S> {
         })
     }
 
+    /// Takes what `peer` holds of a vault this server no longer copies to it, before it is asked
+    /// to delete its copy: every change and every attachment. False when something is still only
+    /// there.
+    async fn take_back<C: Channel>(
+        &self,
+        channel: &mut C,
+        peer: ServerId,
+        vault: Owner,
+    ) -> Result<bool> {
+        let pulled = match self.pull_from(channel, peer, vault).await {
+            Ok(pulled) => pulled,
+            // It serves no copy of it (an offer never accepted, or a copy already gone).
+            Err(FedError::Remote(detail)) if detail == "unknown vault" => return Ok(true),
+            Err(e) => return Err(e),
+        };
+        if pulled.pages >= MAX_PAGES_PER_VISIT {
+            return Ok(false);
+        }
+        // A pull's cursor moves past what was left out; comparing finds it again every time.
+        let compared = self.reconcile_from(channel, peer, vault).await?;
+        if compared.fetched.refused > 0 || compared.fetched.retry > 0 {
+            return Ok(false);
+        }
+        // Its cursor moved since the last pull asked: asking again tells the peer what arrived.
+        self.pull_from(channel, peer, vault).await?;
+        self.store.set_blob_cursor(peer, vault, [0; 16]).await?;
+        let until = Instant::now() + VISIT_DEADLINE / 3;
+        let files = self
+            .copy_blobs(channel, peer, vault, until, MAX_FETCH)
+            .await?;
+        Ok(!files.unfinished && files.deferred == 0 && files.skipped == files.gone)
+    }
+
     /// Tells `peer`, over `channel`, about each vault this server erased that the peer holds a
     /// copy of, and each one it stopped copying there. An entry the peer acknowledges is
     /// completed; one it refuses or can't take stays queued for the next session. Returns how
@@ -236,6 +300,20 @@ impl<S: FedStore> Replica<S> {
                     continue;
                 }
             };
+            if withdrawal && self.store.get_vault(vault).await?.is_some() {
+                match self.take_back(channel, peer, vault).await {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.notes().kept.insert((peer, vault), Kept::Unsynced);
+                        tracing::warn!(%peer, ?vault, "a peer holds what couldn't be taken back yet: not asked to delete");
+                        continue;
+                    }
+                    Err(e) => {
+                        tracing::warn!(%peer, ?vault, error = %e, "couldn't take a vault back before asking a peer to delete it");
+                        continue;
+                    }
+                }
+            }
             match channel.call(&request).await? {
                 Response::Ack if !withdrawal => {
                     self.store.complete_erasure(peer, vault).await?;
@@ -255,6 +333,8 @@ impl<S: FedStore> Replica<S> {
                     let kept = match detail.as_str() {
                         HOME_IS_HERE => Kept::Home,
                         ERASE_LOCAL_ACCOUNT => Kept::OwnAccount,
+                        NOT_TAKEN => Kept::Unsynced,
+                        SENDS_HERE => Kept::Sends,
                         _ => Kept::Other,
                     };
                     self.notes().kept.insert((peer, vault), kept);
@@ -297,6 +377,29 @@ mod tests {
     impl Channel for Direct<'_> {
         async fn call(&mut self, request: &Request) -> Result<Response> {
             Ok(self.remote.serve(self.caller, request, NOW).await.response)
+        }
+    }
+
+    fn send_of(owner: UserId) -> kemlock_domain::sends::SendRecord {
+        use kemlock_domain::sends::{SendId, SendKind, SendRecord};
+        let made = time::OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(NOW as i64);
+        SendRecord {
+            id: SendId::random(),
+            owner,
+            kind: SendKind::Text,
+            meta: vec![1; 40],
+            sealed_key: vec![2; 64],
+            payload: vec![3; 60],
+            file: None,
+            password: None,
+            max_access: None,
+            access_count: 0,
+            hide_email: false,
+            disabled: false,
+            expires_at: None,
+            deletion_at: made + time::Duration::days(7),
+            created_at: made,
+            revised_at: made,
         }
     }
 
@@ -464,6 +567,133 @@ mod tests {
         );
     }
 
+    /// The link was down while people went on saving at B, and A stops copying before the two
+    /// meet again: what only B holds goes to A first, and B deletes nothing until it has.
+    #[tokio::test]
+    async fn what_only_the_copy_holds_reaches_the_home_before_the_copy_goes() {
+        use crate::extra::BlobSync as _;
+        use crate::ports::ReplicaStore as _;
+        use crate::sendsync::SendSync as _;
+        use crate::testing::draft;
+        let (a, b, vault) = copied().await;
+        let (a_id, b_id) = (a.server_id(), b.server_id());
+        let Owner::User(user) = vault else {
+            unreachable!("a personal vault");
+        };
+        let saved = [ItemId::random(), ItemId::random()];
+        for item in saved {
+            b.store
+                .put(draft(item, vault, None, 1, 1_000))
+                .expect("saved at B");
+        }
+        let attached = kemlock_domain::Attachment {
+            id: kemlock_domain::AttachmentId::random(),
+            item: saved[0],
+            owner: vault,
+            blob: kemlock_domain::BlobId::random(),
+            size: 65_680,
+            status: kemlock_domain::AttachmentStatus::Ready,
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+        };
+        b.store
+            .add_replicated_attachment(&attached)
+            .await
+            .expect("attached at B");
+        let send = send_of(user);
+        b.store.put_send(send.clone());
+        stop_copying(&a, vault).await;
+
+        let mut channel = Direct {
+            remote: &b,
+            caller: a_id,
+        };
+        assert_eq!(
+            a.forward_erasures(&mut channel, b_id)
+                .await
+                .expect("a visit"),
+            0
+        );
+        for item in saved {
+            assert!(
+                !a.store
+                    .export_items(vault, &[item])
+                    .await
+                    .expect("read")
+                    .is_empty()
+            );
+        }
+        assert!(
+            a.store
+                .attachment(attached.id)
+                .await
+                .expect("read")
+                .is_some()
+        );
+        // The Send can't go to A, so B keeps the copy and both say why.
+        assert!(b.store.get_vault(vault).await.expect("get").is_some());
+        assert_eq!(a.kept_by(b_id, vault), Some(Kept::Sends));
+        assert_eq!(b.stopped_copying(vault), vec![(a_id, Kept::Sends)]);
+
+        b.store.remove_send(send.id);
+        assert!(b.store.send_row(send.id).await.expect("read").is_none());
+        assert_eq!(
+            a.forward_erasures(&mut channel, b_id)
+                .await
+                .expect("a visit"),
+            1
+        );
+        assert!(b.store.get_vault(vault).await.expect("get").is_none());
+        for item in saved {
+            assert!(
+                !a.store
+                    .export_items(vault, &[item])
+                    .await
+                    .expect("read")
+                    .is_empty()
+            );
+            assert!(
+                b.store
+                    .export_items(vault, &[item])
+                    .await
+                    .expect("read")
+                    .is_empty()
+            );
+        }
+    }
+
+    /// A home that asks without having taken everything (an older one, or a save that came in
+    /// between) is refused.
+    #[tokio::test]
+    async fn a_copy_with_changes_the_home_has_not_taken_is_kept() {
+        use crate::testing::draft;
+        let (a, b, vault) = copied().await;
+        let a_id = a.server_id();
+        b.store
+            .put(draft(ItemId::random(), vault, None, 1, 1_000))
+            .expect("saved at B");
+
+        let answer = b
+            .serve(
+                a_id,
+                &Request::Offer {
+                    vault,
+                    home: a_id,
+                    epoch: 1,
+                    replicas: Vec::new(),
+                },
+                NOW,
+            )
+            .await
+            .response;
+
+        assert!(
+            matches!(&answer, Response::Error { detail, .. } if detail == NOT_TAKEN),
+            "{answer:?}"
+        );
+        assert!(b.store.get_vault(vault).await.expect("get").is_some());
+        assert_eq!(b.stopped_copying(vault), vec![(a_id, Kept::Unsynced)]);
+    }
+
     #[tokio::test]
     async fn a_withdrawn_offer_can_no_longer_be_accepted() {
         let ia = identity(1, NOW, &Suite::IMPLEMENTED);
@@ -566,7 +796,7 @@ mod tests {
         );
         assert!(b.store.get_vault(vault).await.expect("get").is_some());
         assert_eq!(a.kept_by(b_id, vault), Some(Kept::Home));
-        assert_eq!(b.stopped_copying(vault), vec![a_id]);
+        assert_eq!(b.stopped_copying(vault), vec![(a_id, Kept::Home)]);
         assert_eq!(
             a.store.pending_erasures(b_id).await.expect("pending").len(),
             1

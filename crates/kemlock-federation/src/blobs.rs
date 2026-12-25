@@ -235,6 +235,8 @@ pub struct BlobReport {
     pub deferred: usize,
     /// Entries left out: an item this vault doesn't hold, or a file another row already holds.
     pub skipped: usize,
+    /// Of those, the ones whose item this server holds no version of.
+    pub gone: usize,
     /// The listing stopped (its pages or its time ran out) before the end: the rest comes at the
     /// next visit, from where it stopped.
     pub unfinished: bool,
@@ -500,6 +502,20 @@ impl<S: FedStore> Replica<S> {
         until: Instant,
     ) -> Result<BlobReport> {
         self.authorize(peer, vault).await?;
+        self.copy_blobs(channel, peer, vault, until, ON_DEMAND_THRESHOLD)
+            .await
+    }
+
+    /// [`sync_blobs_until`](Self::sync_blobs_until) without asking whether `peer` is one of the
+    /// vault's servers, fetching files of up to `threshold` bytes.
+    pub(crate) async fn copy_blobs<C: Channel>(
+        &self,
+        channel: &mut C,
+        peer: ServerId,
+        vault: Owner,
+        until: Instant,
+        threshold: u64,
+    ) -> Result<BlobReport> {
         let mut report = BlobReport::default();
         let mut after = self.store.blob_cursor(peer, vault).await?;
         for _ in 0..crate::message::MAX_PAGES_PER_VISIT {
@@ -556,13 +572,13 @@ impl<S: FedStore> Replica<S> {
                     // and the file one no other row (an attachment, or a Send's) holds, or the
                     // peer could hang a file on an item it doesn't own or make this server
                     // serve, and later delete, a file that belongs to another row.
-                    if self
+                    let gone = self
                         .store
                         .export_items(vault, &[entry.item])
                         .await?
-                        .is_empty()
-                        || self.blob_in_use(entry.blob).await?
-                    {
+                        .is_empty();
+                    report.gone += usize::from(gone);
+                    if gone || self.blob_in_use(entry.blob).await? {
                         tracing::info!(%peer, attachment = ?entry.attachment, "an attachment of a peer was left out: its item isn't this vault's, or its file is another row's");
                         report.skipped += 1;
                         continue;
@@ -590,7 +606,7 @@ impl<S: FedStore> Replica<S> {
                 if present {
                     continue;
                 }
-                if entry.size > ON_DEMAND_THRESHOLD {
+                if entry.size > threshold {
                     report.deferred += 1;
                 } else if self
                     .fetch_blob_until(channel, vault, entry.blob, entry.size, until)

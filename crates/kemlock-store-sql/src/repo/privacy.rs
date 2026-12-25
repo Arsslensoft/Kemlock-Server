@@ -5,6 +5,7 @@
 //! handle is used inside it: on SQLite the writer pool holds one connection, so a call through
 //! `self.writer()` while the transaction is open would wait for itself.
 
+use super::federation::holds_uncovered;
 use super::federation_forget::other_home;
 use super::items::lock_meta;
 use crate::convert::{corrupt, utc};
@@ -23,7 +24,9 @@ use crate::tables::federation::{
 };
 use crate::tables::federation_keys::learned_keys;
 use crate::tables::federation_logs::peer_events;
-use crate::tables::federation_wiring::{erased_accounts, signed_out_devices};
+use crate::tables::federation_wiring::{
+    erased_accounts, federation_replicated_sends, signed_out_devices,
+};
 use crate::tables::federation_wiring::{
     federation_erasures, peer_blob_cursors, replicated_accounts, vault_offers, vault_rank_pins,
 };
@@ -58,7 +61,7 @@ use kemlock_app::spaces::{OWNER_REQUIRED, SpaceRepo};
 use kemlock_domain::privacy::{Retention, SignInEntry, StoredEvent, stored_ip};
 use kemlock_domain::spaces::Member;
 use kemlock_domain::{BlobId, Device, Item, Owner, ServerId, SpaceId, User, UserId, VersionVector};
-use kemlock_federation::extra::VaultErased;
+use kemlock_federation::extra::{VaultErased, Withdrawal};
 use kemlock_federation::home::Policy;
 use kemlock_federation::message::OfferState;
 use sea_orm::ActiveValue::Set;
@@ -1112,29 +1115,40 @@ pub(crate) async fn erase_replica_vault(
 /// transaction as an unpairing deletes it: a space whole, a personal vault with the account copy
 /// that was here for it, and the account copies of `home` that were only here as members of this
 /// space. An account that stays for another vault keeps its row. No account is remembered as
-/// erased, so the vault can be copied here again. `Duplicate`, and nothing deleted, for the
-/// personal vault of an account that lives here.
+/// erased, so the vault can be copied here again. Nothing is deleted for the personal vault of an
+/// account that lives here, while a version is held that `has` doesn't cover, or while the vault's
+/// owner has a Send that was made here.
 pub(crate) async fn withdraw_replica_vault(
     txn: &DatabaseTransaction,
     me: ServerId,
     vault: Owner,
     home: ServerId,
-) -> Result<VaultErased, StoreError> {
+    has: &VersionVector,
+) -> Result<Withdrawal, StoreError> {
     lock_meta(txn).await?;
     let (owner_type, owner_id) = owner_parts(vault);
     let mut rows = ErasedRows::default();
     let mut accounts = 0;
+    let account = match vault {
+        Owner::User(_) => users::Entity::find_by_id(owner_id).one(txn).await.store()?,
+        Owner::Space(_) => None,
+    };
+    let copy = replicated_accounts::Entity::find_by_id(owner_id)
+        .one(txn)
+        .await
+        .store()?
+        .is_some_and(|copy| copy.home != me.0);
+    if account.is_some() && !copy {
+        return Ok(Withdrawal::OwnAccount);
+    }
+    if holds_uncovered(txn, vault, has).await? {
+        return Ok(Withdrawal::Untaken);
+    }
+    if matches!(vault, Owner::User(_)) && holds_own_send(txn, owner_id).await? {
+        return Ok(Withdrawal::Sends);
+    }
     match vault {
         Owner::User(_) => {
-            let account = users::Entity::find_by_id(owner_id).one(txn).await.store()?;
-            let copy = replicated_accounts::Entity::find_by_id(owner_id)
-                .one(txn)
-                .await
-                .store()?
-                .is_some_and(|copy| copy.home != me.0);
-            if account.is_some() && !copy {
-                return Err(StoreError::Duplicate);
-            }
             let member = members::Entity::find()
                 .filter(members::Column::UserId.eq(owner_id))
                 .one(txn)
@@ -1207,11 +1221,31 @@ pub(crate) async fn withdraw_replica_vault(
         }
     }
     forget_replica_extras(txn, owner_type, owner_id).await?;
-    Ok(VaultErased {
+    Ok(Withdrawal::Erased(VaultErased {
         items: rows.items,
         blobs: rows.blobs,
         accounts,
-    })
+    }))
+}
+
+/// Whether `user` has a Send that was made on this server: one that no other server copied here.
+async fn holds_own_send(txn: &DatabaseTransaction, user: Uuid) -> Result<bool, StoreError> {
+    let sends = sends::Entity::find()
+        .filter(sends::Column::OwnerId.eq(user))
+        .all(txn)
+        .await
+        .store()?;
+    for send in sends {
+        if federation_replicated_sends::Entity::find_by_id(send.id)
+            .one(txn)
+            .await
+            .store()?
+            .is_none()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// What federation keeps beside a replica's copy of a vault, and the event that says it went.

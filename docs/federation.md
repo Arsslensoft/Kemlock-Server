@@ -1158,6 +1158,16 @@ What tells the two apart is that the home still holds the vault's settings. The 
 left, over the same authenticated session. No message or signed format is new, and the trust is that
 of `Erase`: the vault's home deletes the copy it asked the server to hold.
 
+The copy may be the only place a change is, when people went on saving there while the two could not
+reach each other. So the home first takes what the server holds: it pulls, compares the hash trees
+and fetches what differs, and fetches the attachments, however large. It sends the offer only when
+all of it arrived. The server checks too, and keeps the whole copy while it holds a version the home
+has not taken (by the home's own pulls, which is why the home pulls again before it asks, also after
+a restart), or a Send that was made there. A Send made on a replica is never taken: it goes when its
+owner deletes it there. Both consoles say which of the two holds the copy up. A version whose queue
+was cancelled ("Waiting to be sent") is never sent, so the server keeps the copy while it has one
+the home lacks, until the queue is resumed.
+
 The server acts only for the vault's home as it holds it, and only for its current epoch or a later
 one. It drops the offer of that peer, so an offer not yet accepted can't be accepted any more, and
 deletes an accepted copy as an unpairing does: a space whole, a personal vault with the copied

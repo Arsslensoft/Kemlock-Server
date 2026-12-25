@@ -5,7 +5,7 @@
 use crate::change::{ChangeRecord, MAX_LINEAGE};
 use crate::conflict::{Rank, Version, merge_ranked};
 use crate::eventsync::{EventSync, LogEntry, PeerEvent};
-use crate::extra::{ErasureOutbox, PendingErasure, VaultErased, VaultErasure};
+use crate::extra::{ErasureOutbox, PendingErasure, VaultErased, VaultErasure, Withdrawal};
 use crate::hashtree::{Leaf, leaf_digest};
 use crate::home::{Policy, VaultFederation, home_index, keep_earlier, peek_promotion};
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
@@ -1505,10 +1505,27 @@ impl VaultErasure for MemoryStore {
         &self,
         vault: Owner,
         _home: ServerId,
-    ) -> Result<VaultErased, StoreError> {
+        has: &VersionVector,
+    ) -> Result<Withdrawal, StoreError> {
+        if self.extras().local_accounts.contains(&vault) {
+            return Ok(Withdrawal::OwnAccount);
+        }
+        if ReplicaStore::count_uncovered(self, vault, has, 1).await?.0 > 0 {
+            return Ok(Withdrawal::Untaken);
+        }
+        let sends_made_here = {
+            let extras = self.extras();
+            extras
+                .sends
+                .values()
+                .any(|s| Owner::User(s.owner) == vault && !extras.send_marks.contains_key(&s.id))
+        };
+        if sends_made_here {
+            return Ok(Withdrawal::Sends);
+        }
         let erased = self.erase_vault(vault).await?;
         self.extras().offers.remove(&vault);
-        Ok(erased)
+        Ok(Withdrawal::Erased(erased))
     }
 }
 

@@ -505,6 +505,8 @@ export interface UpdateRequestRequest {
 
 export type PeerState = 'online' | 'degraded' | 'offline' | 'catching-up' | 'revoked' | 'contested' | 'refused';
 export type PeerOperator = 'own' | 'other';
+/** Why a server still holds a copy of a vault that is no longer copied to it. */
+export type KeptCopy = 'home' | 'own-account' | 'unsynced' | 'sends' | 'other';
 
 /** A server's identity as the console shows it. `identityKey` is the `sig1` public key, base64url. */
 export interface ServerView {
@@ -588,9 +590,9 @@ export interface FedVault {
    * Servers this one stopped copying the vault to that still hold it. `kept` says why, when the
    * server answered that it keeps it.
    */
-  withdrawing?: Array<{ peerId: string; kept: 'home' | 'own-account' | 'other' | null }>;
+  withdrawing?: Array<{ peerId: string; kept: KeptCopy | null }>;
   /** Servers that stopped copying the vault to this one, which kept it. */
-  stoppedBy?: string[];
+  stoppedBy?: Array<{ peerId: string; kept: KeptCopy | null }>;
   /** At the home: the replicas that hold no copy, and what their admins said of the offer. */
   unaccepted?: Record<string, 'pending' | 'declined'>;
 }

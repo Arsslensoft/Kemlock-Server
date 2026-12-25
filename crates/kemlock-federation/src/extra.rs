@@ -13,7 +13,9 @@ use crate::message::OfferState;
 use crate::ports::Peer;
 use kemlock_app::ports::StoreError;
 use kemlock_domain::manifest::SignedManifest;
-use kemlock_domain::{Attachment, AttachmentId, BlobId, DeviceId, ItemId, Owner, ServerId, UserId};
+use kemlock_domain::{
+    Attachment, AttachmentId, BlobId, DeviceId, ItemId, Owner, ServerId, UserId, VersionVector,
+};
 use std::collections::HashMap;
 use std::future::{Future, ready};
 
@@ -649,15 +651,31 @@ pub trait VaultErasure: Send + Sync {
     /// `home` stopped copying `vault` here: deletes the copy as an unpairing does. Unlike
     /// [`erase_vault`](Self::erase_vault) it deletes a space whole, takes along the account
     /// copies of `home` that were here only for this vault, and remembers no account as erased,
-    /// so the vault can be copied here again. `Duplicate`, and nothing deleted, for the personal
-    /// vault of an account that lives here. One transaction.
+    /// so the vault can be copied here again. Nothing is deleted for the personal vault of an
+    /// account that lives here, while a version is held that `has` (what `home` is known to hold)
+    /// doesn't cover, or while a Send made here would go with it. One transaction, under the lock
+    /// that item writes take.
     fn withdraw_vault(
         &self,
         _vault: Owner,
         _home: ServerId,
-    ) -> impl Future<Output = R<VaultErased>> + Send {
-        ready(Ok(VaultErased::default()))
+        _has: &VersionVector,
+    ) -> impl Future<Output = R<Withdrawal>> + Send {
+        ready(Ok(Withdrawal::Erased(VaultErased::default())))
     }
+}
+
+/// What a replica did when the home stopped copying a vault to it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Withdrawal {
+    /// The copy is deleted.
+    Erased(VaultErased),
+    /// Kept: the vault's account lives here.
+    OwnAccount,
+    /// Kept: it holds versions the home has not taken.
+    Untaken,
+    /// Kept: it holds Sends made here.
+    Sends,
 }
 
 /// Named leases, so a job runs on one replica of the server at a time. A holder that lives

@@ -23,6 +23,7 @@ import type {
   SelfSecurity,
   ServerView,
   ShareableVault,
+  KeptCopy,
 } from './admin';
 
 // ---- The server's shapes ------------------------------------------------------------------
@@ -160,9 +161,9 @@ export interface WireVault {
   /** Nobody could sign in to the account here, were this server its home (absent from older servers). */
   noWayIn?: boolean;
   /** Servers this one stopped copying the vault to that still hold it (absent from older servers). */
-  withdrawing?: Array<{ peer: string; kept?: 'home' | 'own-account' | 'other' | null }>;
+  withdrawing?: Array<{ peer: string; kept?: KeptCopy | null }>;
   /** Servers that stopped copying the vault to this one, which kept it. */
-  stoppedBy?: string[];
+  stoppedBy?: Array<{ peer: string; kept?: KeptCopy | null }>;
 }
 
 export interface WireOffer {
@@ -411,7 +412,7 @@ function vaultOf(vault: WireVault): FedVault {
     heldPromotions: (vault.heldPromotions ?? []).map((p) => ({ newHomeId: p.newHome, epoch: p.epoch, at: p.issuedAt, split: p.split })),
     noWayIn: vault.noWayIn ?? false,
     withdrawing: (vault.withdrawing ?? []).map((w) => ({ peerId: w.peer, kept: w.kept ?? null })),
-    stoppedBy: vault.stoppedBy ?? [],
+    stoppedBy: (vault.stoppedBy ?? []).map((s) => ({ peerId: s.peer, kept: s.kept ?? null })),
   };
 }
 

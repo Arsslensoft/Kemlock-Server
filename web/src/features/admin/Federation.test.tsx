@@ -127,8 +127,24 @@ describe('FederationView', () => {
     const office = OVERVIEW.peers.find((p) => p.name === 'Office server');
     const [, mine] = OVERVIEW.vaults;
     if (!office || !mine) throw new Error('the fixture changed');
-    view({ ...OVERVIEW, vaults: [{ ...mine, homeId: OVERVIEW.self.serverId, request: null, stoppedBy: [office.serverId] }] });
+    view({ ...OVERVIEW, vaults: [{ ...mine, homeId: OVERVIEW.self.serverId, request: null, stoppedBy: [{ peerId: office.serverId, kept: 'home' }] }] });
     expect(screen.getByRole('alert')).toHaveTextContent('It is kept because this server is its home.');
+  });
+
+  it('says why a copy that was stopped is still held, on both sides', () => {
+    const office = OVERVIEW.peers.find((p) => p.name === 'Office server');
+    const [, mine] = OVERVIEW.vaults;
+    if (!office || !mine) throw new Error('the fixture changed');
+    const left = { ...mine, replicas: [], request: null };
+    view({ ...OVERVIEW, vaults: [{ ...left, withdrawing: [{ peerId: office.serverId, kept: 'unsynced' }] }] });
+    expect(screen.getByText(/It holds changes this server does not have yet\./)).toBeInTheDocument();
+    cleanup();
+    view({ ...OVERVIEW, vaults: [{ ...left, withdrawing: [{ peerId: office.serverId, kept: 'sends' }] }] });
+    expect(screen.getByText(/It holds Sends that were made there/)).toBeInTheDocument();
+    cleanup();
+    view({ ...OVERVIEW, vaults: [{ ...mine, request: null, stoppedBy: [{ peerId: office.serverId, kept: 'sends' }] }] });
+    expect(screen.getByText(/It is kept because it holds Sends that were made here\./)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('tells the admin which servers must be upgraded before writes are signed', () => {

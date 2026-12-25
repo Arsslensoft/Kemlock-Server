@@ -327,12 +327,12 @@ impl<S: FedStore> Replica<S> {
     }
 
     /// The servers that stopped copying `vault` to this one, which kept it.
-    pub fn stopped_copying(&self, vault: Owner) -> Vec<ServerId> {
+    pub fn stopped_copying(&self, vault: Owner) -> Vec<(ServerId, Kept)> {
         self.notes()
             .stopped
             .iter()
-            .filter(|(_, held)| *held == vault)
-            .map(|(peer, _)| *peer)
+            .filter(|((_, held), _)| *held == vault)
+            .map(|((peer, _), kept)| (*peer, *kept))
             .collect()
     }
 
@@ -581,8 +581,15 @@ impl<S: FedStore> Replica<S> {
                 since,
                 limit,
             } => {
-                self.authorize(peer, *vault).await?;
+                let settings = self.authorize(peer, *vault).await?;
                 self.meter_export(peer, 0, now)?;
+                if settings.home == peer {
+                    self.notes()
+                        .taken
+                        .entry((peer, *vault))
+                        .or_default()
+                        .merge(since);
+                }
                 let page = self
                     .store
                     .export_since_within(*vault, since, (*limit).min(MAX_PAGE), PAGE_BYTES)
@@ -1101,6 +1108,17 @@ impl<S: FedStore> Replica<S> {
         vault: Owner,
     ) -> Result<PullReport> {
         self.authorize(peer, vault).await?;
+        self.pull_from(channel, peer, vault).await
+    }
+
+    /// [`pull`](Self::pull) without asking whether `peer` is one of the vault's servers: also
+    /// for one this server is about to stop copying to.
+    pub(crate) async fn pull_from<C: Channel>(
+        &self,
+        channel: &mut C,
+        peer: ServerId,
+        vault: Owner,
+    ) -> Result<PullReport> {
         let mut report = PullReport {
             counts: Counts::default(),
             pages: 0,
@@ -1153,6 +1171,16 @@ impl<S: FedStore> Replica<S> {
         vault: Owner,
     ) -> Result<ReconcileReport> {
         self.authorize(peer, vault).await?;
+        self.reconcile_from(channel, peer, vault).await
+    }
+
+    /// [`reconcile`](Self::reconcile), as [`pull_from`](Self::pull_from) is to pull.
+    pub(crate) async fn reconcile_from<C: Channel>(
+        &self,
+        channel: &mut C,
+        peer: ServerId,
+        vault: Owner,
+    ) -> Result<ReconcileReport> {
         let local = self.store.leaves(vault).await?;
         let tree = Tree::build(&local);
         let (root, buckets) = match channel.call(&Request::Summary { vault }).await? {

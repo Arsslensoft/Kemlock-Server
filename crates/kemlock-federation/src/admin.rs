@@ -133,8 +133,8 @@ pub struct VaultView {
     /// The servers this one stopped copying the vault to that have not removed it yet, each with
     /// why, when it answered that it keeps it.
     pub withdrawing: Vec<(ServerId, Option<Kept>)>,
-    /// The servers that stopped copying the vault to this one, which kept it.
-    pub stopped_by: Vec<ServerId>,
+    /// The servers that stopped copying the vault to this one, which kept it, and why.
+    pub stopped_by: Vec<(ServerId, Kept)>,
 }
 
 /// What unpairing a peer did.
