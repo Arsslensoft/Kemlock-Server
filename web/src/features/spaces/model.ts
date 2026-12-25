@@ -1686,7 +1686,8 @@ export async function resealItems(
   detail: SpaceDetail,
   progress: (p: ReplaceProgress) => void = () => undefined,
 ): Promise<Resealed> {
-  if (!isChained(detail)) return { rewritten: 0, stuck: 0 };
+  // Items alone are written, which a space whose home moved still takes before its `fence`.
+  if (!isChained({ ...detail, moved: undefined })) return { rewritten: 0, stuck: 0 };
   const spaceId = detail.view.space.id;
   const current = new Map<string, ServedItemDto>();
   const found = await itemsToReseal(deps, detail, progress, current);

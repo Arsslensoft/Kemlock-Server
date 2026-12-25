@@ -1126,7 +1126,7 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
       throw error;
     }
     if (result.notModified) break;
-    // Listed on every page: the last one's word stands.
+    // Listed on the last page (an older server lists them on each): the last page's word stands.
     store.siblings.clear();
     for (const set of result.page.siblings ?? []) store.siblings.set(set.itemId, set.versions);
     // Process personal items first across all pages (signed before unsigned) and defer space items

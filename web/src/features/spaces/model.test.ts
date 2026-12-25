@@ -1322,6 +1322,14 @@ describe('sealing again what a replacement left under an old key', () => {
     expect(phases.at(-1)).toEqual(['sending', 2, 2]);
   });
 
+  it('goes on in a space whose home moved, as its items are still taken there', async () => {
+    const all = [item(1, INFRA, 1)];
+    const { spaceDeps, api, loaded } = await leftOver(all, all);
+    const moved = { ...loaded, moved: { kind: 'owner' as const } };
+    expect(await resealItems(spaceDeps, moved)).toEqual({ rewritten: 1, stuck: 0 });
+    expect(api.putBatch).toHaveBeenCalledTimes(1);
+  });
+
   it('signs what it seals again, the signature binding the collection of each item', async () => {
     const all = [item(1, INFRA, 1), item(2, INFRA, 1)];
     const { spaceDeps, api, crypto, loaded } = await leftOver(all, all);

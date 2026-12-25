@@ -58,7 +58,7 @@ export interface SpaceActions extends StructureActions {
   replaceKeys?: () => void;
   /** Seals again the items still under an old key version. */
   resealItems?: () => void;
-  /** Signs the `fence` of a space whose home moved here, when doing it at once failed. */
+  /** Signs the `fence` of a space whose home moved here: an Owner's press, never on its own. */
   confirmMove?: () => void;
   invite: (input: InviteInput) => Done;
   accept: () => void;
