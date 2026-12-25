@@ -17,7 +17,7 @@ import { type Described, describeAccountError } from '../account/errors';
 import { useRun } from '../account/useRun';
 import { signedInAccount } from './boxes';
 import { resealKeys } from './reseal';
-import { spaceDeps } from './deps';
+import { offersSso, spaceDeps } from './deps';
 import { acceptFirstContact } from './chain';
 import { acceptRestored, putHeldBy } from '@/features/vault/hooks';
 import { NotStored } from '@/lib/errors';
@@ -56,9 +56,11 @@ import {
   revokeGrant,
   sealPending,
   setGroupMembers,
+  setPolicies,
 } from './model';
 import { type ConfirmState, SpaceDetailView } from './SpaceDetailView';
 import { SpaceFiles } from './SpaceFiles';
+import { SpaceRules } from './SpaceRules';
 import { MemberNotVerified } from './verify';
 
 /** A member whose keys weren't sealed to gets words of their own; everything else the account screens'. */
@@ -454,6 +456,16 @@ export default function SpaceDetail() {
     />
     {detail && (detail.view.me.role === 'owner' || detail.view.me.role === 'admin') ? (
       <SpaceFiles spaceId={spaceId} />
+    ) : null}
+    {detail ? (
+      <SpaceRules
+        key={spaceId}
+        detail={detail}
+        busy={pending}
+        error={error}
+        onSave={(policies) => worked(() => setPolicies(spaceDeps, detail, policies))}
+        offersSso={(email) => offersSso(email)}
+      />
     ) : null}
     </>
   );

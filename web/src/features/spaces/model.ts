@@ -25,7 +25,13 @@ import { onForget } from '@/app/forget';
 import type { SpaceReportsApi } from '@/api/spaceReports';
 import type { ItemDto } from '@/api/types';
 import type { VaultItem } from '@/features/vault/vault';
-import type { ChainBuilt, ChainChange, ChainReplacement, ChainView } from '@/crypto/types';
+import type {
+  ChainBuilt,
+  ChainChange,
+  ChainPoliciesChange,
+  ChainReplacement,
+  ChainView,
+} from '@/crypto/types';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import {
   type ManifestEntry,
@@ -1125,6 +1131,22 @@ export async function revokeGrant(
   if (isChained(detail, false)) return appendChange(deps, detail, { action: 'ungrant', collection, grantee });
   await deps.api.revokeGrant(detail.view.space.id, collection, grantee);
   return true;
+}
+
+// ---- rules ---------------------------------------------------------------------------------
+
+/**
+ * Sets the space's rules, those given only: the worker keeps the rest as the chain has them, so a
+ * record built again after another admin's change keeps theirs. Only a space with a chain has a
+ * record for them, and no key of the space is needed to make it.
+ */
+export async function setPolicies(
+  deps: SpaceDeps,
+  detail: SpaceDetail,
+  policies: ChainPoliciesChange,
+): Promise<unknown> {
+  if (!isChained(detail, false)) throw new SpaceNotChecked('unchained');
+  return appendChange(deps, detail, { action: 'policies', policies });
 }
 
 // ---- roles and offboarding -----------------------------------------------------------------

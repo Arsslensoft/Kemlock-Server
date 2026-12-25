@@ -1,7 +1,12 @@
 import { IntlMessageFormat } from 'intl-messageformat';
 import { describe, expect, it } from 'vitest';
-import { catalogues, messages } from './index';
+import { catalogues as loaded, messages as initial } from './index';
 import en from './en.json';
+import rules from './en.rules.json';
+
+// The catalogues a page loads for itself are checked with those every page has.
+const catalogues = { ...loaded, rules };
+const messages: Record<string, string> = { ...initial, ...rules };
 
 // The sources are read through Vite, not the file system, so the test does not depend on where the
 // checkout is mounted or on what `import.meta.url` looks like in the test runner.

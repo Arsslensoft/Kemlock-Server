@@ -31,7 +31,9 @@ export type MessageId =
   | keyof typeof itemForms
   | keyof typeof lists
   | keyof typeof shell
-  | keyof typeof reports;
+  | keyof typeof reports
+  // Loaded by the space page alone (features/spaces/SpaceRules.tsx), to keep it off the sign-in page.
+  | keyof typeof import('./en.rules.json');
 export type Values = Record<string, string | number>;
 
 export const messages: Record<string, string> = {

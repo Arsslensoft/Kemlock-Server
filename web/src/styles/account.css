@@ -271,3 +271,8 @@
     display: none !important;
   }
 }
+
+/* A space's rules: each has a line of its own under its name, so they sit further apart. */
+.rules {
+  gap: 18px;
+}
