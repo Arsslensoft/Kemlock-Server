@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawnWorker } from './spawn-worker';
+import { isStranded, setStranded } from './stranded';
 
 class TrustedScriptURLStub {
   constructor(readonly value: string) {}
@@ -27,8 +28,9 @@ describe('spawnWorker', () => {
     });
     vi.stubGlobal(
       'Worker',
-      class {
+      class extends EventTarget {
         constructor(url: unknown, options: unknown) {
+          super();
           started.push({ url, options });
         }
       },
@@ -60,13 +62,57 @@ describe('spawnWorker', () => {
     const started: unknown[] = [];
     vi.stubGlobal(
       'Worker',
-      class {
+      class extends EventTarget {
         constructor(url: unknown) {
+          super();
           started.push(url);
         }
       },
     );
     spawnWorker('/assets/worker-abc.js');
     expect(started).toEqual(['/assets/worker-abc.js']);
+  });
+});
+
+describe('a worker of an older version of the server', () => {
+  afterEach(() => setStranded('worker', false));
+
+  const start = (answer: () => Promise<Response>) => {
+    vi.stubGlobal('trustedTypes', undefined);
+    vi.stubGlobal('Worker', class extends EventTarget {});
+    const asked = vi.fn(answer);
+    vi.stubGlobal('fetch', asked);
+    return { worker: spawnWorker('/assets/worker-old.js'), asked };
+  };
+  const answered = (data: unknown) => new MessageEvent('message', { data });
+
+  it('is said to be gone when its script is', async () => {
+    const { worker, asked } = start(async () => new Response(null, { status: 404 }));
+    worker.dispatchEvent(new Event('error'));
+    await vi.waitFor(() => expect(isStranded()).toBe(true));
+    expect(asked).toHaveBeenCalledWith('/assets/worker-old.js', { method: 'HEAD', cache: 'no-store' });
+  });
+
+  it('is said to be gone when it runs and what it loads later is not there', async () => {
+    const { worker } = start(async () => new Response(null, { status: 404 }));
+    worker.dispatchEvent(answered({ id: 1, ok: false, code: 'unavailable' }));
+    await vi.waitFor(() => expect(isStranded()).toBe(true));
+  });
+
+  it('is not when its script is there, or the server can not be reached', async () => {
+    for (const answer of [async () => new Response(null), () => Promise.reject(new TypeError('Failed to fetch'))]) {
+      const { worker, asked } = start(answer);
+      worker.dispatchEvent(new Event('error'));
+      await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+      await new Promise((done) => setTimeout(done));
+      expect(isStranded()).toBe(false);
+    }
+  });
+
+  it('asks nothing after a wrong password', () => {
+    const { worker, asked } = start(async () => new Response(null, { status: 404 }));
+    worker.dispatchEvent(answered({ id: 1, ok: false, code: 'invalid' }));
+    worker.dispatchEvent(answered({ id: 2, ok: true, result: 1 }));
+    expect(asked).not.toHaveBeenCalled();
   });
 });

@@ -6,7 +6,8 @@ import { encodeB64 } from '@/lib/b64url';
 import { type KeyMark, OtherAccountError, withKeys } from '@/local/gate';
 // Not `@/crypto-port`, which is the fake under test: this one is the port the app runs.
 import { fromWorker } from '../crypto-port';
-import { isStranded, type KeyWiringDeps, wireKeys } from './keyWiring';
+import { isStranded } from '@/lib/stranded';
+import { type KeyWiringDeps, wireKeys } from './keyWiring';
 import { createSession } from './session';
 
 const A = '11111111-1111-4111-8111-111111111111';

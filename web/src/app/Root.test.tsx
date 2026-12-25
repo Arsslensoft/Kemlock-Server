@@ -7,7 +7,7 @@ import type { createAppRouter } from './router';
 const router = {} as ReturnType<typeof createAppRouter>;
 
 const code = vi.hoisted(() => ({ gone: false }));
-vi.mock('./keyWiring', () => ({ isStranded: () => code.gone, subscribeStranded: () => () => undefined }));
+vi.mock('@/lib/stranded', () => ({ isStranded: () => code.gone, subscribeStranded: () => () => undefined }));
 
 afterEach(() => {
   window.location.hash = '';
