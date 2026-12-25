@@ -5,6 +5,7 @@ import { Checkbox, Radio, RadioGroup, Switch } from 'react-aria-components';
 import '@/styles/admin.css';
 import { type MessageId, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
+import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
 import { PasswordInput } from '@/ui/PasswordInput';
@@ -48,6 +49,32 @@ export function ErrorNotice({ error }: { error: unknown }) {
     <Notice tone="error" live>
       <p>{t(described.id, described.values)}</p>
     </Notice>
+  );
+}
+
+/** A page whose data didn't come: its title stays, with what went wrong and a way to ask again. */
+export function LoadFailed({
+  title,
+  error,
+  retrying,
+  onRetry,
+}: {
+  title: MessageId;
+  error: unknown;
+  retrying?: boolean | undefined;
+  onRetry: () => void;
+}) {
+  const t = useT();
+  return (
+    <>
+      <PageHead title={t(title)} />
+      <ErrorNotice error={error} />
+      <div>
+        <Button isDisabled={retrying} onPress={onRetry}>
+          {t('action.retry')}
+        </Button>
+      </div>
+    </>
   );
 }
 

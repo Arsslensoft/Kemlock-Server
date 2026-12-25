@@ -14,7 +14,7 @@ import { Icon, Wordmark } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
 import { PasswordInput } from '@/ui/PasswordInput';
 import '@/styles/about.css';
-import { kindLabel } from '@/features/vault/kinds';
+import { kindLabel, mediumDate } from '@/features/vault/kinds';
 import { formatSize } from './Send';
 import { type ItemEnvelope, parseEnvelope, shownFields } from './itemEnvelope';
 import {
@@ -136,6 +136,7 @@ export function SendAccessView({
               autoFocus
               value={password}
               onChange={(event) => setPassword(event.target.value)}
+              placeholder={t('ph.sendAccess')}
             />
             {state.wrong ? (
               <span className="field-error" role="alert">
@@ -223,7 +224,7 @@ function Opened({
       <p className="hint">
         {[
           send.senderEmail ? t('sendAccess.from', { email: send.senderEmail }) : '',
-          t('sendAccess.deletes', { date: new Date(send.deletionAt * 1000).toLocaleDateString() }),
+          t('sendAccess.deletes', { date: mediumDate(new Date(send.deletionAt * 1000)) }),
         ]
           .filter((part) => part !== '')
           .join(' ')}

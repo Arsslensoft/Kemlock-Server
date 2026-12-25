@@ -20,7 +20,7 @@ import {
   draftOf,
 } from './fieldsModel';
 import { useReauth } from './reauth';
-import { ChoiceGroup, CheckBox, ErrorNotice, Loading, PageHead, SelectBox, TextBox, Toggle } from './ui';
+import { ChoiceGroup, CheckBox, ErrorNotice, LoadFailed, Loading, PageHead, SelectBox, TextBox, Toggle } from './ui';
 
 /** The form of one field, in a dialog. It starts over each time the dialog opens. */
 function FieldForm({
@@ -65,6 +65,7 @@ function FieldForm({
         onChange={(value) => set('name', value)}
         error={errors.name}
         autoComplete="off"
+        placeholder={t('ph.fieldName')}
       />
       <SelectBox
         label={t('admin.fields.type')}
@@ -311,7 +312,7 @@ export default function Fields() {
     onSuccess: refresh,
   });
   if (fields.isPending) return <Loading />;
-  if (!fields.data) return <ErrorNotice error={fields.error} />;
+  if (!fields.data) return <LoadFailed title="admin.fields" error={fields.error} retrying={fields.isFetching} onRetry={() => void fields.refetch()} />;
   const busy = save.isPending || remove.isPending || own.isPending;
   return (
     <>

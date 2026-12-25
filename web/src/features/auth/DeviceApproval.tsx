@@ -81,6 +81,7 @@ function FingerprintCompare({
           value={typed[group] ?? ''}
           onChange={(value) => setTyped((held) => ({ ...held, [group]: value }))}
           mono
+          placeholder={t('ph.group')}
         />
       ))}
       {filled && !right ? (

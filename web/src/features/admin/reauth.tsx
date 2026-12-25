@@ -139,6 +139,7 @@ export function ReauthDialogView({
                   value={password}
                   onChange={setPassword}
                   autoComplete="current-password"
+                  placeholder={t('ph.masterPassword')}
                 />
                 {askSecretKey ? (
                   <TextBox
@@ -148,6 +149,7 @@ export function ReauthDialogView({
                     onChange={setSecretKey}
                     mono
                     autoComplete="off"
+                    placeholder={t('ph.secretKey')}
                   />
                 ) : null}
               </>
@@ -159,11 +161,17 @@ export function ReauthDialogView({
                 onChange={setCode}
                 mono
                 autoComplete="one-time-code"
+                placeholder={t('ph.code')}
               />
             ) : null}
             {error ? (
               <Notice tone="error" live>
-                <p>{t(error.id, error.values)}</p>
+                {/* One thing was asked here, so the answer names that one thing. */}
+                <p>
+                  {error.id === 'error.credentials'
+                    ? t(passwordShown ? 'unlock.wrong' : 'admin.reauth.wrongCode')
+                    : t(error.id, error.values)}
+                </p>
               </Notice>
             ) : null}
             <div className="actions">

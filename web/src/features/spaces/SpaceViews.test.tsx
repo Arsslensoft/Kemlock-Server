@@ -124,7 +124,7 @@ describe('SpaceDetailView', () => {
   it('counts nobody for someone who is only invited', () => {
     const invited = member(ME, { state: 'invited' });
     view({ detail: detail({ view: spaceView({ me: invited }), readable: false, name: null }) });
-    expect(screen.getByText(/^You are /)).not.toHaveTextContent('collection');
+    expect(screen.getByText(/^Your role: /)).not.toHaveTextContent('collection');
   });
 
   it('shows the members with their states and the open names', () => {
@@ -436,6 +436,9 @@ describe('SpaceDetailView', () => {
       }),
     });
     expect(screen.queryByRole('row', { name: /Theo Grant/ })).not.toBeInTheDocument();
+    // Nor empty lists, which would say there is nobody and nothing in it.
+    expect(screen.queryByText('No collections yet.')).not.toBeInTheDocument();
+    expect(screen.getByText(/after this check/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Accept the invitation' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Invite people' })).not.toBeInTheDocument();
   });

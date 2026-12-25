@@ -63,7 +63,7 @@ describe('the Overview numbers', () => {
     expect(users.querySelectorAll('.si circle').length).not.toBe(3);
   });
 
-  it('show the real counts, with the admins, the live items and the feature names beneath', () => {
+  it('show the real counts, with the admins, the live items and what the features are beneath', () => {
     renderWithIntl(<OverviewStats config={CONFIG} overview={OVERVIEW} />);
     const [users, devices, spaces, events, features] = cards() as [
       HTMLElement,
@@ -79,7 +79,7 @@ describe('the Overview numbers', () => {
     expect(within(spaces).getByText('6,118 live items')).toBeInTheDocument();
     expect(within(events).getByText('1,204')).toBeInTheDocument();
     expect(within(features).getByText('7')).toBeInTheDocument();
-    expect(within(features).getByText('sso, federation, push, sends, webauthn, opaque, pq')).toBeInTheDocument();
+    expect(within(features).getByText('that the apps can use on this server')).toBeInTheDocument();
   });
 
   it('show the features alone while the counts are not there, and nothing before either', () => {

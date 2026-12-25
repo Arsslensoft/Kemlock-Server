@@ -193,6 +193,7 @@ function CardNumberField({ control }: { control: Control<CardValues> }) {
             setBlurred(true);
             field.onBlur();
           }}
+          placeholder={t('ph.cardNumber')}
         />
         {brand ? <span className="brand-badge">{brand.name}</span> : null}
       </div>
@@ -239,6 +240,7 @@ function SecurityCodeField({ control, brand }: { control: Control<CardValues>; b
           setBlurred(true);
           field.onBlur();
         }}
+        placeholder={t('ph.cvc')}
       />
       <span
         id={`${id}-msg`}
@@ -263,8 +265,8 @@ export function CardForm({ initial, onSubmit, onCancel, pending, error, submitLa
     <form className="stack form-wide" noValidate onSubmit={handleSubmit(onSubmit)}>
       <section className="card pad" aria-labelledby="h-card">
         <h2 id="h-card">{t('newItem.card.details')}</h2>
-        <Field control={control} name="name" label={t('newItem.name')} autoFocus />
-        <Field control={control} name="cardholder" label={t('newItem.card.cardholder')} autoComplete="off" />
+        <Field control={control} name="name" label={t('newItem.name')} autoFocus placeholder={t('ph.cardName')} />
+        <Field control={control} name="cardholder" label={t('newItem.card.cardholder')} autoComplete="off" placeholder={t('ph.personName')} />
         <CardNumberField control={control} />
         <div className="pair">
           <Field
@@ -287,6 +289,7 @@ export function CardForm({ initial, onSubmit, onCancel, pending, error, submitLa
           inputMode="numeric"
           autoComplete="off"
           hint={t('itemForm.card.optional')}
+          placeholder={t('ph.itemPin')}
         />
       </section>
       <ExtrasSections control={control} kind="card" />
@@ -294,7 +297,7 @@ export function CardForm({ initial, onSubmit, onCancel, pending, error, submitLa
         <h2 id="h-card-more" className="sr">
           {t('newItem.more')}
         </h2>
-        <Field control={control} name="note" label={t('item.notes')} multiline />
+        <Field control={control} name="note" label={t('item.notes')} multiline placeholder={t('ph.notes')} />
         <CheckField control={control} name="pinned">
           {t('newItem.favorite')}
         </CheckField>

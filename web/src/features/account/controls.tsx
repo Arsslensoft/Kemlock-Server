@@ -13,6 +13,7 @@ export function TextInput({
   required,
   min,
   max,
+  placeholder,
 }: {
   label: string;
   value: string;
@@ -24,6 +25,8 @@ export function TextInput({
   /** The bounds of a number. */
   min?: number;
   max?: number;
+  /** An example of what to type. */
+  placeholder?: string;
 }) {
   const id = useId();
   const input = {
@@ -33,6 +36,7 @@ export function TextInput({
     required,
     min,
     max,
+    placeholder,
     autoComplete: 'off',
     spellCheck: false,
     onChange: (event: ChangeEvent<HTMLInputElement>) => onChange(event.target.value),

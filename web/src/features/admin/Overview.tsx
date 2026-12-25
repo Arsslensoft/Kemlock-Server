@@ -122,7 +122,7 @@ export function OverviewStats({
           icon="sliders"
           value={config.features.length}
           label={t('admin.stat.features')}
-          hint={config.features.join(', ')}
+          hint={t('admin.stat.featuresHint')}
         />
       ) : null}
     </div>
@@ -152,7 +152,7 @@ export default function Overview() {
         <p className="lede">
           {config ? t('admin.overview.lede', { version: config.version }) : t('state.loading')}
         </p>
-        <p className="hint">
+        <p className="hint adm-lock">
           <Icon name="lock" /> {t('admin.overview.noAccess')}
         </p>
       </div>
@@ -169,7 +169,7 @@ export default function Overview() {
             <Check
               ok={config?.setup === 'complete'}
               label={t('admin.check.setup')}
-              detail={config?.setup ?? '—'}
+              detail={config ? t(config.setup === 'complete' ? 'admin.check.setupYes' : 'admin.check.setupNo') : '—'}
             />
             <Check
               ok={window.isSecureContext}

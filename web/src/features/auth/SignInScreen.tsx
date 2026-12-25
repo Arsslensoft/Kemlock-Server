@@ -54,6 +54,7 @@ export function EmailForm({
         autoComplete="username"
         large
         autoFocus
+        placeholder={t('ph.email')}
       />
       {error ? (
         <Notice tone="error" live>

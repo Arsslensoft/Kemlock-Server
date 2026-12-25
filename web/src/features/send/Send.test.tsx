@@ -142,8 +142,9 @@ describe('SendView', () => {
 
   it('shows the link it made, with the key after the #', () => {
     view({ createdLink: 'https://vault.example.org/#/send/x/KEY' });
-    const status = screen.getByRole('status');
-    expect(within(status).getByText('https://vault.example.org/#/send/x/KEY')).toBeInTheDocument();
+    expect(screen.getByText('Your link')).toHaveAttribute('role', 'status');
+    expect(screen.getByText('https://vault.example.org/#/send/x/KEY')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy your link' })).toBeInTheDocument();
   });
 });
 

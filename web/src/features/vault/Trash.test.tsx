@@ -25,7 +25,7 @@ describe('TrashTable', () => {
     await renderInRouter(<TrashTable rows={rows} vaults={VAULTS} onRestore={vi.fn()} onDelete={vi.fn()} />);
     expect(screen.getAllByRole('columnheader').map((th) => th.textContent)).toEqual([
       'Name',
-      'Kind',
+      'Type',
       'Deleted from',
       'Deleted',
       'Gone for good',

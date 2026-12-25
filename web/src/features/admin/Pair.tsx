@@ -19,7 +19,7 @@ import { clock, bytes, shortId } from './format';
 import { pairFingerprint, shortFingerprint } from './fingerprint';
 import { type AdminNav, useAdminNav } from './nav';
 import { useReauth } from './reauth';
-import { CheckBox, ErrorNotice, Loading, PageHead, TextBox, Toggle } from './ui';
+import { CheckBox, ErrorNotice, LoadFailed, Loading, PageHead, TextBox, Toggle } from './ui';
 
 /** The address the server dials: an http or https URL with a host (an IPv6 host in brackets). */
 export function isPeerUrl(address: string): boolean {
@@ -200,6 +200,12 @@ export function PairView({
 
   return (
     <>
+      <nav aria-label={t('admin.crumbs')} className="crumbs">
+        <Button size="small" onPress={() => onNavigate({ to: 'federation' })}>
+          {t('admin.federation')}
+        </Button>
+        <span aria-hidden="true">/</span> {t('admin.pair.title')}
+      </nav>
       <PageHead
         title={t('admin.pair.title')}
         // The server's own name comes with the pairing session; until then the lede leaves it out.
@@ -231,11 +237,12 @@ export function PairView({
                   </div>
                 </>
               ) : (
-                <div className="actions">
-                  <Button size="small" onPress={onNewCode}>
-                    {t('admin.pair.makeCode')}
-                  </Button>
-                </div>
+                <>
+                  <span className="hint">{t('admin.pair.makeCodeHint')}</span>
+                  <div>
+                    <Button onPress={onNewCode}>{t('admin.pair.makeCode')}</Button>
+                  </div>
+                </>
               )}
             </div>
             <form
@@ -449,6 +456,7 @@ export default function Pair() {
     },
   });
   if (pairing.isPending) return <Loading />;
+  if (!pairing.data && pairing.error) return <LoadFailed title="admin.pair.title" error={pairing.error} retrying={pairing.isFetching} onRetry={() => void pairing.refetch()} />;
   const state: PairingState = {
     code,
     session: connected ?? pairing.data?.session ?? null,

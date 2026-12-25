@@ -4,6 +4,7 @@
 // from Owners and Admins only). A login finding about a password has "Ask editors to change the password",
 // and a login with an open request shows when it was made. Drawn from `SpaceReportPage` (useSpaceReport.ts);
 // nothing here reads the vault or the network.
+import { mediumDate } from '@/features/vault/kinds';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { type MessageId, useT } from '@/i18n';
@@ -73,18 +74,20 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
     );
   }
   const back = (
-    <Link to="/spaces/$spaceId" params={{ spaceId }} className={buttonClass({ size: 'small' })}>
+    <Link to="/spaces/$spaceId" params={{ spaceId }}>
       {t('reports.space.back')}
     </Link>
   );
   if (page.noAccess) {
     return (
       <>
+        <nav className="crumbs" aria-label={t('space.crumbs')}>
+          {back}
+        </nav>
         <h1 className="page-title">{t('reports.space.title')}</h1>
         <Notice>
           <p>{t('reports.space.noAccess')}</p>
         </Notice>
-        <div className="actions">{back}</div>
       </>
     );
   }
@@ -118,7 +121,7 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
       setBusy(false);
     }
   };
-  const asked = (requestedAt: number) => new Date(requestedAt * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
+  const asked = (requestedAt: number) => mediumDate(new Date(requestedAt * 1000));
 
   const sites = page.report?.bySite ?? [];
   // A critical site with no finding is not a group of the report: it is listed here so it can be unmarked.
@@ -132,8 +135,6 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
         </div>
         {page.report ? <ScoreRing score={page.report.score} /> : null}
       </div>
-      <div className="actions">{back}</div>
-
       {page.homeOnly ? (
         <Notice>
           <p>{t('reports.space.homeOnly')}</p>

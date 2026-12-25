@@ -41,6 +41,7 @@ export function TypeLastGroup({
         value={typed}
         autoComplete="off"
         spellCheck={false}
+        placeholder={t('ph.group')}
         onChange={(event) => setTyped(event.target.value)}
       />
     </div>

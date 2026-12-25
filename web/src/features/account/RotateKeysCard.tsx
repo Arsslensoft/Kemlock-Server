@@ -279,6 +279,7 @@ export function RotateKeysCard({
               value={password}
               onChange={setPassword}
               required
+              placeholder={t('ph.masterPassword')}
             />
           ) : null}
           {impact.hasPassword && usesSecretKey ? (
@@ -289,6 +290,7 @@ export function RotateKeysCard({
               onChange={setSecretKey}
               mono
               required
+              placeholder={t('ph.secretKey')}
             />
           ) : null}
           {needsKey && !keyProof ? <p className="hint">{t('security.rotate.needPasskey')}</p> : null}
@@ -347,7 +349,7 @@ export function RotateKeysCard({
           ) : null}
           <KitPieces pieces={confirming.pieces} />
           <div className="kit-noprint stack">
-            <TextInput label={t('security.kit.confirm')} value={typed} onChange={setTyped} mono required />
+            <TextInput label={t('security.kit.confirm')} value={typed} onChange={setTyped} mono required placeholder={t('ph.kitPiece')} />
             {mismatch ? (
               <Notice tone="error" live>
                 {t('security.kit.mismatch')}

@@ -1,3 +1,4 @@
+import { mediumDate } from '@/features/vault/kinds';
 import { useState } from 'react';
 import type { RecoveryKitDto } from '@/api/recoveryKit';
 import { useT } from '@/i18n';
@@ -65,7 +66,7 @@ export function RecoveryKitCard({
           <div>{t('security.kit.title')}</div>
           <div className="hint">{t('security.kit.hint')}</div>
           {kit ? (
-            <div className="hint">{t('security.kit.made', { when: new Date(kit.createdAt).toLocaleDateString() })}</div>
+            <div className="hint">{t('security.kit.made', { when: mediumDate(new Date(kit.createdAt)) })}</div>
           ) : null}
         </div>
         {kit !== undefined ? (
@@ -131,7 +132,7 @@ export function RecoveryKitCard({
             <Button onPress={() => window.print()}>{t('security.kit.print')}</Button>
           </div>
           <div className="kit-noprint stack">
-            <TextInput label={t('security.kit.confirm')} value={typed} onChange={setTyped} mono required />
+            <TextInput label={t('security.kit.confirm')} value={typed} onChange={setTyped} mono required placeholder={t('ph.kitPiece')} />
             {making.mismatch ? <Notice tone="error" live>{t('security.kit.mismatch')}</Notice> : null}
             {replacing ? (
               <ProofInput

@@ -43,15 +43,15 @@
 }
 .cf-row > .site-uri,
 .cf-row > .cf-name {
-  flex: 1 1 240px;
+  flex: 1 1 170px;
 }
 .cf-row > .site-rule,
 .cf-row > .cf-kind {
-  flex: 0 1 180px;
+  flex: 0 1 150px;
 }
 .cf-row > .cf-value,
 .cf-row > .pw {
-  flex: 2 1 200px;
+  flex: 2 1 170px;
 }
 .cf-row > .check-row {
   flex: 2 1 200px;

@@ -77,7 +77,11 @@ export function SpaceListView({
                     {t(`space.role.${row.role}`)} · {t(`space.state.${row.state}`)}
                   </div>
                 </div>
-                {row.trust ? <span className="tag warn">{t('space.chain.tag')}</span> : null}
+                {row.trust ? (
+                  <span className="tag warn">
+                    {t(row.trust === 'first-contact' ? 'space.chain.tagFirst' : 'space.chain.tag')}
+                  </span>
+                ) : null}
                 {row.unsignedPending ? <span className="tag warn">{t('space.keys.unsigned.tag')}</span> : null}
                 {row.keysPending ? <span className="tag warn">{t('space.keysPending')}</span> : null}
                 <Button
@@ -101,9 +105,9 @@ export function SpaceListView({
             <p>{t('sharing.unavailable')}</p>
           </Notice>
         ) : null}
-        <form className="stack" noValidate onSubmit={submit}>
-          <TextInput label={t('space.new.name')} value={name} onChange={setName} required />
-          <TextInput label={t('space.new.collection')} value={first} onChange={setFirst} required />
+        <form className="stack narrow-form" noValidate onSubmit={submit}>
+          <TextInput label={t('space.new.name')} value={name} onChange={setName} required placeholder={t('ph.spaceName')} />
+          <TextInput label={t('space.new.collection')} value={first} onChange={setFirst} required placeholder={t('ph.collection')} />
           {createError ? (
             <Notice tone="error" live>
               <p>{t(createError.id, createError.values)}</p>

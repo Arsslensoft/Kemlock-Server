@@ -13,7 +13,7 @@ import type { KeyLabels } from './fingerprint';
 import { type LabelsOf, useKeyLabels } from './keys';
 import { type AdminNav, useAdminNav } from './nav';
 import { useReauth } from './reauth';
-import { Fact, ErrorNotice, Loading, PageHead } from './ui';
+import { Fact, ErrorNotice, LoadFailed, Loading, PageHead } from './ui';
 
 /**
  * The details to send to the other admin, as plain English text: it is meant for a person at
@@ -329,7 +329,7 @@ export default function KeyMismatchPage() {
     onSuccess: () => navigate({ to: 'pair' }),
   });
   if (mismatch.isPending) return <Loading />;
-  if (!mismatch.data) return <ErrorNotice error={mismatch.error} />;
+  if (!mismatch.data) return <LoadFailed title="admin.mismatch.title" error={mismatch.error} retrying={mismatch.isFetching} onRetry={() => void mismatch.refetch()} />;
   return (
     <>
       <KeyMismatchView

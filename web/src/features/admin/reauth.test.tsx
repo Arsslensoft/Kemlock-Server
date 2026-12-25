@@ -38,7 +38,7 @@ describe('ReauthDialogView', () => {
     renderWithIntl(
       <ReauthDialogView isOpen error={{ id: 'error.credentials' }} onSubmit={vi.fn()} onCancel={vi.fn()} />,
     );
-    expect(screen.getByRole('alert')).toHaveTextContent(/email or password is wrong/);
+    expect(screen.getByRole('alert')).toHaveTextContent(/code isn't right/);
   });
 });
 

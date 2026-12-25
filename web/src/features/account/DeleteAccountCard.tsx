@@ -103,11 +103,11 @@ export function DeleteAccountCard({
         >
           <Notice tone="warn">{t('security.delete.warn')}</Notice>
           <p className="hint">{t('security.delete.spaces')}</p>
-          <TextInput label={t('security.delete.type', { email })} value={typed} onChange={setTyped} required />
+          <TextInput label={t('security.delete.type', { email })} value={typed} onChange={setTyped} required placeholder={email} />
           {passwordless ? (
             <PasswordlessProof kind={passwordless} value={proof} onChange={setProof} keyProof={keyProof} busy={busy} />
           ) : (
-            <TextInput label={t('security.delete.password')} type="password" value={password} onChange={setPassword} required />
+            <TextInput label={t('security.delete.password')} type="password" value={password} onChange={setPassword} required placeholder={t('ph.masterPassword')} />
           )}
           {usesSecretKey && !passwordless ? (
             <TextInput
@@ -117,6 +117,7 @@ export function DeleteAccountCard({
               onChange={setSecretKey}
               mono
               required
+              placeholder={t('ph.secretKey')}
             />
           ) : null}
           {mails ? (

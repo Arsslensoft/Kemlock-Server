@@ -168,6 +168,11 @@
 .switch-row .hint {
   margin: 4px 0 0;
 }
+/* The switch before its words stays beside them, however wide the card is. */
+.switch-row.sw-first {
+  justify-content: flex-start;
+  padding-bottom: 0;
+}
 
 /* A native checkbox drawn as a switch: role="switch" gives it the right name to a screen reader. */
 .sw {
@@ -189,7 +194,7 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: var(--text);
+  background: var(--switch-knob);
   transition: transform 0.15s;
 }
 .sw:checked {
@@ -216,7 +221,8 @@
   gap: 8px;
   padding: 28px 16px;
   text-align: center;
-  border: 1px dashed var(--border-strong, rgba(255, 255, 255, 0.2));
+  border: 1.5px dashed var(--border-input);
+  background: var(--accent-wash);
   border-radius: 16px;
   cursor: pointer;
 }

@@ -35,7 +35,7 @@ import { MoveDialog } from './MoveDialog';
 import { passkeySite } from './move';
 import { ServerHolds } from './ServerHolds';
 import { canCopy } from './copyDraft';
-import { hostOfUrl, isEditable, isWebUrl, kindLabel, tileLetter, timeAgo } from './kinds';
+import { hostOfUrl, isEditable, isWebUrl, kindLabel, tileLetter, timeAgo, mediumDate } from './kinds';
 import { isTrashed, itemName, loginOf, noteOf, spaceOf } from './vault';
 import { readWebsites } from './websites';
 
@@ -234,7 +234,7 @@ export default function Item() {
         <Notice tone="warn" live>
           <b>{t('reports.ask.banner.title')}</b>
           <p>{t('reports.ask.banner.body')}</p>
-          <p>{t('reports.ask.banner.since', { date: new Date(request.requestedAt * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' }) })}</p>
+          <p>{t('reports.ask.banner.since', { date: mediumDate(new Date(request.requestedAt * 1000)) })}</p>
         </Notice>
       ) : null}
       {homeOnly && login !== undefined && managed && !trashed ? (

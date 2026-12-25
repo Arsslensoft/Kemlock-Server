@@ -38,6 +38,7 @@ export function WebsiteField<T extends FieldValues>({
         hint={t('itemForm.website.hint')}
         autoComplete="off"
         inputMode="url"
+        placeholder={t('ph.website')}
       />
     );
   }

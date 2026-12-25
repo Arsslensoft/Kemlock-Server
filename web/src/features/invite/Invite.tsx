@@ -90,8 +90,9 @@ function InviteForm({
         autoComplete="username"
         maxLength={254}
         large
+        placeholder={t('ph.email')}
       />
-      <Field control={control} name="name" label={t('invite.name')} autoComplete="name" maxLength={100} large />
+      <Field control={control} name="name" label={t('invite.name')} autoComplete="name" maxLength={100} large placeholder={t('ph.personName')} />
       <div className="pair">
         <Field
           control={control}
@@ -102,6 +103,7 @@ function InviteForm({
           large
           below={<StrengthMeter password={password} />}
           hint={t('setup.admin.passwordHint')}
+          placeholder={t('ph.newPassword')}
         />
         <Field
           control={control}
@@ -111,6 +113,7 @@ function InviteForm({
           autoComplete="new-password"
           large
           hint={confirm && confirm === password ? t('setup.admin.match') : undefined}
+          placeholder={t('ph.again')}
         />
       </div>
       {error ? (
@@ -202,7 +205,6 @@ function MakeAccount({ open }: { open: boolean }) {
   if (outcome.status === 'ready') {
     body = (
       <>
-        <h2>{t('invite.ready.title')}</h2>
         <p>{t('invite.ready.body')}</p>
         <div className="actions">
           <Link to="/security" className={buttonClass({ variant: 'primary', size: 'large' })}>
@@ -273,7 +275,7 @@ function MakeAccount({ open }: { open: boolean }) {
 
   return (
     <AuthPage width={560}>
-      <h1>{t('invite.title')}</h1>
+      <h1>{t(outcome.status === 'ready' ? 'invite.ready.title' : 'invite.title')}</h1>
       {body}
     </AuthPage>
   );

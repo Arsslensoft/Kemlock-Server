@@ -151,6 +151,12 @@ export function isWebUrl(url: string): boolean {
   }
 }
 
+/** The address a website opens at: as it is, or with https:// where only its name was typed ("example.co"). */
+export function webAddress(url: string): string | undefined {
+  if (isWebUrl(url)) return url;
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(url) ? `https://${url}` : undefined;
+}
+
 const UNITS: Array<[Intl.RelativeTimeFormatUnit, number]> = [
   ['year', 365 * 24 * 3600],
   ['month', 30 * 24 * 3600],
@@ -170,6 +176,11 @@ export function timeAgo(iso: unknown, now: Date = new Date()): string {
     if (Math.abs(seconds) >= size) return formatter.format(Math.round(seconds / size), unit);
   }
   return formatter.format(0, 'second');
+}
+
+/** `Dec 31, 2026`, for a day that may be in another year. */
+export function mediumDate(date: Date): string {
+  return new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' }).format(date);
 }
 
 export function shortDate(date: Date): string {

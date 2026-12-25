@@ -47,6 +47,7 @@ export function SetupCodeForm({
         code
         autoComplete="one-time-code"
         autoFocus
+        placeholder={t('ph.setupCode')}
       />
       {error ? (
         <Notice tone="error" live>

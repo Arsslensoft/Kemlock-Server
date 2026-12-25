@@ -160,6 +160,7 @@ function Picker({
           autoFocus
           value={query}
           onChange={(event) => setQuery(event.target.value)}
+          placeholder={t('ph.searchItems')}
         />
       </div>
       {error ? (

@@ -90,6 +90,7 @@ export function FirstPasswordCard({ done, hasKey, usesSecretKey, email, keyProof
                   autoComplete="new-password"
                   value={next}
                   onChange={(event) => setNext(event.target.value)}
+                  placeholder={t('ph.newPassword')}
                 />
                 <span className="hint">{t('profile.pw.new.hint')}</span>
               </div>
@@ -100,6 +101,7 @@ export function FirstPasswordCard({ done, hasKey, usesSecretKey, email, keyProof
                   autoComplete="new-password"
                   value={again}
                   onChange={(event) => setAgain(event.target.value)}
+                  placeholder={t('ph.again')}
                 />
               </div>
               {usesSecretKey ? (
@@ -113,6 +115,7 @@ export function FirstPasswordCard({ done, hasKey, usesSecretKey, email, keyProof
                     spellCheck={false}
                     value={secretKey}
                     onChange={(event) => setSecretKey(event.target.value)}
+                    placeholder={t('ph.secretKey')}
                   />
                   <span className="hint">{t('password.secretKeyHint')}</span>
                   <p className="hint">{t('security.firstPassword.secretKeyWhose', { email })}</p>

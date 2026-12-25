@@ -149,7 +149,7 @@ export default function SetupTwoStep() {
       <SetupSteps current={2} />
       <p className="notice" role="status">
         <span className="tag ok" aria-hidden="true">
-          1
+          <Icon name="check" />
         </span>
         <span>{rich('setup.twoStep.made', { name })}</span>
       </p>
@@ -185,6 +185,7 @@ export default function SetupTwoStep() {
             </li>
             <li>{t('setup.twoStep.typeCode')}</li>
           </ol>
+          <p className="hint">{t('setup.twoStep.keepApp')}</p>
         </section>
       ) : (
         <p role="status" className="muted">
@@ -201,6 +202,7 @@ export default function SetupTwoStep() {
             onChange={setPassword}
             hint={t('setup.twoStep.passwordHint')}
             required
+            placeholder={t('ph.masterPassword')}
           />
         </div>
       )}
@@ -216,7 +218,6 @@ export default function SetupTwoStep() {
         </>
       ) : way === 'totp' ? (
         <>
-          <p className="hint">{t('setup.twoStep.keepApp')}</p>
           <CodeForm
             label={t('setup.twoStep.codeLabel')}
             submitLabel={t('setup.twoStep.submit')}

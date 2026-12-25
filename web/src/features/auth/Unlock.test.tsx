@@ -129,6 +129,17 @@ describe('Unlock', () => {
     mocks.api.request.mockReset();
   });
 
+  it('says a wrong password is that, with no word of an address or a code', async () => {
+    const { secretKeyVersion: _none, ...plain } = await mocks.api.preloginInfo();
+    mocks.api.preloginInfo.mockResolvedValue(plain);
+    mocks.api.opaqueFinish.mockRejectedValue(refused('unauthorized'));
+    const user = userEvent.setup({ delay: null });
+    renderWithIntl(<Unlock />);
+    await user.type(await screen.findByLabelText('Master password', { selector: 'input' }), 'not this one');
+    await user.click(screen.getByRole('button', { name: 'Open the vault' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent("That isn't your master password.");
+  });
+
   async function toTheCode() {
     const { secretKeyVersion: _none, ...plain } = await mocks.api.preloginInfo();
     mocks.api.preloginInfo.mockResolvedValue(plain);

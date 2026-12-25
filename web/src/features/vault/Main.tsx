@@ -158,10 +158,10 @@ export function ItemListView({
                 <thead>
                   <tr>
                     <th scope="col">{t('table.name')}</th>
-                    <th scope="col">{t('lists.table.type')}</th>
+                    <th scope="col" className="wide-only">{t('lists.table.type')}</th>
                     <th scope="col">{t('lists.table.vault')}</th>
-                    <th scope="col">{t('table.details')}</th>
-                    <th scope="col">{t('table.updated')}</th>
+                    <th scope="col" className="wide-only">{t('table.details')}</th>
+                    <th scope="col" className="wide-only">{t('table.updated')}</th>
                     <th scope="col">
                       <span className="sr">{t('table.actions')}</span>
                     </th>
@@ -183,7 +183,7 @@ export function ItemListView({
                             </span>
                           </Link>
                         </td>
-                        <td>
+                        <td className="wide-only">
                           <span className="kind">
                             <Icon name={kindIcon(item.kind)} />
                             {t(kindLabel(item.kind))}
@@ -212,10 +212,10 @@ export function ItemListView({
                             </>
                           ) : null}
                         </td>
-                        <td className="details">
+                        <td className="details wide-only">
                           <DetailsCell item={item} facts={facts} />
                         </td>
-                        <td className="when">{timeAgo(item.data?.updatedAt)}</td>
+                        <td className="when wide-only">{timeAgo(item.data?.updatedAt)}</td>
                         <td>
                           <RowCopy item={item} />
                         </td>

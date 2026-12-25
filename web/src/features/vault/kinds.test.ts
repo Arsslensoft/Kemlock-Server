@@ -11,6 +11,8 @@ import {
   kindIcon,
   kindLabel,
   kindPluralLabel,
+  mediumDate,
+  webAddress,
 } from './kinds';
 
 describe('the kinds of item', () => {
@@ -106,5 +108,24 @@ describe('findShownItem', () => {
     expect([kindLabel('key'), kindLabel('key-otp')]).toEqual(['kind.key', 'kind.keyOtp']);
     expect(findShownItem(undefined, 'a')).toBeUndefined();
     expect(findShownItem([login], undefined)).toBeUndefined();
+  });
+});
+
+describe('webAddress', () => {
+  it('is the address itself, or a bare host as a secure one', () => {
+    expect(webAddress('http://example.com/a')).toBe('http://example.com/a');
+    expect(webAddress('github.com')).toBe('https://github.com');
+    expect(webAddress('gist.github.com/sam')).toBe('https://gist.github.com/sam');
+  });
+
+  it('is nothing for what a browser should not be sent to', () => {
+    for (const url of ['javascript:alert(1)', 'androidapp://com.example', 'two words.com', 'localhost', ''])
+      expect(webAddress(url), url).toBeUndefined();
+  });
+});
+
+describe('mediumDate', () => {
+  it('names the month and the year, whatever the browser is set to', () => {
+    expect(mediumDate(new Date(2026, 11, 31))).toBe('Dec 31, 2026');
   });
 });

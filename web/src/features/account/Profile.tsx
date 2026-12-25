@@ -13,8 +13,10 @@ import { Notice } from '@/ui/Notice';
 import { type IdentityNotice, type PasswordNotice, ProfileView } from './ProfileView';
 import { describeProfileError } from './profileErrors';
 import { type ProfileDeps, changePassword, requestEmailChange } from './profileModel';
+import { ProofMailProvider } from './proofMail';
 import { useKeyProof } from './useKeyProof';
 import { useRun } from './useRun';
+import { useCanMail } from './useWireProof';
 
 const profileApi = createProfileApi(api);
 const stepsApi = createSecondStepsApi(api);
@@ -56,6 +58,7 @@ export default function Profile() {
   const passwordKeyProof = useKeyProof(password.run);
   const [identityNotice, setIdentityNotice] = useState<IdentityNotice | undefined>();
   const [passwordNotice, setPasswordNotice] = useState<PasswordNotice | undefined>();
+  const canMail = useCanMail();
   const profile = query.data;
 
   if (query.isPending) {
@@ -82,6 +85,7 @@ export default function Profile() {
   const current = profile;
 
   return (
+    <ProofMailProvider value={canMail}>
     <ProfileView
       profile={current}
       busy={identity.pending || password.pending}
@@ -153,5 +157,6 @@ export default function Profile() {
         },
       }}
     />
+    </ProofMailProvider>
   );
 }

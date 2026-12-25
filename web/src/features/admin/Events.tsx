@@ -8,7 +8,7 @@ import { admin } from './client';
 import { eventText, format } from './eventText';
 import { clock, day } from './format';
 import { useReauth } from './reauth';
-import { ErrorNotice, Loading, PageHead, SelectBox } from './ui';
+import { ErrorNotice, LoadFailed, Loading, PageHead, SelectBox } from './ui';
 
 export type When = '24h' | '7d' | '30d';
 export type Kind = 'all' | 'auth' | 'item' | 'space' | 'send' | 'device' | 'account' | 'admin';
@@ -158,7 +158,10 @@ export function EventsView({
                         {text.target ? (
                           <>
                             {' '}
-                            <span className="mono">{text.target}</span>
+                            {/* A long id is cut short to read; the whole of it is a hover away and in the CSV. */}
+                            <span className="mono hint" title={text.target}>
+                              {/^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(text.target) ? text.target.slice(0, 8) : text.target}
+                            </span>
                           </>
                         ) : null}
                       </td>
@@ -220,6 +223,7 @@ export default function Events() {
     },
   });
   if (events.isPending) return <Loading />;
+  if (!events.data) return <LoadFailed title="admin.events" error={events.error} retrying={events.isFetching} onRetry={() => void events.refetch()} />;
   return (
     <>
       <EventsView

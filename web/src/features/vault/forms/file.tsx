@@ -143,14 +143,14 @@ export function FileForm({ initial, onSubmit, onCancel, pending, error, submitLa
             }
           }}
         />
-        <Field control={control} name="name" label={t('newItem.name')} />
+        <Field control={control} name="name" label={t('newItem.name')} placeholder={t('ph.fileName')} />
       </section>
       <LinkedSection control={control} />
       <section className="card pad" aria-labelledby="h-more">
         <h2 id="h-more" className="sr">
           {t('newItem.more')}
         </h2>
-        <Field control={control} name="notes" label={t('item.notes')} multiline />
+        <Field control={control} name="notes" label={t('item.notes')} multiline placeholder={t('ph.notes')} />
         <CheckField control={control} name="favorite">
           {t('newItem.favorite')}
         </CheckField>

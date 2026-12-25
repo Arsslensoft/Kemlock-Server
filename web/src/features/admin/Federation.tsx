@@ -10,7 +10,7 @@ import { clock, dateTime, bytes, relative, shortId, span } from './format';
 import { type LabelsOf, KeyBadge } from './keys';
 import { type AdminNav, useAdminNav } from './nav';
 import { useReauth } from './reauth';
-import { CheckBox, ErrorNotice, Loading, PageHead, Toggle } from './ui';
+import { CheckBox, ErrorNotice, LoadFailed, Loading, PageHead, Toggle } from './ui';
 
 const STATE: Record<PeerState, MessageId> = {
   online: 'admin.fed.state.online',
@@ -381,6 +381,9 @@ export function FederationView({
         </div>
         <p className="hint adm-pad">{t('admin.fed.vaultsHint')}</p>
         {/* It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1). */}
+        {vaults.length === 0 ? (
+          <p className="empty">{t('admin.fed.vaultsNone')}</p>
+        ) : (
         <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.fed.vaults') })} tabIndex={0}>
           <table className="tbl">
             <thead>
@@ -546,6 +549,7 @@ export function FederationView({
             </tbody>
           </table>
         </div>
+        )}
 
         {promoted ? (
           <div id="promote" role="region" aria-labelledby="h-promote" className="adm-pad">
@@ -892,7 +896,7 @@ export default function Federation() {
     onSuccess: refresh,
   });
   if (overview.isPending) return <Loading />;
-  if (!overview.data) return <ErrorNotice error={overview.error} />;
+  if (!overview.data) return <LoadFailed title="admin.federation" error={overview.error} retrying={overview.isFetching} onRetry={() => void overview.refetch()} />;
   return (
     <>
       <FederationView

@@ -228,6 +228,7 @@ export default function Security() {
         passwordProof={passwordProof}
         keyOnly={keyOnly}
         passkeyFirst={passkeyFirst}
+        onChangePassword={() => void navigate({ to: '/profile' })}
         onSignInAgain={() => void signOut().then(() => navigate({ to: '/sign-in' }))}
         secondSteps={{
           ...secondSteps.props,

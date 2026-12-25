@@ -14,7 +14,8 @@
   --raised-hover: #22252a;
   --tile: #1f2227;
   --sunken: #0f1013;
-  --switch-off: #2a2d33;
+  --switch-off: #4a4f57;
+  --switch-knob: #ffffff;
   --text: #f3f4f6;
   --text-2: #c9ccd1;
   --muted: #9ba0a8;
@@ -80,7 +81,8 @@
   --raised-hover: #f0f0ec;
   --tile: #eeeeea;
   --sunken: #f0f0ec;
-  --switch-off: #c9ccd1;
+  --switch-off: #81868e;
+  --switch-knob: #ffffff;
   --text: #0d0e10;
   --text-2: #2e3238;
   --muted: #50555d;
@@ -129,7 +131,8 @@
     --raised-hover: #f0f0ec;
     --tile: #eeeeea;
     --sunken: #f0f0ec;
-    --switch-off: #c9ccd1;
+    --switch-off: #81868e;
+    --switch-knob: #ffffff;
     --text: #0d0e10;
     --text-2: #2e3238;
     --muted: #50555d;

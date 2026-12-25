@@ -43,6 +43,7 @@ export function PasswordForm({
         autoComplete="current-password"
         large
         autoFocus={!showSecretKey}
+        placeholder={t('ph.masterPassword')}
       />
       {showSecretKey ? (
         <Field
@@ -54,6 +55,7 @@ export function PasswordForm({
           autoComplete="off"
           large
           autoFocus
+          placeholder={t('ph.secretKey')}
         />
       ) : null}
       {error ? (

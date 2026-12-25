@@ -31,6 +31,10 @@
   list-style: none;
   padding: 0;
 }
+/* Straight in a card, the groups line up with its title and its note. */
+.card:not(.pad) > .fp-groups {
+  padding: 0 20px 14px;
+}
 .fp-n {
   display: block;
   font-size: 12px;
@@ -257,7 +261,7 @@
   gap: 8px;
   justify-items: start;
   padding: 12px;
-  border: 1px solid var(--line, currentColor);
+  border: 1px solid var(--border-input);
   border-radius: 8px;
   break-inside: avoid;
 }

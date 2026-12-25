@@ -76,6 +76,7 @@ function CollectionsCard({
                     label={t('space.collections.renameFor', { name: title })}
                     value={renaming.name}
                     onChange={(value) => setRenaming({ id: collection.id, name: value })}
+                    placeholder={t('ph.collection')}
                   />
                 ) : (
                   <div>{title}</div>
@@ -132,7 +133,7 @@ function CollectionsCard({
       )}
       {can && detail.readable ? (
         <form className="inline-form" noValidate onSubmit={submit} aria-label={t('space.collections.new')}>
-          <TextInput label={t('space.collections.newName')} value={name} onChange={setName} />
+          <TextInput label={t('space.collections.newName')} value={name} onChange={setName} placeholder={t('ph.collection')} />
           <SelectInput
             label={t('space.collections.parent')}
             value={parent}
@@ -270,7 +271,7 @@ function GroupsCard({
       )}
       {can && detail.readable ? (
         <form className="panel-body" noValidate onSubmit={submit} aria-label={t('space.groups.new')}>
-          <TextInput label={t('space.groups.newName')} value={name} onChange={setName} />
+          <TextInput label={t('space.groups.newName')} value={name} onChange={setName} placeholder={t('ph.groupName')} />
           <CheckList
             legend={t('space.groups.newMembers')}
             options={people}

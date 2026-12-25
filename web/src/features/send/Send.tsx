@@ -13,6 +13,7 @@ import { readBytes } from '@/lib/files';
 import { describeError } from '@/lib/errors';
 import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
+import { CopyButton } from '@/ui/CopyButton';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
@@ -244,7 +245,7 @@ export function SendView({
             </div>
             <div className="field">
               <label htmlFor="s-name">{t('send.name')}</label>
-              <input id="s-name" type="text" value={name} onChange={(e) => setName(e.target.value)} />
+              <input id="s-name" type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('ph.sendName')} />
             </div>
             {mode !== 'text' && mode !== 'file' ? (
               <SendItemPicker
@@ -259,7 +260,7 @@ export function SendView({
             ) : mode === 'text' ? (
               <div className="field">
                 <label htmlFor="s-text">{t('send.text')}</label>
-                <textarea id="s-text" value={text} onChange={(e) => setText(e.target.value)} />
+                <textarea id="s-text" value={text} onChange={(e) => setText(e.target.value)} placeholder={t('ph.sendText')} />
               </div>
             ) : (
               <div className="field">
@@ -329,6 +330,7 @@ export function SendView({
                   autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  placeholder={t('ph.sendPassword')}
                 />
               </div>
             </div>
@@ -351,9 +353,15 @@ export function SendView({
             </Button>
           </form>
           {createdLink ? (
-            <div className="stack" role="status">
-              <p className="lbl">{t('send.linkMade')}</p>
-              <p className="mono link-box">{createdLink}</p>
+            <div className="stack">
+              {/* Only the words are announced: the copy button beside the link has its own. */}
+              <p className="lbl" role="status">
+                {t('send.linkMade')}
+              </p>
+              <div className="with-action">
+                <p className="mono link-box">{createdLink}</p>
+                <CopyButton value={createdLink} label={t('send.copyMade')} secret />
+              </div>
               <p className="hint">{t('send.linkHint')}</p>
             </div>
           ) : null}

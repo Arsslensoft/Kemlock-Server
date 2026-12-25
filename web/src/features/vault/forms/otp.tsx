@@ -113,11 +113,11 @@ export function OtpForm({ initial, onSubmit, onCancel, pending, error, submitLab
     >
       <section className="card pad" aria-labelledby="h-otp">
         <h2 id="h-otp">{t('newItem.otp.details')}</h2>
-        <Field control={control} name="name" label={t('newItem.name')} autoFocus />
+        <Field control={control} name="name" label={t('newItem.name')} autoFocus placeholder={t('ph.otpName')} />
         <WebsiteField control={control} linked={linked} />
         <div className="pair">
-          <Field control={control} name="issuer" label={t('newItem.otp.issuer')} autoComplete="off" />
-          <Field control={control} name="label" label={t('newItem.otp.label')} autoComplete="off" />
+          <Field control={control} name="issuer" label={t('newItem.otp.issuer')} autoComplete="off" placeholder={t('ph.company')} />
+          <Field control={control} name="label" label={t('newItem.otp.label')} autoComplete="off" placeholder={t('ph.email')} />
         </div>
         <Field
           control={control}
@@ -126,6 +126,7 @@ export function OtpForm({ initial, onSubmit, onCancel, pending, error, submitLab
           mono
           autoComplete="off"
           hint={t('newItem.otp.secretHint')}
+          placeholder={t('ph.otpSecret')}
         />
       </section>
       <section className="card pad" aria-labelledby="h-otp-more">
@@ -151,9 +152,9 @@ export function OtpForm({ initial, onSubmit, onCancel, pending, error, submitLab
         <div className="pair">
           <SelectField control={control} name="digits" label={t('newItem.otp.digits')} options={digitOptions(digits)} />
           {type === 'hotp' ? (
-            <Field control={control} name="counter" label={t('newItem.otp.counter')} inputMode="numeric" />
+            <Field control={control} name="counter" label={t('newItem.otp.counter')} inputMode="numeric" placeholder={t('ph.counter')} />
           ) : (
-            <Field control={control} name="period" label={t('newItem.otp.period')} inputMode="numeric" />
+            <Field control={control} name="period" label={t('newItem.otp.period')} inputMode="numeric" placeholder={t('ph.period')} />
           )}
         </div>
       </section>
@@ -162,7 +163,7 @@ export function OtpForm({ initial, onSubmit, onCancel, pending, error, submitLab
         <h2 id="h-otp-notes" className="sr">
           {t('newItem.more')}
         </h2>
-        <Field control={control} name="note" label={t('item.notes')} multiline />
+        <Field control={control} name="note" label={t('item.notes')} multiline placeholder={t('ph.notes')} />
         <CheckField control={control} name="pinned">
           {t('newItem.favorite')}
         </CheckField>

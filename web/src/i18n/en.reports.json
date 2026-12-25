@@ -59,6 +59,7 @@
   "reports.restore": "Bring it back",
   "reports.restoreFor": "Bring back: {title}",
   "reports.keys.title": "{count, plural, one {# key to look at} other {# keys to look at}}",
+  "reports.keys.quantumSafe": "“Not quantum-safe” means a key is safe today, but a powerful enough quantum computer could break it one day. None exists yet, so there is no rush. When you replace the key, choose a post-quantum one if the server or program you use it with accepts it.",
   "reports.leak.checkNow": "Check now",
   "reports.leak.device.title": "Pwned Passwords is on for this account",
   "reports.leak.device.body": "Another device turned on the check against Pwned Passwords. Nothing is sent from this browser until you say so here.",

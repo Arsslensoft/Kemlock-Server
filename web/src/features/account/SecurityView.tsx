@@ -78,6 +78,8 @@ export interface SecurityViewProps {
   signedWrites?: SignedWritesProps | undefined;
   /** The danger zone: delete the account. */
   deleteAccount?: DeleteAccountProps | undefined;
+  /** Goes to Profile, where the master password is changed. */
+  onChangePassword?: (() => void) | undefined;
 }
 
 /** The methods drawn as "Later" where the screen is given no way to set them up. */
@@ -110,6 +112,7 @@ export function SecurityView({
   signedWrites,
   deleteAccount,
   ownFingerprint,
+  onChangePassword,
 }: SecurityViewProps) {
   const t = useT();
   const totpOn = methods?.includes('totp') ?? false;
@@ -180,7 +183,11 @@ export function SecurityView({
                 <div>{t('security.keys.password')}</div>
                 <div className="hint">{t('security.keys.passwordHint')}</div>
               </div>
-              <span className="tag off">{t('security.later')}</span>
+              {onChangePassword ? (
+                <Button size="small" onPress={onChangePassword}>
+                  {t('security.keys.passwordChange')}
+                </Button>
+              ) : null}
             </div>
           </section>
 
@@ -271,11 +278,6 @@ export function SecurityView({
             ) : null}
             {totp.open ? (
               <div className="panel-body">
-                {totpError ? (
-                  <Notice tone="error" live>
-                    <p>{t(totpError.id, totpError.values)}</p>
-                  </Notice>
-                ) : null}
                 {totp.enrol ? (
                   <section className="scan" aria-labelledby="h-scan">
                     <h3 id="h-scan" className="sr">
@@ -335,6 +337,7 @@ export function SecurityView({
                     });
                   }}
                   pending={busy || !totp.enrol || (totpProofNeeded && proofBlank(recovery))}
+                  error={totpError}
                 />
                 <div className="actions">
                   <Button

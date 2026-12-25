@@ -294,7 +294,7 @@ describe('post-quantum keys and warnings in web vault', () => {
 
     const user = userEvent.setup({ delay: null });
     await user.click(screen.getByRole('radio', { name: /^Ed25519/ }));
-    expect(await screen.findByText(/Not quantum-resistant \(Ed25519\)/)).toBeInTheDocument();
+    expect(await screen.findByText(/Not quantum-safe \(Ed25519\)/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('radio', { name: /ML-DSA-44 \+ Ed25519/ }));
     expect(screen.queryByText(/Not quantum-resistant/)).not.toBeInTheDocument();
@@ -312,11 +312,11 @@ describe('post-quantum keys and warnings in web vault', () => {
     renderWithIntl(<SshKeyForm initial={sshKeyDefaults()} onSubmit={onSubmit} onCancel={vi.fn()} submitLabel="Save" />);
     const user = userEvent.setup({ delay: null });
     await user.click(screen.getByRole('radio', { name: /^ECDSA P-256/ }));
-    expect(await screen.findByText(/Not quantum-resistant \(ECDSA P-256\)/)).toBeInTheDocument();
+    expect(await screen.findByText(/Not quantum-safe \(ECDSA P-256\)/)).toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: /^RSA 3072/ }));
-    expect(await screen.findByText(/Not quantum-resistant \(RSA 3072\)/)).toBeInTheDocument();
+    expect(await screen.findByText(/Not quantum-safe \(RSA 3072\)/)).toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: /^RSA 4096/ }));
-    expect(await screen.findByText(/Not quantum-resistant \(RSA 4096\)/)).toBeInTheDocument();
+    expect(await screen.findByText(/Not quantum-safe \(RSA 4096\)/)).toBeInTheDocument();
 
     await user.type(screen.getByLabelText('Name'), 'Legacy host');
     await user.click(screen.getByRole('button', { name: 'Generate key' }));
@@ -402,9 +402,9 @@ describe('post-quantum keys and warnings in web vault', () => {
     await user.click(screen.getByRole('radio', { name: /^Post-quantum for GnuPG 2\.5/ }));
     expect(await screen.findByText(/Partly post-quantum.*classical Ed25519/)).toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: /^RSA 4096/ }));
-    expect(await screen.findByText(/Not quantum-resistant \(RSA 4096\)/)).toBeInTheDocument();
+    expect(await screen.findByText(/Not quantum-safe \(RSA 4096\)/)).toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: /^Ed25519 \+ Curve25519/ }));
-    expect(await screen.findByText(/Not quantum-resistant \(Ed25519\)/)).toBeInTheDocument();
+    expect(await screen.findByText(/Not quantum-safe \(Ed25519\)/)).toBeInTheDocument();
     expect(screen.queryByText(/RSA 4096\)/)).not.toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: /^Post-quantum, strongest/ }));
     expect(screen.queryByText(/Not quantum-resistant|Partly post-quantum/)).not.toBeInTheDocument();
@@ -414,7 +414,7 @@ describe('post-quantum keys and warnings in web vault', () => {
     await user.type(screen.getByLabelText(/Email address/), 'ops@example.org');
     await user.click(screen.getByRole('button', { name: 'Generate PGP key' }));
     expect(await screen.findByText(/A new Ed25519 OpenPGP key was made/)).toBeInTheDocument();
-    expect(screen.getByText(/Not quantum-resistant \(Ed25519\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Not quantum-safe \(Ed25519\)/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     expect(onSubmit.mock.calls[0]![0].pgpType).toBe('ed25519');

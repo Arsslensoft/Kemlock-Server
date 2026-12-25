@@ -64,6 +64,28 @@ textarea {
   white-space: nowrap;
   border: 0;
 }
+/* A group of switches or ticks: its name reads like a label, with no browser frame around it. */
+fieldset.stack {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+fieldset.stack > legend:not(.sr) {
+  padding: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+/* A hidden file box in a field: the field's own size would push the page sideways. */
+.field input.sr:not([type='checkbox']):not([type='range']) {
+  width: 1px;
+  min-height: 0;
+  height: 1px;
+  padding: 0;
+  border: 0;
+}
 
 .mono {
   font-family: var(--font-mono);

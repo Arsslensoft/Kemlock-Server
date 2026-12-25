@@ -120,8 +120,8 @@
   "space.new.submit": "Make the space",
 
   "space.detail.locked": "Space (name locked)",
-  "space.detail.meta": "You are {role} · {members, plural, one {# member} other {# members}} · {collections, plural, one {# collection} other {# collections}}",
-  "space.detail.metaInvited": "You are {role}",
+  "space.detail.meta": "Your role: {role} · {members, plural, one {# member} other {# members}} · {collections, plural, one {# collection} other {# collections}}",
+  "space.detail.metaInvited": "Your role: {role}",
   "space.detail.notConfirmed": "You haven't been confirmed in this space yet, so its names and keys stay closed to you. Ask an admin to confirm you.",
 
   "space.files.title": "Files no item uses",
@@ -303,7 +303,7 @@
   "security.keys.pair": "Post-quantum key pair",
   "security.keys.pairHint": "ML-KEM-1024 with X25519 · every item key and space key is sealed to it",
   "security.keys.password": "Master password",
-  "security.keys.passwordHint": "Argon2id · changing it isn't offered here yet",
+  "security.keys.passwordHint": "Opens your vault. You change it in your Profile.",
   "security.twoStep.title": "Two-step login",
   "security.twoStep.lede": "Asked after the master password.",
   "security.twoStep.app": "Authenticator app",
@@ -546,5 +546,9 @@
   "security.rotate.failedAfter": "The keys were rotated on the server, but this browser could not finish. Your other devices and this one are signed out: sign in again. Keep the new Recovery Kit below.",
   "security.rotate.error.proof": "Your account changed while the keys were being rotated, so nothing was changed and the code you gave may be spent. Get a new one and try again.",
   "security.rotate.error.lastWayIn": "Nothing was changed. Your account has no password, and after the change nothing would open your vault. Set up a Recovery Kit or a passkey that unlocks the vault, then try again.",
-  "security.rotate.error.items": "An item of your vault can't be rotated here. Nothing was changed."
+  "security.rotate.error.items": "An item of your vault can't be rotated here. Nothing was changed.",
+  "security.keys.passwordChange": "Change it",
+  "space.crumbs": "Breadcrumb",
+  "space.chain.tagFirst": "Check it first",
+  "space.detail.afterCheck": "You'll see who is in this space and what it holds after this check."
 }

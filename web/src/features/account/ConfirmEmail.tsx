@@ -120,6 +120,11 @@ export default function ConfirmEmail() {
           <p>{t(outcome.message.id, outcome.message.values)}</p>
         </Notice>
       ) : null}
+      {['invalid', 'taken', 'stale', 'failed'].includes(outcome.status) ? (
+        <Link to="/sign-in" className={buttonClass({ variant: 'primary' })}>
+          {t('confirmEmail.back')}
+        </Link>
+      ) : null}
     </AuthPage>
   );
 }

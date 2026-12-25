@@ -15,7 +15,7 @@ import {
   HOST_PATTERN,
   isDirty,
 } from './settingsForm';
-import { ErrorNotice, Loading, PageHead, SelectBox, TextBox, Toggle } from './ui';
+import { ErrorNotice, LoadFailed, Loading, PageHead, SelectBox, TextBox, Toggle } from './ui';
 
 const GROUP_TITLES: Record<string, MessageId> = {
   smtp: 'admin.settings.group.smtp',
@@ -108,6 +108,33 @@ export const SWITCH_HINTS: Record<string, MessageId> = {
   report_lists_fetch: 'admin.settings.hint.report_lists_fetch',
 };
 
+/** The gray line under a box: what may be typed, where the label alone doesn't say. */
+const BOX_HINTS: Record<string, MessageId> = {
+  security_contact: 'admin.settings.hint.security_contact',
+  security_encryption: 'admin.settings.hint.security_encryption',
+  kemlock_push_relay_url: 'admin.settings.hint.kemlock_push_relay_url',
+  backup_destination: 'admin.settings.hint.backup_destination',
+  backup_recipient: 'admin.settings.hint.backup_recipient',
+};
+
+/** An example of what goes in a box. */
+const EXAMPLES: Record<string, MessageId> = {
+  smtp_host: 'setup.server.mailHostPlaceholder',
+  smtp_username: 'setup.server.mailUserPlaceholder',
+  smtp_from_name: 'ph.fromName',
+  security_contact: 'ph.securityContact',
+  security_encryption: 'ph.pgpKeyUrl',
+  kemlock_push_relay_url: 'ph.relayUrl',
+  backup_destination: 'ph.backupFolder',
+  backup_recipient: 'ph.ageRecipient',
+};
+
+/** What goes in a secret's box while none is kept. */
+const SECRET_EXAMPLES: Record<string, MessageId> = {
+  smtp_password: 'ph.mailPassword',
+  hibp_api_key: 'ph.hibpKey',
+};
+
 /** A switch, a list of domains or a long text keeps the full width of the grid. */
 function isWide(setting: AdminSetting): boolean {
   return setting.kind === 'bool' || setting.kind === 'domains' || setting.key === 'security_encryption';
@@ -137,7 +164,10 @@ function Field({
       : t('admin.settings.placeholder.range', range);
   const suffix = setting.key.endsWith('_kib') ? 'KiB' : setting.key.endsWith('_mib') ? 'MiB' : undefined;
   const switchHint = SWITCH_HINTS[setting.key];
+  const boxHint = BOX_HINTS[setting.key];
+  const example = EXAMPLES[setting.key];
   const hints = [
+    boxHint ? t(boxHint) : '',
     setting.kind === 'bool' && switchHint ? t(switchHint) : '',
     setting.readOnly ? t('admin.settings.env', { name: setting.env }) : '',
     setting.kind === 'secret' ? t('admin.secretHint') : '',
@@ -176,7 +206,7 @@ function Field({
           type="password"
           value={value}
           onChange={onChange}
-          placeholder={setting.secretSet ? t('admin.secretKept') : ''}
+          placeholder={t(setting.secretSet ? 'admin.secretKept' : (SECRET_EXAMPLES[setting.key] ?? 'ph.secret'))}
           hint={hint}
           disabled={setting.readOnly}
           autoComplete="new-password"
@@ -227,6 +257,13 @@ function Field({
           error={error}
           pattern={setting.key === 'smtp_host' ? HOST_PATTERN : undefined}
           maxLength={setting.maxLength ?? undefined}
+          placeholder={
+            setting.kind === 'domains'
+              ? t('setup.server.joinDomainsPlaceholder')
+              : example
+                ? t(example)
+                : undefined
+          }
           disabled={setting.readOnly}
         />
       );
@@ -416,7 +453,7 @@ export default function Settings() {
     },
   });
   if (settings.isPending) return <Loading />;
-  if (!settings.data) return <ErrorNotice error={settings.error} />;
+  if (!settings.data) return <LoadFailed title="admin.settings" error={settings.error} retrying={settings.isFetching} onRetry={() => void settings.refetch()} />;
   return (
     <>
       <SettingsView

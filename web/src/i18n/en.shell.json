@@ -66,5 +66,11 @@
   "confirmEmail.invalid": "This link has expired or was already used. Ask for a new one from your Profile.",
   "confirmEmail.taken": "Another account uses that address now, so it can't be yours. Pick another one from your Profile.",
   "confirmEmail.stale": "Your account's sign-in details changed after this link was sent, so it no longer works. Ask for a new one from your Profile.",
-  "confirmEmail.missing": "This link is incomplete. Open the one in the email exactly as it was sent."
+  "confirmEmail.missing": "This link is incomplete. Open the one in the email exactly as it was sent.",
+  "confirmEmail.back": "Go to sign in",
+  "profile.proof.hintNoMail": "You have a second step on, so this change asks for a code too: one from your authenticator app, or your recovery code.",
+  "shell.navButton": "Menu",
+  "unlock.wrong": "That isn't your master password. Try again.",
+  "admin.reauth.wrongCode": "That code isn't right, or it was used already. Wait for the next one and try again.",
+  "password.wrong": "The email or password is wrong."
 }

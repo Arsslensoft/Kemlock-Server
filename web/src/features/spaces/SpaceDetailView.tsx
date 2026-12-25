@@ -128,9 +128,9 @@ function InviteForm({
   }
 
   return (
-    <form className="panel-body" noValidate onSubmit={submit} aria-label={t('space.invite.title')}>
+    <form className="panel-body narrow-form" noValidate onSubmit={submit} aria-label={t('space.invite.title')}>
       <h3 className="lbl">{t('space.invite.title')}</h3>
-      <TextInput label={t('space.invite.email')} type="email" value={email} onChange={setEmail} required />
+      <TextInput label={t('space.invite.email')} type="email" value={email} onChange={setEmail} required placeholder={t('ph.email')} />
       <SelectInput
         label={t('space.invite.role')}
         value={role}
@@ -592,11 +592,11 @@ export function SpaceDetailView({
   if (loading || !detail) {
     return (
       <>
-        <div className="actions">
+        <nav className="crumbs" aria-label={t('space.crumbs')}>
           <Button size="small" onPress={onBack}>
             {t('space.back')}
           </Button>
-        </div>
+        </nav>
         {loadError ? (
           <Notice tone="error" live>
             <p>{t(loadError.id, loadError.values)}</p>
@@ -625,11 +625,12 @@ export function SpaceDetailView({
 
   return (
     <>
-      <div className="actions">
+      <nav className="crumbs" aria-label={t('space.crumbs')}>
         <Button size="small" onPress={onBack}>
           {t('space.back')}
         </Button>
-      </div>
+        <span aria-hidden="true">/</span> {title}
+      </nav>
       <div className="page-head">
         <div>
           <h1 className="page-title">{title}</h1>
@@ -792,6 +793,9 @@ export function SpaceDetailView({
         />
       ) : null}
 
+      {/* Before the check, and before joining, the page knows neither the people nor the collections:
+          empty lists would say there are none. */}
+      {waiting ? <p className="hint">{t('space.detail.afterCheck')}</p> : (
       <section className="card" aria-labelledby="h-members">
         <div className="card-head">
           <h2 id="h-members">{t('space.members.title')}</h2>
@@ -954,8 +958,11 @@ export function SpaceDetailView({
           />
         ) : null}
       </section>
+      )}
 
-      <SpaceStructure detail={detail} busy={busy} error={error} actions={actions} />
+      {me.state === 'confirmed' && !waiting ? (
+        <SpaceStructure detail={detail} busy={busy} error={error} actions={actions} />
+      ) : null}
 
       <ConfirmDialog
         isOpen={offboard !== null}

@@ -9,6 +9,7 @@ import { vaultCrypto } from '@/crypto-port';
 import { useT } from '@/i18n';
 import { thisDevice } from '@/lib/device';
 import { AuthPage } from '@/ui/AuthPage';
+import { buttonClass } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
 import { afterSignIn } from './afterSignIn';
 import { challengeExpired, describeSignInError, describeSsoError, secondStepIsOver } from './describeSignIn';
@@ -107,11 +108,12 @@ export default function SsoReturn() {
 
   const email = typeof outcome === 'object' && 'email' in outcome ? outcome.email : '';
   const second = typeof outcome === 'object' && outcome.status === 'second-step';
+  const failed = outcome === 'refused' || (typeof outcome === 'object' && outcome.status === 'lost');
 
   return (
     <AuthPage>
       <div>
-        <h1>{t(second ? 'sso.codeTitle' : 'sso.title')}</h1>
+        <h1>{t(second ? 'sso.codeTitle' : failed ? 'sso.failedTitle' : 'sso.title')}</h1>
       </div>
       {outcome === 'working' || (typeof outcome === 'object' && outcome.status === 'new-account') ? (
         <p role="status" className="muted">
@@ -144,9 +146,9 @@ export default function SsoReturn() {
         />
       ) : null}
       {outcome !== 'working' && !second && !(typeof outcome === 'object' && outcome.status === 'new-account') ? (
-        <p className="hint">
-          <Link to="/sign-in">{t('sso.back')}</Link>
-        </p>
+        <Link to="/sign-in" className={buttonClass({ variant: 'primary' })}>
+          {t('sso.back')}
+        </Link>
       ) : null}
     </AuthPage>
   );
