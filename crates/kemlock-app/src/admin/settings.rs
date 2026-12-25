@@ -960,6 +960,21 @@ impl<R: SettingsRepo, S: SecretSeal, E: EnvSettings> Settings<R, S, E> {
         if verifies {
             self.check_mail_is_set_up(changes).await?;
         }
+        // With no address the switch would be saved and nothing would happen.
+        let relay = matches!(
+            changes.get("kemlock_push_relay"),
+            Some(Change::Set(value)) if definition("kemlock_push_relay")
+                .and_then(|d| validate(d, value).ok())
+                .is_some_and(|value| value == "true")
+        );
+        if relay
+            && self
+                .after(changes, "kemlock_push_relay_url")
+                .await?
+                .is_empty()
+        {
+            return Err(AdminError::NoRelayAddress);
+        }
         let writes: Vec<(String, Option<String>)> = writes
             .into_iter()
             .map(|(key, value)| (format!("{KEY_PREFIX}{key}"), value))

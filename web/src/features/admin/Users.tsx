@@ -2,11 +2,14 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { useMemo, useState } from 'react';
 import type { AdminInvite, AdminSpace, AdminUser, InviteIssued } from '@/api/admin';
 import { readEvery } from '@/app/readEvery';
+import { session } from '@/app/services';
+import { useSessionState } from '@/app/session';
 import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
+import { RowMenu, type RowMenuItem } from '@/ui/RowMenu';
 import { admin } from './client';
 import { relative } from './format';
 import { useReauth } from './reauth';
@@ -15,66 +18,87 @@ import { ErrorNotice, LoadFailed, Loading, PageHead, SelectBox, TextBox } from '
 export type UserAction = 'sign-out' | 'disable' | 'enable' | 'reset-two-step' | 'erase' | 'cancel-erasure';
 export type InviteAction = 'resend' | 'revoke';
 
+/** What is asked about first: it cuts someone off, or can't be undone. */
+const ASKS = {
+  'sign-out': { title: 'admin.users.signOut.title', body: ['admin.users.signOut.body'], confirm: 'admin.users.signOut' },
+  disable: { title: 'admin.users.disable.title', body: ['admin.users.disable.body'], confirm: 'admin.users.disable' },
+  'reset-two-step': {
+    title: 'admin.users.resetTwoStep.title',
+    body: ['admin.users.resetTwoStep.body'],
+    confirm: 'admin.users.resetTwoStep',
+  },
+  erase: { title: 'admin.users.erase.title', body: ['admin.users.erase.body', 'admin.users.erase.copy'], confirm: 'admin.users.erase' },
+} satisfies Partial<Record<UserAction, { title: MessageId; body: MessageId[]; confirm: MessageId }>>;
+
+type Asked = { action: keyof typeof ASKS; user: AdminUser };
+
 function UserRow({
   user,
+  self,
   now,
   busy,
   onAction,
 }: {
   user: AdminUser;
+  /** The admin's own row: nothing there may cut them off or take their rights. */
+  self: boolean;
   now?: number | undefined;
   busy?: boolean | undefined;
-  onAction: (action: UserAction, user: AdminUser) => Promise<boolean> | void;
+  onAction: (action: UserAction, user: AdminUser) => void;
 }) {
   const t = useT();
   const who = user.name ?? user.email;
   const disabled = user.disabledAt !== null;
-  const button = (action: UserAction, label: MessageId, tone?: 'danger') => (
-    <Button
-      size="small"
-      variant={tone ?? 'default'}
-      isDisabled={busy}
-      aria-label={t('admin.users.actionFor', { action: t(label), who })}
-      onPress={() => onAction(action, user)}
-    >
-      {t(label)}
-    </Button>
-  );
+  const item = (action: UserAction, label: MessageId, danger?: boolean): RowMenuItem => ({
+    id: action,
+    label: t(label),
+    ...(danger ? { danger } : {}),
+    onAction: () => onAction(action, user),
+  });
+  const items = self
+    ? [item('sign-out', 'admin.users.signOut')]
+    : [
+        ...(user.erasurePending
+          ? // Signing in is refused while the deletion is pending, so only this cancels it.
+            [item('cancel-erasure', 'admin.users.cancelErasure')]
+          : disabled
+            ? [item('enable', 'admin.users.enable')]
+            : [
+                item('sign-out', 'admin.users.signOut'),
+                item('disable', 'admin.users.disable'),
+                ...(user.twoStep ? [item('reset-two-step', 'admin.users.resetTwoStep')] : []),
+              ]),
+        item('erase', 'admin.users.erase', true),
+      ];
   return (
     <tr>
       <td>
         <div>{who}</div>
         <div className="adm-cell-sub">
           {user.name ? user.email : ''}
+          {self ? ` · ${t('admin.users.you')}` : ''}
           {user.role === 'admin' ? ` · ${t('admin.users.admin')}` : ''}
           {disabled ? ` · ${t('admin.users.disabled')}` : ''}
           {user.erasurePending ? ` · ${t('admin.users.erasurePending')}` : ''}
         </div>
       </td>
-      <td>
+      {/* On a phone each row is a card with no column titles: the cells say what they are. */}
+      <td data-label={t('admin.users.col.twoStep')}>
         {user.twoStep ? (
           <span className="tag ok">{t('admin.users.twoStep.on')}</span>
         ) : (
           <span className="tag warn">{t('admin.users.twoStep.none')}</span>
         )}
       </td>
-      <td className="adm-num">{user.devices}</td>
-      <td>{user.lastSeenAt === null ? t('admin.users.never') : relative(user.lastSeenAt, now)}</td>
+      <td className="adm-num" data-label={t('admin.users.col.devices')}>
+        {user.devices}
+      </td>
+      <td data-label={t('admin.users.col.active')}>
+        {user.lastSeenAt === null ? t('admin.users.never') : relative(user.lastSeenAt, now)}
+      </td>
       <td>
-        <div className="adm-row-actions">
-          {user.erasurePending ? (
-            // Signing in is refused while the deletion is pending, so only this cancels it.
-            button('cancel-erasure', 'admin.users.cancelErasure')
-          ) : disabled ? (
-            button('enable', 'admin.users.enable')
-          ) : (
-            <>
-              {button('sign-out', 'admin.users.signOut')}
-              {button('disable', 'admin.users.disable')}
-              {user.twoStep ? button('reset-two-step', 'admin.users.resetTwoStep') : null}
-            </>
-          )}
-          {button('erase', 'admin.users.erase', 'danger')}
+        <div className="actions adm-row-actions">
+          <RowMenu label={t('admin.users.actionFor', { action: t('table.actions'), who })} items={items} isDisabled={busy} />
         </div>
       </td>
     </tr>
@@ -144,6 +168,8 @@ export interface UsersViewProps {
   /** The invitation just made or sent again, with its link. */
   issued?: InviteIssued | undefined;
   spaces: AdminSpace[];
+  /** The signed-in admin's own id. */
+  me?: string | undefined;
   search: string;
   onSearch: (value: string) => void;
   /** These three may answer false when the request failed: the form then keeps what was typed. */
@@ -176,7 +202,7 @@ export function UsersView(props: UsersViewProps) {
   const { users, spaces, now } = props;
   const t = useT();
   const [email, setEmail] = useState('');
-  const [erase, setErase] = useState<AdminUser | null>(null);
+  const [asked, setAsked] = useState<Asked | null>(null);
   const [ownerOf, setOwnerOf] = useState<AdminSpace | null>(null);
   const candidates = useMemo(() => users.filter((user) => user.disabledAt === null), [users]);
 
@@ -246,7 +272,7 @@ export function UsersView(props: UsersViewProps) {
         ) : (
           // It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1).
           <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.users.heading') })} tabIndex={0}>
-            <table className="tbl">
+            <table className="tbl folds">
               <thead>
                 <tr>
                   <th scope="col">{t('admin.users.col.user')}</th>
@@ -265,11 +291,12 @@ export function UsersView(props: UsersViewProps) {
                   <UserRow
                     key={user.id}
                     user={user}
+                    self={user.id === props.me}
                     now={now}
                     busy={props.busy}
                     onAction={(action, target) => {
-                      if (action === 'erase') setErase(target);
-                      else props.onAction(action, target);
+                      if (action === 'enable' || action === 'cancel-erasure') props.onAction(action, target);
+                      else setAsked({ action, user: target });
                     }}
                   />
                 ))}
@@ -416,20 +443,19 @@ export function UsersView(props: UsersViewProps) {
       </section>
 
       <ConfirmDialog
-        isOpen={erase !== null}
+        isOpen={asked !== null}
         onOpenChange={(open) => {
-          if (!open) setErase(null);
+          if (!open) setAsked(null);
         }}
-        title={t('admin.users.erase.title', { who: erase?.name ?? erase?.email ?? '' })}
-        confirmLabel={t('admin.users.erase')}
+        title={asked ? t(ASKS[asked.action].title, { who: asked.user.name ?? asked.user.email }) : ''}
+        confirmLabel={asked ? t(ASKS[asked.action].confirm) : ''}
         pending={props.busy}
         onConfirm={async () => {
-          if (erase && (await props.onAction('erase', erase)) === false) return;
-          setErase(null);
+          if (asked && (await props.onAction(asked.action, asked.user)) === false) return;
+          setAsked(null);
         }}
       >
-        <p>{t('admin.users.erase.body')}</p>
-        <p>{t('admin.users.erase.copy')}</p>
+        {asked ? ASKS[asked.action].body.map((id) => <p key={id}>{t(id)}</p>) : null}
         {props.error ? <ErrorNotice error={props.error} /> : null}
       </ConfirmDialog>
     </>
@@ -446,6 +472,7 @@ export default function Users() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [issued, setIssued] = useState<InviteIssued | undefined>();
+  const me = useSessionState(session).userId;
   const { guard, dialog } = useReauth(admin);
   const users = useInfiniteQuery({
     queryKey: ['admin', 'users', search],
@@ -533,6 +560,7 @@ export default function Users() {
         invites={invites.data ?? []}
         issued={issued}
         spaces={spaces.data?.spaces ?? []}
+        me={me ?? undefined}
         search={search}
         onSearch={setSearch}
         onInvite={(email) => invite.mutateAsync(email).then(ok, failed)}

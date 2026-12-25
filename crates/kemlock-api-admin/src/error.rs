@@ -83,6 +83,12 @@ impl From<AdminError> for ApiError {
                 "That needs something this server isn't set up with",
             )
             .detail(why),
+            AdminError::NoRelayAddress => Problem::new(
+                StatusCode::CONFLICT,
+                "push-relay-no-address",
+                "The push relay has no address",
+            )
+            .detail("set kemlock_push_relay_url (or KEMLOCK_PUSH_RELAY_URL) first"),
             AdminError::App(e) => Problem::from(e),
         })
     }
