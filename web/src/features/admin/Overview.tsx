@@ -47,7 +47,7 @@ export function federationAttention(overview: FederationOverview): Attention[] {
     (vault) =>
       vault.heldPromotions?.some((p) => p.split) ||
       vault.withdrawing?.some((w) => w.kept === 'home') ||
-      (vault.stoppedBy?.length ?? 0) > 0,
+      (vault.homeId === overview.self.serverId && vault.stoppedBy?.some((s) => s.kept === 'home')),
   ).length;
   const items: Attention[] = [];
   if (homes > 0) items.push({ kind: 'homes', count: homes });

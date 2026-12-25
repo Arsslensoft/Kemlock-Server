@@ -105,9 +105,29 @@ describe('FederationView', () => {
     await user.click(screen.getByRole('button', { name: `Choose the servers that copy ${mine.name ?? ''}` }));
     const dialog = within(screen.getByRole('dialog', { name: `Servers that copy ${mine.name ?? ''}` }));
     await user.click(dialog.getByRole('checkbox', { name: 'Office server' }));
-    expect(dialog.getByRole('status')).toHaveTextContent('That server is told to delete its copy.');
+    expect(dialog.getByRole('status')).toHaveTextContent('Copying to Office server stops at once, and the copy there is deleted.');
     await user.click(dialog.getByRole('button', { name: 'Stop copying' }));
     expect(onSetCopies).toHaveBeenCalledWith(mine.id, []);
+  });
+
+  it('warns and names the server that loses its copy while another keeps one', async () => {
+    const onSetCopies = vi.fn();
+    const office = OVERVIEW.peers.find((p) => p.name === 'Office server');
+    const home = OVERVIEW.peers.find((p) => p.name === 'Home server');
+    const [, mine] = OVERVIEW.vaults;
+    if (!office || !home || !mine) throw new Error('the fixture changed');
+    view(
+      { ...OVERVIEW, vaults: [{ ...mine, federated: true, replicas: [office.serverId, home.serverId], request: null }] },
+      { onSetCopies },
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: `Choose the servers that copy ${mine.name ?? ''}` }));
+    const dialog = within(screen.getByRole('dialog', { name: `Servers that copy ${mine.name ?? ''}` }));
+    expect(dialog.queryByRole('status')).toBeNull();
+    await user.click(dialog.getByRole('checkbox', { name: '1. Office server' }));
+    expect(dialog.getByRole('status')).toHaveTextContent('Copying to Office server stops at once, and the copy there is deleted.');
+    await user.click(dialog.getByRole('button', { name: 'Stop copying' }));
+    expect(onSetCopies).toHaveBeenCalledWith(mine.id, [home.serverId]);
   });
 
   it('says which server has yet to delete a copy, and warns when it calls itself the home', () => {
@@ -312,7 +332,7 @@ describe('FederationView', () => {
     const onUnpair = vi.fn();
     view({ ...OVERVIEW, peers: [peer({ name: 'Old box' })] }, { onUnpair });
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Unpair Old box to pair it again with a new code' }));
+    await user.click(screen.getByRole('button', { name: 'Unpair Old box' }));
     const dialog = screen.getByRole('dialog', { name: 'Unpair Old box?' });
     expect(within(dialog).getByText(/this server asks it to delete/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Unpair' }));

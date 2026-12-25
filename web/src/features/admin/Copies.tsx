@@ -32,7 +32,10 @@ export function CopiesDialog({
   const servers = peers.filter(
     (peer) => was.includes(peer.serverId) || (peer.state !== 'revoked' && peer.state !== 'contested'),
   );
-  const stops = was.length > 0 && chosen.length === 0;
+  // A server taken off has its copy deleted, whether or not others are left.
+  const removed = was.filter((id) => !chosen.includes(id));
+  const stops = removed.length > 0;
+  const removedNames = removed.map((id) => peers.find((peer) => peer.serverId === id)?.name ?? id).join(', ');
   const name = vault ? vaultName(vault, t) : '';
   const nothingLeft = vault === null && shareable?.length === 0;
   return (
@@ -96,7 +99,7 @@ export function CopiesDialog({
       {vault === null && chosen.length > 0 && shareable?.some((v) => v.id === owner && v.kind !== 'personal') ? (
         <p className="hint">{t('admin.pair.shareSpace')}</p>
       ) : null}
-      {stops ? <p role="status">{t('admin.fed.copies.stopBody')}</p> : null}
+      {stops ? <p role="status">{t('admin.fed.copies.stopBody', { servers: removedNames })}</p> : null}
     </AppDialog>
   );
 }

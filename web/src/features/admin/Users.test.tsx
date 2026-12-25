@@ -198,6 +198,7 @@ describe('the overview', () => {
   it('counts what waits for the admin on the Federation page', () => {
     const vault = { heldPromotions: [], withdrawing: [], stoppedBy: [] };
     const overview = {
+      self: { serverId: 'me' },
       vaults: [
         { ...vault, request: { by: 'a', at: 1 } },
         { ...vault, request: null, heldPromotions: [{ newHomeId: 'a', epoch: 2, at: 1 }] },
@@ -210,6 +211,16 @@ describe('the overview', () => {
       { kind: 'promotions', count: 1 },
       { kind: 'offers', count: 1 },
     ]);
+  });
+
+  it('counts two homes only for a vault this server is the home of', () => {
+    const vault = { heldPromotions: [], withdrawing: [], request: null };
+    const stopped = (homeId: string, kept: string) => ({ ...vault, homeId, stoppedBy: [{ peerId: 'a', kept }] });
+    const overview = {
+      self: { serverId: 'me' },
+      vaults: [stopped('me', 'home'), stopped('me', 'sends'), stopped('a', 'home'), stopped('a', 'own-account'), stopped('a', 'unsynced')],
+    } as unknown as Parameters<typeof federationAttention>[0];
+    expect(federationAttention(overview)).toEqual([{ kind: 'homes', count: 1 }]);
   });
 
   it('turns the counts into what needs a look', () => {
