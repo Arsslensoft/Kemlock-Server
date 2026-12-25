@@ -6,7 +6,7 @@
 import type { GroupDto, SpaceViewDto } from '@/api/spaces';
 import type { SpaceDeps } from '@/features/spaces/model';
 import { type VaultItem, spaceOf } from '@/features/vault/vault';
-import { hidesPasswordsFrom } from './spaceAccess';
+import { hidesPasswordsFrom, holdsCollection } from './spaceAccess';
 
 /**
  * The `spaceId:collectionId` of every collection of a space whose passwords the person may read, and
@@ -27,15 +27,35 @@ export function shownCollections(
   return shown;
 }
 
-/** The collections of the person's spaces whose passwords they may read (`shownCollections`), over every confirmed space. */
-export async function loadShownCollections(deps: Pick<SpaceDeps, 'api'>): Promise<Set<string>> {
+/** What the person may open of their confirmed spaces, as `spaceId:collectionId` keys. */
+export interface CollectionAccess {
+  /** The collections whose passwords they may read (`shownCollections`). */
+  shown: Set<string>;
+  /** The collections they hold a grant of, whatever it allows. */
+  held: Set<string>;
+}
+
+export async function loadCollectionAccess(deps: Pick<SpaceDeps, 'api'>): Promise<CollectionAccess> {
   const shown = new Set<string>();
+  const held = new Set<string>();
   for (const summary of await deps.api.list()) {
     if (summary.member.state !== 'confirmed') continue;
-    const view = await deps.api.get(summary.space.id);
-    for (const key of shownCollections(summary.space.id, view, view.groups)) shown.add(key);
+    const space = summary.space.id;
+    const view = await deps.api.get(space);
+    for (const key of shownCollections(space, view, view.groups)) shown.add(key);
+    for (const { id } of view.collections) if (holdsCollection(view, view.groups, id)) held.add(`${space}:${id}`);
   }
-  return shown;
+  return { shown, held };
+}
+
+/**
+ * Whether an item is one to list for this person. A space sends every member all of its items, sealed: one
+ * of a collection that isn't shared with them doesn't open, and is nothing to them. One that should open
+ * and doesn't is listed, so that they learn of it. While the answer isn't known, none that doesn't open is.
+ */
+export function isListed(item: Pick<VaultItem, 'owner' | 'collectionId' | 'data'>, held: ReadonlySet<string> | undefined): boolean {
+  const space = spaceOf(item.owner);
+  return item.data !== null || space === null || held?.has(`${space}:${item.collectionId ?? ''}`) === true;
 }
 
 /**

@@ -10,7 +10,7 @@ import { Icon } from '@/ui/Icon';
 import { LockBadge } from '@/ui/LockBadge';
 import { Notice } from '@/ui/Notice';
 import '@/styles/lists.css';
-import { useHidesSecrets, useVault } from './hooks';
+import { useHidesSecrets, useListedVault } from './hooks';
 import { ManifestNotice } from './ManifestNotice';
 import { UnlistedNotice } from './UnlistedNotice';
 import { RowCopy } from './ItemCopy';
@@ -250,7 +250,7 @@ export default function Main() {
   const navigate = useNavigate();
   const { kind: rawKind, q = '', page = 1, fav } = route.useSearch();
   const kind = listKind(rawKind);
-  const { active, isLoading, error, refetch } = useVault();
+  const { active, isLoading, error, refetch } = useListedVault();
   const vaults = useVaults(active);
   const [chosen, setVault] = useVaultFilter('items');
   const vault = knownVault(chosen, vaults.options);

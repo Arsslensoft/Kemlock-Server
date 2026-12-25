@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CollectionDto, GrantDto, MemberDto, SpaceSummaryDto, SpaceViewDto } from '@/api/spaces';
-import { isPasswordHidden, loadShownCollections, shownCollections } from './hidden';
+import { isListed, isPasswordHidden, loadCollectionAccess, shownCollections } from './hidden';
 
 const me = (role: MemberDto['role']) => ({ user: 'u1', role, state: 'confirmed' }) as MemberDto;
 const grant = (grantee: string, permission: GrantDto['permission'], collection = 'c1'): GrantDto => ({ collection, grantee, permission });
@@ -70,19 +70,37 @@ describe('isPasswordHidden', () => {
   });
 });
 
-describe('loadShownCollections', () => {
+describe('loadCollectionAccess', () => {
   const summary = (id: string, state: MemberDto['state']) => ({ space: { id }, member: { state } }) as unknown as SpaceSummaryDto;
 
   it('joins the confirmed spaces, and leaves out a space the person is not a member of yet', async () => {
     const views: Record<string, SpaceViewDto> = {
       s1: view('member', [grant('user:u1', 'view')]) as unknown as SpaceViewDto,
-      s2: view('member', [grant('user:u1', 'view', 'c2')]) as unknown as SpaceViewDto,
+      s2: view('member', [grant('user:u1', 'view', 'c2'), grant('user:u1', 'view-hide-passwords')]) as unknown as SpaceViewDto,
     };
     const get = vi.fn(async (id: string) => ({ ...views[id], groups }) as SpaceViewDto);
     const api = { list: async () => [summary('s1', 'confirmed'), summary('s2', 'confirmed'), summary('s3', 'invited')], get };
-    const shown = await loadShownCollections({ api } as never);
+    const { shown, held } = await loadCollectionAccess({ api } as never);
     expect([...shown].sort()).toEqual(['s1:', 's1:c1', 's2:', 's2:c2']);
+    expect([...held].sort()).toEqual(['s1:c1', 's2:c1', 's2:c2']);
     expect(get).not.toHaveBeenCalledWith('s3');
     expect(isPasswordHidden({ owner: 'space:s3', collectionId: 'c1' }, shown)).toBe(true);
+  });
+});
+
+describe('isListed', () => {
+  const held = new Set(['s1:c1']);
+  const sealed = (owner: string, collectionId?: string) => ({ owner, collectionId, data: null });
+
+  it('leaves out what doesn\'t open of a collection that isn\'t shared with the person', () => {
+    expect(isListed(sealed('space:s1', 'c2'), held)).toBe(false);
+    expect(isListed(sealed('space:s1'), held)).toBe(false);
+    expect(isListed(sealed('space:s1', 'c1'), undefined), 'nor any before the spaces are read').toBe(false);
+  });
+
+  it('lists what should open and doesn\'t, and all that opens', () => {
+    expect(isListed(sealed('space:s1', 'c1'), held)).toBe(true);
+    expect(isListed(sealed('user:u1'), undefined)).toBe(true);
+    expect(isListed({ owner: 'space:s1', collectionId: 'c2', data: {} }, undefined)).toBe(true);
   });
 });

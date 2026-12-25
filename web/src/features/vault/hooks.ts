@@ -9,7 +9,7 @@ import { shownCollectionsKey, writableCollectionsKey } from '@/features/spaces/r
 import { isOpenedUnsigned, openedReadOnlyReason } from '@/features/spaces/boxes';
 import { createSpaceKeyLoader, loadWritableCollections } from '@/features/spaces/keys';
 import { duplicatesViewStore } from '@/features/duplicates/viewState';
-import { isPasswordHidden, loadShownCollections } from '@/features/reports/hidden';
+import { type CollectionAccess, isListed, isPasswordHidden, loadCollectionAccess } from '@/features/reports/hidden';
 import { requestsAfterSave, requestsAfterSync } from '@/features/reports/requestsAfterSave';
 import { manifestKeeper, spaceHeld, writeChecker } from '@/manifest/instance';
 import { checkSpaceChain } from '@/features/spaces/chain';
@@ -483,7 +483,7 @@ export interface SidebarCounts extends KindCounts {
  * are in the Trash. Items in the Trash count in neither the total nor a kind.
  */
 export function useKindCounts(): SidebarCounts {
-  const { active, trashed, isLoading } = useVault();
+  const { active, trashed, isLoading } = useListedVault();
   return useMemo(
     () => ({ ...countByKind(active), trashed: trashed.length, isLoading }),
     [active, trashed, isLoading],
@@ -509,14 +509,28 @@ export function useCanWrite(): (item: VaultItem) => boolean {
   return useMemo(() => (item) => canWriteItem(item, collections.data), [collections.data]);
 }
 
+const accessQuery = {
+  queryKey: shownCollectionsKey,
+  queryFn: () => loadCollectionAccess(spaceDeps),
+  staleTime: 60_000,
+  retry: false,
+} as const;
+const shownOf = (access: CollectionAccess) => access.shown;
+const heldOf = (access: CollectionAccess) => access.held;
+
 /** The collections of the account's spaces whose passwords this person may read. */
 export function useShownCollections() {
-  return useQuery({
-    queryKey: shownCollectionsKey,
-    queryFn: () => loadShownCollections(spaceDeps),
-    staleTime: 60_000,
-    retry: false,
-  });
+  return useQuery({ ...accessQuery, select: shownOf });
+}
+
+/** The items to list: `useVault`'s without those of a space's collections not shared with this person (`isListed`). */
+export function useListedVault() {
+  const vault = useVault();
+  const { data: held } = useQuery({ ...accessQuery, select: heldOf });
+  return useMemo(() => {
+    const listed = (item: VaultItem) => isListed(item, held);
+    return { ...vault, active: vault.active.filter(listed), trashed: vault.trashed.filter(listed) };
+  }, [vault, held]);
 }
 
 /**
