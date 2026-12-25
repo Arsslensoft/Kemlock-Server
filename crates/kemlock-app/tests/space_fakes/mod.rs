@@ -46,6 +46,7 @@ struct Inner {
     held: BTreeSet<ItemId>,
     recovery: BTreeMap<(SpaceId, UserId), RecoveryBox>,
     policies: BTreeMap<SpaceId, kemlock_domain::policies::SpacePolicies>,
+    manifest_counters: BTreeMap<SpaceId, u64>,
     /// What `chain_usage` answers, when a test sets it, in place of counting the chain.
     usage: Option<kemlock_app::spaces::ChainUsage>,
 }
@@ -264,6 +265,11 @@ impl<I> FakeSpaces<I> {
             .collect()
     }
 
+    /// As if a device had stored the space's signed list of items with this counter.
+    pub(crate) fn list_items(&self, space: SpaceId, counter: u64) {
+        self.lock().manifest_counters.insert(space, counter);
+    }
+
     pub(crate) fn item_collection(&self, item: ItemId) -> Option<CollectionId> {
         self.lock().item_collections.get(&item).copied()
     }
@@ -280,6 +286,14 @@ impl<I: ItemStore> SpaceRepo for FakeSpaces<I> {
             heads.extend(self.chain_head(*id).await?.map(|head| (*id, head)));
         }
         Ok(heads)
+    }
+
+    async fn manifest_counters(&self, ids: &[SpaceId]) -> Result<Vec<(SpaceId, u64)>, StoreError> {
+        let counters = &self.lock().manifest_counters;
+        Ok(ids
+            .iter()
+            .filter_map(|id| Some((*id, *counters.get(id)?)))
+            .collect())
     }
 
     async fn load(&self, id: SpaceId) -> Result<Option<SpaceState>, StoreError> {

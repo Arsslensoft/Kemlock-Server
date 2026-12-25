@@ -128,12 +128,11 @@ test('the admin console: the Overview, the switch hints and the custom fields', 
   await chooseFromAccountMenu(page, 'Admin console');
   await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible();
 
-  // Overview: one row of five numbers, each with an icon; no Version and no Setup card.
+  // Overview: one row of four numbers, each with an icon; no Version and no Setup card.
   const stats = page.locator('.adm-stats .stat');
-  await expect(stats).toHaveCount(5);
-  await expect(stats.locator('.si svg')).toHaveCount(5);
+  await expect(stats).toHaveCount(4);
+  await expect(stats.locator('.si svg')).toHaveCount(4);
   await expect(stats.nth(0)).toContainText('Users');
-  await expect(stats.nth(4)).toContainText('Features');
   await expect(page.locator('.adm-stats')).not.toContainText('Version');
   await expect(page.locator('.adm-stats')).not.toContainText('Setup');
   // Checks and Things to look at share the left column, with the push relay beside them.

@@ -30,6 +30,7 @@ import {
   type RestoreStore,
   memoryStores,
 } from '@/spaces/anchors';
+import type { ChainReads } from '@/spaces/chainReads';
 import type { ChainedSpaceStore } from '@/spaces/chainedSync';
 import type { SpaceCrypto } from '@/spaces/crypto';
 import { holdSpaceWrites } from '@/spaces/holds';
@@ -37,7 +38,7 @@ import { markOpenedKey } from './boxes';
 import { rosterOf } from './roster';
 
 export interface ChainDeps {
-  api: SpacesApi;
+  api: SpacesApi & Partial<Pick<ChainReads, 'headOf'>>;
   crypto: SpaceCrypto;
   /** Where this browser keeps its anchors; in memory for the page when left out. */
   anchors?: AnchorStore;
@@ -271,10 +272,12 @@ export async function checkSpaceChain(
   try {
     const held = await deps.crypto.spaceChainView(spaceId);
     if (held?.chained && held.head) {
+      const { seq, link } = held.head;
+      const now = await deps.api.headOf?.(spaceId);
       // Read from the head itself: a server that no longer has it was rolled back, not up to date.
-      const tail = await deps.api.chain(spaceId, held.head.seq);
+      const same = now ? now.seq === seq && now.link === link : (await deps.api.chain(spaceId, seq)).length === 1;
       const accepted = await anchorStoreOf(deps).load(me, spaceId);
-      if (tail.length === 1 && (accepted?.seq ?? 0) <= held.head.seq) {
+      if (same && (accepted?.seq ?? 0) <= seq) {
         const memory = await restoresOf(deps).load(me, spaceId);
         if (!memory.uncompared) await keepHeldAnchor(deps, me, spaceId, held);
         void rememberChained(deps, me, spaceId);

@@ -43,6 +43,9 @@ pub struct SpaceSummary {
     /// The last record of the space's chain: another one than last time says that something of the
     /// space changed. `None` for a space without a chain.
     pub chain_head: Option<ChainHead>,
+    /// The counter of the space's signed list of items: a higher one says that a device listed what
+    /// it wrote. `None` for a space nothing was listed of.
+    pub manifest_counter: Option<u64>,
 }
 
 impl<R: SpaceRepo, U: UserRepo> ListSpaces<R, U> {
@@ -59,6 +62,7 @@ impl<R: SpaceRepo, U: UserRepo> ListSpaces<R, U> {
         let ids: Vec<SpaceId> = memberships.iter().map(|m| m.space).collect();
         let spaces = self.spaces.spaces(&ids).await?;
         let heads = self.spaces.chain_heads(&ids).await?;
+        let counters = self.spaces.manifest_counters(&ids).await?;
         let mut out: Vec<SpaceSummary> = Vec::with_capacity(memberships.len());
         for member in memberships {
             let Some(space) = spaces.iter().find(|s| s.id == member.space) else {
@@ -71,6 +75,10 @@ impl<R: SpaceRepo, U: UserRepo> ListSpaces<R, U> {
                     .iter()
                     .find(|(id, _)| *id == space.id)
                     .map(|(_, head)| *head),
+                manifest_counter: counters
+                    .iter()
+                    .find(|(id, _)| *id == space.id)
+                    .map(|(_, counter)| *counter),
                 member,
             });
         }

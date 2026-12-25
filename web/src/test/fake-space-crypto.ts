@@ -5,6 +5,7 @@
 import type {
   ChainBuilt,
   ChainChange,
+  ChainPolicies,
   ChainReplacement,
   ChainView,
   ChainWrite,
@@ -43,6 +44,32 @@ export function fakeSharingCrypto(): FakeSharing {
   };
 }
 
+/** A space's rules as they start: every one off. */
+export const NO_RULES: ChainPolicies = {
+  accountRecovery: false,
+  alwaysShowEmail: false,
+  centralOwnership: false,
+  disableExport: false,
+  disableSend: false,
+  duplicateMatching: false,
+  masterPassword: {
+    enforceOnLogin: false,
+    minComplexity: 0,
+    minLength: 0,
+    requireLower: false,
+    requireNumbers: false,
+    requireSpecial: false,
+    requireUpper: false,
+  },
+  noCardItems: false,
+  noPasskeyUse: false,
+  noPinUnlock: false,
+  requireSso: false,
+  sessionTimeout: { action: 'none', minutes: 0 },
+  singleSpace: false,
+  twoStep: false,
+};
+
 /** What the worker answers for a space the server serves no chain for. */
 export const NO_CHAIN: ChainView = {
   ok: true,
@@ -56,6 +83,7 @@ export const NO_CHAIN: ChainView = {
   groups: [],
   grants: [],
   keys: [],
+  policies: NO_RULES,
 };
 
 export interface FakeSpaces extends SpaceCrypto {

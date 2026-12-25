@@ -310,6 +310,37 @@ export interface ChainKey {
   needsList: boolean;
 }
 
+/** A space's rules as its chain's `policies` record spells them (docs/crypto.md, "`policies`"). */
+export interface ChainPolicies {
+  accountRecovery: boolean;
+  alwaysShowEmail: boolean;
+  centralOwnership: boolean;
+  disableExport: boolean;
+  disableSend: boolean;
+  duplicateMatching: boolean;
+  /** `0` and `false` everywhere for no rules. */
+  masterPassword: {
+    enforceOnLogin: boolean;
+    minComplexity: number;
+    minLength: number;
+    requireLower: boolean;
+    requireNumbers: boolean;
+    requireSpecial: boolean;
+    requireUpper: boolean;
+  };
+  noCardItems: boolean;
+  noPasskeyUse: boolean;
+  noPinUnlock: boolean;
+  requireSso: boolean;
+  /** `none` exactly when `minutes` is `0`. */
+  sessionTimeout: { action: 'none' | 'lock' | 'log-out'; minutes: number };
+  singleSpace: boolean;
+  twoStep: boolean;
+}
+
+/** The rules a change sets: one left out stays as it is. Account recovery is not the page's to set. */
+export type ChainPoliciesChange = Partial<Omit<ChainPolicies, 'accountRecovery'>>;
+
 /** The verified state of a space, as the worker holds it. */
 export interface ChainView {
   ok: true;
@@ -341,6 +372,7 @@ export interface ChainView {
   groups: Array<{ id: string; members: string[]; nameHash: string; nameVersion: number }>;
   grants: Array<{ collection: string; grantee: string; permission: string }>;
   keys: ChainKey[];
+  policies: ChainPolicies;
 }
 
 export type ChainVerdict = ChainView | ChainRefusal;
@@ -390,6 +422,7 @@ export type ChainChange =
   | { action: 'group'; group: string; name: string; members?: string[] }
   | { action: 'group-members'; group: string; add: string[]; remove: string[] }
   | { action: 'group-delete'; group: string }
+  | { action: 'policies'; policies: ChainPoliciesChange }
   /** Shares the keys this account holds with the members awaiting them. */
   | { action: 'seal' };
 

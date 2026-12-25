@@ -6,10 +6,10 @@ import { type Described, describeAccountError } from './errors';
 
 export function describeProfileError(error: unknown): Described {
   if (isApiError(error)) {
+    // A refused proof has words in errors.ts; any other bad request here is "that could not be saved".
     if (error.slug === 'invalid-request') {
-      // The second step's code was wrong, spent or out of time: the server says so in words.
-      if (error.detail?.includes('the code is wrong')) return { id: 'profile.error.proof' };
-      return { id: 'profile.error.badRequest' };
+      const known = describeAccountError(error);
+      return known.id === 'error.generic' ? { id: 'profile.error.badRequest' } : known;
     }
     // The account was written by someone else between the read and the write: nothing was changed.
     if (error.slug === 'account-changed') return { id: 'profile.error.changed' };

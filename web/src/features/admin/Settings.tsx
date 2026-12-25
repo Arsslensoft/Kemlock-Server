@@ -146,10 +146,13 @@ function Field({
   value,
   error,
   onChange,
+  blocked,
 }: {
   setting: AdminSetting;
   value: string;
   error?: MessageId | undefined;
+  /** Why this switch can't be turned on as things are. */
+  blocked?: MessageId | undefined;
   onChange: (value: string) => void;
 }) {
   const t = useT();
@@ -169,6 +172,7 @@ function Field({
   const hints = [
     boxHint ? t(boxHint) : '',
     setting.kind === 'bool' && switchHint ? t(switchHint) : '',
+    blocked ? t(blocked) : '',
     setting.readOnly ? t('admin.settings.env', { name: setting.env }) : '',
     setting.kind === 'secret' ? t('admin.secretHint') : '',
     // Set by the environment, a 0 switches the files off; saved here, it is no limit.
@@ -183,7 +187,7 @@ function Field({
           label={label}
           hint={hint}
           checked={value === 'true'}
-          disabled={setting.readOnly}
+          disabled={setting.readOnly || blocked !== undefined}
           onChange={(on) => onChange(on ? 'true' : 'false')}
         />
       );
@@ -341,6 +345,14 @@ function Group({
                 setting={setting}
                 value={draft[setting.key] ?? ''}
                 error={errors[setting.key]}
+                // The server refuses the relay with no address; one that is on can still go off.
+                blocked={
+                  setting.key === 'kemlock_push_relay' &&
+                  draft[setting.key] !== 'true' &&
+                  !(draft['kemlock_push_relay_url'] ?? '').trim()
+                    ? 'admin.settings.relayNoAddress'
+                    : undefined
+                }
                 onChange={(value) => setDraft((d) => ({ ...d, [setting.key]: value }))}
               />
             </div>

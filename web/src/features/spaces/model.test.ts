@@ -62,6 +62,7 @@ import {
   revokeGrant,
   sealPending,
   setGroupMembers,
+  setPolicies,
   ReplaceCancelled,
 } from './model';
 import { MemberNotVerified } from './verify';
@@ -799,6 +800,32 @@ describe('changing a space that has a chain', () => {
     // Another failure is not read as a conflict.
     api.appendChain.mockRejectedValue(new ApiError(500, { type: 'x', title: 'x', status: 500 }));
     await expect(createGroup(spaceDeps, loaded, { name: 'Eng', members: [] })).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('sets the rules as one record, which needs no key of the space', async () => {
+    const { spaceDeps, api, crypto, loaded } = chainedDeps();
+    const rules = { requireSso: true, sessionTimeout: { action: 'lock' as const, minutes: 5 } };
+    await setPolicies(spaceDeps, { ...loaded, readable: false }, rules);
+    expect(crypto.changes).toEqual([{ action: 'policies', policies: rules }]);
+    expectOnlyRecords(api);
+    // The chain is read and verified again, so the page shows what it says now.
+    expect(crypto.calls.filter((c) => c.startsWith('verifySpaceChain'))).toHaveLength(1);
+  });
+
+  it('asks for the same rules again when the head moved, and for none of a space with no chain', async () => {
+    const { spaceDeps, api, crypto, loaded } = chainedDeps();
+    api.appendChain.mockRejectedValueOnce(
+      new ApiError(409, { type: 'urn:kemlock:problem:space-chain-conflict', title: 'x', status: 409 }),
+    );
+    await setPolicies(spaceDeps, loaded, { twoStep: true });
+    // Only what was changed is asked for, so another admin's rules stay as the new head has them.
+    expect(crypto.changes).toEqual([
+      { action: 'policies', policies: { twoStep: true } },
+      { action: 'policies', policies: { twoStep: true } },
+    ]);
+    expect(api.appendChain).toHaveBeenCalledTimes(2);
+    await expect(setPolicies(spaceDeps, detail(), { twoStep: true })).rejects.toBeInstanceOf(SpaceNotChecked);
+    expect(crypto.changes).toHaveLength(2);
   });
 
   it('signs nothing for a space that isn’t checked', async () => {

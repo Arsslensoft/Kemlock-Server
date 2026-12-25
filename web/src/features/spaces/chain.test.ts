@@ -91,6 +91,25 @@ describe('checking a space’s chain', () => {
     expect(deps.api.chain).toHaveBeenLastCalledWith(SPACE, 4);
   });
 
+  it('asks nothing more of the chain while the list names the head it holds, and reads it whole for another one', async () => {
+    const { deps, crypto, api } = setup(view());
+    const spy = vi.spyOn(crypto, 'verifySpaceChain');
+    const headOf = vi.fn(async () => ({ seq: 4, link: AT }));
+    deps.api = { ...api, headOf };
+    await checkSpaceChain(deps, SPACE, ME);
+    api.chain.mockClear();
+    expect((await checkSpaceChain(deps, SPACE, ME)).kind).toBe('verified');
+    expect(api.chain).not.toHaveBeenCalled();
+    // More records, fewer, and another record in the place of the one it holds.
+    for (const other of [{ seq: 5, link: 'l5' }, { seq: 3, link: 'l3' }, { seq: 4, link: 'other' }]) {
+      spy.mockClear();
+      headOf.mockResolvedValue(other);
+      await checkSpaceChain(deps, SPACE, ME);
+      expect(api.chain).toHaveBeenLastCalledWith(SPACE);
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it('hands the kept anchor to the verifier, and verifies again when the server has more', async () => {
     const { deps, anchors, crypto, api } = setup(view());
     const spy = vi.spyOn(crypto, 'verifySpaceChain');

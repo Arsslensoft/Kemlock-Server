@@ -7,6 +7,7 @@
 //! ordinary item's, and its collection is recorded in the same transaction.
 
 use super::items::{lock_meta, release_written, write_in};
+use super::manifests::counters_in;
 use super::space_chain::heads_in;
 use crate::convert::{from_i64, from_i64_u32};
 use crate::error::StoreResult;
@@ -46,6 +47,10 @@ impl SpaceRepo for SqlStore {
 
     async fn chain_heads(&self, ids: &[SpaceId]) -> Result<Vec<(SpaceId, ChainHead)>, StoreError> {
         heads_in(self.reader(), ids).await
+    }
+
+    async fn manifest_counters(&self, ids: &[SpaceId]) -> Result<Vec<(SpaceId, u64)>, StoreError> {
+        counters_in(self.reader(), ids).await
     }
 
     async fn spaces_binding_here(&self, ids: &[SpaceId]) -> Result<Vec<SpaceId>, StoreError> {

@@ -5,7 +5,7 @@ import { IntlProvider, useIntl } from 'react-intl';
 import en from './en.json';
 import about from './en.about.json';
 import account from './en.account.json';
-import admin from './en.admin.json';
+import type admin from './en.admin.json';
 import tools from './en.tools.json';
 import entries from './en.entries.json';
 import keyItems from './en.keyItems.json';
@@ -16,8 +16,9 @@ import shell from './en.shell.json';
 import reports from './en.reports.json';
 
 // One catalogue per area, so areas built side by side never edit the same file. An id lives in
-// exactly one of them (the catalogue test checks it).
-export const catalogues = { en, about, account, admin, tools, entries, keyItems, detail, itemForms, lists, shell, reports } as const;
+// exactly one of them (the catalogue test checks it). The admin console's is not here: it is
+// added when the console is loaded (./admin.ts), so the sign-in page does not carry it.
+export const catalogues = { en, about, account, tools, entries, keyItems, detail, itemForms, lists, shell, reports } as const;
 
 export type MessageId =
   | keyof typeof en
@@ -31,14 +32,15 @@ export type MessageId =
   | keyof typeof itemForms
   | keyof typeof lists
   | keyof typeof shell
-  | keyof typeof reports;
+  | keyof typeof reports
+  // Loaded by the space page alone (features/spaces/SpaceRules.tsx), to keep it off the sign-in page.
+  | keyof typeof import('./en.rules.json');
 export type Values = Record<string, string | number>;
 
 export const messages: Record<string, string> = {
   ...en,
   ...about,
   ...account,
-  ...admin,
   ...tools,
   ...entries,
   ...keyItems,

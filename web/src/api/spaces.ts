@@ -117,6 +117,8 @@ export interface SpaceSummaryDto {
   member: MemberDto;
   /** The email of `member.invitedBy`, until I am confirmed: the server's word, only to show. */
   inviterEmail?: string | null;
+  /** The last record of the space's chain, when it has one: another one than before says that the space changed. */
+  chainHead?: ChainHeadDto | null;
 }
 
 export interface SpaceViewDto {

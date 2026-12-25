@@ -171,6 +171,16 @@ pub trait SpaceRepo: Send + Sync {
         async { Ok(Vec::new()) }
     }
 
+    /// The counter of the signed list of items of each of these spaces that has one, in any order.
+    /// The default is none, for a store that keeps no lists.
+    fn manifest_counters(
+        &self,
+        ids: &[SpaceId],
+    ) -> impl Future<Output = Result<Vec<(SpaceId, u64)>, StoreError>> + Send {
+        let _ = ids;
+        async { Ok(Vec::new()) }
+    }
+
     /// The space that holds the collection with this id, if any does. Collection ids are chosen by
     /// clients and are unique across spaces, so creating one checks every space, not only the
     /// caller's.

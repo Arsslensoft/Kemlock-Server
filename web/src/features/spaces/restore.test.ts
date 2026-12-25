@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChainMember, ChainView } from '@/crypto/types';
+import { NO_RULES } from '@/test/fake-space-crypto';
 import { sealFor } from '@/features/vault/vault';
 import { SpaceWritesHeldError } from '@/lib/errors';
 import { memoryStores } from '@/spaces/anchors';
@@ -39,6 +40,7 @@ function state(seq: number, members: ChainMember[], over: Partial<ChainView> = {
     groups: [],
     grants: [],
     keys: [],
+    policies: NO_RULES,
     ...over,
   };
 }

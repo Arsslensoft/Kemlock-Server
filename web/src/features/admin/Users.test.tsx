@@ -29,8 +29,11 @@ function view(props: Partial<UsersViewProps> = {}) {
   return handlers;
 }
 
+/** Opens the actions menu of a person's row. */
+const openMenu = (who: string) => userEvent.setup().click(screen.getByRole('button', { name: `Actions: ${who}` }));
+
 describe('UsersView', () => {
-  it('lists the users with their two-step, devices and last sign-in', () => {
+  it('lists the users with their two-step, devices and last sign-in', async () => {
     view();
     expect(screen.getByText('42 in all, showing 4')).toBeInTheDocument();
     const riley = screen.getByRole('row', { name: /Riley Moss/ });
@@ -42,8 +45,9 @@ describe('UsersView', () => {
     const ana = screen.getByRole('row', { name: /ana@example.co/ });
     expect(within(ana).getByText(/disabled/)).toBeInTheDocument();
     expect(within(ana).getByText('Never')).toBeInTheDocument();
-    expect(within(ana).getByRole('button', { name: /Enable/ })).toBeInTheDocument();
-    expect(within(ana).queryByRole('button', { name: /Sign out everywhere/ })).not.toBeInTheDocument();
+    await openMenu('ana@example.co');
+    expect(screen.getByRole('menuitem', { name: 'Enable' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Sign out everywhere' })).not.toBeInTheDocument();
   });
 
   it('offers to cancel the deletion of an account awaiting it, and nothing else but erasing', async () => {
@@ -51,32 +55,52 @@ describe('UsersView', () => {
     const { onAction } = view({ users: [waiting] });
     const row = screen.getByRole('row', { name: /Jordan Lee/ });
     expect(within(row).getByText(/awaiting deletion/)).toBeInTheDocument();
-    expect(within(row).queryByRole('button', { name: /Sign out everywhere/ })).not.toBeInTheDocument();
-    expect(within(row).queryByRole('button', { name: /Disable/ })).not.toBeInTheDocument();
-    await userEvent.setup().click(within(row).getByRole('button', { name: 'Cancel deletion: Jordan Lee' }));
+    await openMenu('Jordan Lee');
+    expect(screen.queryByRole('menuitem', { name: 'Sign out everywhere' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Disable' })).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('menuitem', { name: 'Cancel deletion' }));
     expect(onAction).toHaveBeenCalledWith('cancel-erasure', waiting);
   });
 
-  it('does not offer to cancel a deletion that is not pending', () => {
+  it('does not offer to cancel a deletion that is not pending', async () => {
     view();
-    expect(screen.queryByRole('button', { name: /Cancel deletion/ })).not.toBeInTheDocument();
+    await openMenu('Jordan Lee');
+    expect(screen.queryByRole('menuitem', { name: /Cancel deletion/ })).not.toBeInTheDocument();
   });
 
-  it('sends an action for the user on its row', async () => {
+  it.each([
+    ['Sign out everywhere', 'sign-out', 'Sign Jordan Lee out everywhere?'],
+    ['Disable', 'disable', 'Disable Jordan Lee?'],
+    ['Reset two-step', 'reset-two-step', 'Reset two-step for Jordan Lee?'],
+  ])('asks before "%s", naming the person, and only then acts', async (item, action, title) => {
     const { onAction } = view();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Sign out everywhere: Jordan Lee' }));
-    expect(onAction).toHaveBeenCalledWith('sign-out', USERS[1]);
-    await user.click(screen.getByRole('button', { name: 'Reset two-step: Jordan Lee' }));
-    expect(onAction).toHaveBeenLastCalledWith('reset-two-step', USERS[1]);
-    // Riley has no two-step method to reset.
-    expect(screen.queryByRole('button', { name: 'Reset two-step: Riley Moss' })).not.toBeInTheDocument();
+    await openMenu('Jordan Lee');
+    await user.click(screen.getByRole('menuitem', { name: item }));
+    expect(onAction).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: title })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: item }));
+    expect(onAction).toHaveBeenCalledWith(action, USERS[1]);
+  });
+
+  it('offers no two-step reset to someone with none', async () => {
+    view();
+    await openMenu('Riley Moss');
+    expect(screen.queryByRole('menuitem', { name: 'Reset two-step' })).not.toBeInTheDocument();
+  });
+
+  it('offers nothing that would cut the admin off on their own row', async () => {
+    view({ me: (USERS[1] as (typeof USERS)[number]).id });
+    await openMenu('Jordan Lee');
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Sign out everywhere']);
   });
 
   it('asks before erasing and only then acts', async () => {
     const { onAction } = view();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Erase: Jordan Lee' }));
+    await openMenu('Jordan Lee');
+    await user.click(screen.getByRole('menuitem', { name: 'Erase' }));
     expect(onAction).not.toHaveBeenCalled();
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Erase Jordan Lee?' })).toBeInTheDocument();
@@ -222,8 +246,8 @@ describe('a request that fails', () => {
     await user.click(screen.getByRole('button', { name: 'Make owner' }));
     expect(screen.getByRole('group', { name: /owner/i })).toBeInTheDocument();
 
-    const row = screen.getByRole('row', { name: /Jordan Lee/ });
-    await user.click(within(row).getByRole('button', { name: /Erase/ }));
+    await openMenu('Jordan Lee');
+    await user.click(screen.getByRole('menuitem', { name: 'Erase' }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Erase/ }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });

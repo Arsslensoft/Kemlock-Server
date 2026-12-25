@@ -37,7 +37,8 @@ use kemlock_crypto::{
     sig::SigSigningKey,
     space_chain::{
         self as sc, Body, ChainError, CollectionPerm, Commitment, CustomPerm, Grantee, Hash, Id,
-        KeyRef, NameTarget, Record, Role, SignedRecord, State, Status,
+        KeyRef, MasterPasswordPolicy, NameTarget, Policies, Record, Role, SessionTimeoutPolicy,
+        SignedRecord, State, Status, TimeoutAction,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -45,6 +46,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     b64,
+    chain::{MasterPasswordRules, SessionTimeoutRule},
     error::Error,
     ids,
     item_writes::sign_rewrite,
@@ -68,6 +70,69 @@ pub(crate) struct CollectionGrantIn {
 pub(crate) struct GranteeGrantIn {
     grantee: String,
     permission: String,
+}
+
+/// The rules a `policies` change sets: each one given replaces that rule, each one left out stays
+/// as the chain has it, so a change built again on a newer head keeps what others set meanwhile.
+/// Account recovery is not among them: it is left as it is.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PoliciesIn {
+    always_show_email: Option<bool>,
+    central_ownership: Option<bool>,
+    disable_export: Option<bool>,
+    disable_send: Option<bool>,
+    duplicate_matching: Option<bool>,
+    master_password: Option<MasterPasswordRules>,
+    no_card_items: Option<bool>,
+    no_passkey_use: Option<bool>,
+    no_pin_unlock: Option<bool>,
+    require_sso: Option<bool>,
+    session_timeout: Option<SessionTimeoutRule>,
+    single_space: Option<bool>,
+    two_step: Option<bool>,
+}
+
+impl PoliciesIn {
+    /// `current` with the rules given set. The ranges are the record's own check.
+    fn onto(&self, current: Policies) -> Result<Policies, Fail> {
+        let mut next = current;
+        for (set, rule) in [
+            (self.always_show_email, &mut next.always_show_email),
+            (self.central_ownership, &mut next.central_ownership),
+            (self.disable_export, &mut next.disable_export),
+            (self.disable_send, &mut next.disable_send),
+            (self.duplicate_matching, &mut next.duplicate_matching),
+            (self.no_card_items, &mut next.no_card_items),
+            (self.no_passkey_use, &mut next.no_passkey_use),
+            (self.no_pin_unlock, &mut next.no_pin_unlock),
+            (self.require_sso, &mut next.require_sso),
+            (self.single_space, &mut next.single_space),
+            (self.two_step, &mut next.two_step),
+        ] {
+            if let Some(on) = set {
+                *rule = on;
+            }
+        }
+        if let Some(mp) = self.master_password {
+            next.master_password = MasterPasswordPolicy {
+                enforce_on_login: mp.enforce_on_login,
+                min_complexity: mp.min_complexity,
+                min_length: mp.min_length,
+                require_lower: mp.require_lower,
+                require_numbers: mp.require_numbers,
+                require_special: mp.require_special,
+                require_upper: mp.require_upper,
+            };
+        }
+        if let Some(timeout) = &self.session_timeout {
+            next.session_timeout = SessionTimeoutPolicy {
+                action: TimeoutAction::parse(&timeout.action).ok_or(INVALID)?,
+                minutes: timeout.minutes,
+            };
+        }
+        Ok(next)
+    }
 }
 
 /// A change to a space the unlocked account makes as a record.
@@ -138,6 +203,8 @@ pub(crate) enum Change {
     },
     /// `group-delete`.
     GroupDelete { group: String },
+    /// `policies`: the space's rules.
+    Policies { policies: PoliciesIn },
     /// A `seal` of every key this account holds that a member awaits; no record when none does.
     Seal,
 }
@@ -1008,6 +1075,10 @@ impl<'a> Build<'a> {
                         .retain(|(_, grantee), _| *grantee != Grantee::Group(group));
                 });
                 self.push(Body::GroupDelete { group, replace })
+            }
+            Change::Policies { policies } => {
+                let policies = policies.onto(self.state.policies)?;
+                self.push(Body::Policies { policies })
             }
             Change::Seal => self.seal_held(),
         }

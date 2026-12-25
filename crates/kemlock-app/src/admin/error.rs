@@ -32,6 +32,9 @@ pub enum AdminError {
     /// The feature needs something the server isn't set up with (mail, a provider).
     #[error("{0}")]
     NotConfigured(&'static str),
+    /// The push relay was turned on with no relay address: it would do nothing.
+    #[error("set a push relay address first")]
+    NoRelayAddress,
     #[error(transparent)]
     App(AppError),
 }

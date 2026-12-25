@@ -276,6 +276,7 @@ where
             .send(Notice::TwoStepRecovered(TwoStepRecoveredNotice {
                 to: user.email.clone(),
                 at: self.sessions.env.now(),
+                by_admin: false,
             }))
             .await;
         self.sessions

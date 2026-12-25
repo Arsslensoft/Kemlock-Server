@@ -85,8 +85,9 @@ void restored.then(() =>
 );
 
 // An open vault shuts itself after a while idle or out of sight, sooner if a space's policy says so.
-void restored.then(() =>
-  startAutoLock({
+let rereadTimeout: () => Promise<void> = async () => undefined;
+void restored.then(() => {
+  rereadTimeout = startAutoLock({
     session,
     policies: createPoliciesApi(api),
     // A form with unsaved changes is not thrown away because the tab was in the background.
@@ -100,8 +101,8 @@ void restored.then(() =>
       const next = router.state.location.href;
       void lockVault().then(() => router.navigate({ to: '/unlock', search: { next } }));
     },
-  }),
-);
+  }).reread;
+});
 
 // The server refusing the refresh token ends the session while a page is open: forget what that
 // page decrypted and go to the sign-in, keeping the page as `next`. Not before the router is up.
@@ -126,6 +127,8 @@ const readAccess = spaced(
   () => queryClient.invalidateQueries({ queryKey: spaceAccessKey }),
   () => Math.max(10_000, 2_000 * (queryClient.getQueryData<SpaceAccess>(spaceAccessKey)?.spaces ?? 0)),
 );
+// A space's rules may be what changed, its session timeout among them.
+const readTimeout = spaced(() => rereadTimeout(), () => 30_000);
 startLive({
   open: () => session.getState().status === 'unlocked',
   subscribe: (listener) => session.subscribe(listener),
@@ -133,6 +136,7 @@ startLive({
   changed: forgetChainReads,
   sync: () => {
     readAccess();
+    readTimeout();
     return queryClient.invalidateQueries({ predicate: ({ queryKey }) => LIVE.test(queryKey.join()) });
   },
 });

@@ -84,4 +84,7 @@ export const spaceDeps: SpaceDeps = {
     manifestHooks.writeVerdicts?.(items, from) ?? Promise.resolve(items.map(() => undefined)),
 };
 
+/** Whether the server offers single sign-on to this email, which its sign-in page asks too. */
+export const offersSso = async (email: string): Promise<boolean> => !!(await api.methodsInfo(email)).sso;
+
 export { spacesKey } from './refresh';

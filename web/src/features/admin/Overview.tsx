@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { configQuery, hostOf } from '@/app/services';
 import type { AdminOverview } from '@/api/admin';
-import type { ConfigResponse } from '@/api/types';
 import { type MessageId, useT } from '@/i18n';
 import { Icon, type IconName } from '@/ui/Icon';
 import { admin } from './client';
@@ -85,46 +84,28 @@ export function StatCard({
 }
 
 /**
- * What the server holds, in one row: users, devices, spaces, the last day's events and the
- * features it serves. Each has its icon. The version is in the page's subtitle, not a card.
+ * What the server holds, in one row: users, devices, spaces and the last day's events. Each has
+ * its icon. The version is in the page's subtitle, not a card.
  */
-export function OverviewStats({
-  config,
-  overview,
-}: {
-  config: Pick<ConfigResponse, 'features'> | undefined;
-  overview: AdminOverview | undefined;
-}) {
+export function OverviewStats({ overview }: { overview: AdminOverview | undefined }) {
   const t = useT();
-  if (!config && !overview) return null;
+  if (!overview) return null;
   return (
     <div className="stats adm-stats">
-      {overview ? (
-        <>
-          <StatCard
-            icon="users"
-            value={count(overview.users)}
-            label={t('admin.stat.users')}
-            hint={t('admin.stat.admins', { count: overview.admins })}
-          />
-          <StatCard icon="device" value={count(overview.devices)} label={t('admin.stat.devices')} />
-          <StatCard
-            icon="building"
-            value={count(overview.spaces)}
-            label={t('admin.stat.spaces')}
-            hint={t('admin.stat.items', { count: overview.liveItems })}
-          />
-          <StatCard icon="list" value={count(overview.events24h)} label={t('admin.stat.events')} />
-        </>
-      ) : null}
-      {config ? (
-        <StatCard
-          icon="sliders"
-          value={config.features.length}
-          label={t('admin.stat.features')}
-          hint={t('admin.stat.featuresHint')}
-        />
-      ) : null}
+      <StatCard
+        icon="users"
+        value={count(overview.users)}
+        label={t('admin.stat.users')}
+        hint={t('admin.stat.admins', { count: overview.admins })}
+      />
+      <StatCard icon="device" value={count(overview.devices)} label={t('admin.stat.devices')} />
+      <StatCard
+        icon="building"
+        value={count(overview.spaces)}
+        label={t('admin.stat.spaces')}
+        hint={t('admin.stat.items', { count: overview.liveItems })}
+      />
+      <StatCard icon="list" value={count(overview.events24h)} label={t('admin.stat.events')} />
     </div>
   );
 }
@@ -157,7 +138,7 @@ export default function Overview() {
         </p>
       </div>
 
-      <OverviewStats config={config} overview={attention.data} />
+      <OverviewStats overview={attention.data} />
 
       {/* Checks and the users to look at in the left column, the push relay beside them. */}
       <div className="adm-split">

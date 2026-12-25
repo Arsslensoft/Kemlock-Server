@@ -132,7 +132,8 @@ const ACTIVITY_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touc
 
 /**
  * Runs the timers for as long as the vault is open, in this page. `expire` does what the policy
- * says (lock, or sign out) and goes where that leaves the person. Returns the function that stops it.
+ * says (lock, or sign out) and goes where that leaves the person. `stop` ends it; `reread` asks for
+ * the policy again, for a space's rules may change while the vault is open.
  */
 export function startAutoLock(deps: {
   session: Pick<Session, 'getState' | 'subscribe'>;
@@ -140,7 +141,7 @@ export function startAutoLock(deps: {
   expire: (action: TimeoutAction) => void;
   /** True while an item form holds changes that locking would throw away. */
   holdHidden?: () => boolean;
-}): () => void {
+}): { stop: () => void; reread: () => Promise<void> } {
   const clock = createAutoLock({
     expire: deps.expire,
     ...(deps.holdHidden ? { holdHidden: deps.holdHidden } : {}),
@@ -158,15 +159,16 @@ export function startAutoLock(deps: {
       clock.stop();
       return;
     }
-    const mine = epoch;
     clock.start(limitsFor(), isHidden());
-    // Until the policy comes, or if it never does, the defaults hold.
-    deps.policies
-      .mine()
-      .then((policy) => {
-        if (mine === epoch) clock.setLimits(limitsFor(policy));
-      })
-      .catch(() => undefined);
+    void reread();
+  }
+
+  /** Until the policy comes, or if it doesn't, the limits held so far stay: the defaults at first. */
+  async function reread(): Promise<void> {
+    if (!open) return;
+    const mine = epoch;
+    const policy = await deps.policies.mine().catch(() => undefined);
+    if (policy && mine === epoch) clock.setLimits(limitsFor(policy));
   }
 
   const onActivity = () => clock.activity();
@@ -176,10 +178,13 @@ export function startAutoLock(deps: {
   const unsubscribe = deps.session.subscribe(sync);
   sync();
 
-  return () => {
-    unsubscribe();
-    for (const type of ACTIVITY_EVENTS) window.removeEventListener(type, onActivity, { capture: true });
-    document.removeEventListener('visibilitychange', onVisibility);
-    clock.stop();
+  return {
+    reread,
+    stop() {
+      unsubscribe();
+      for (const type of ACTIVITY_EVENTS) window.removeEventListener(type, onActivity, { capture: true });
+      document.removeEventListener('visibilitychange', onVisibility);
+      clock.stop();
+    },
   };
 }

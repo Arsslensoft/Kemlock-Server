@@ -2,8 +2,9 @@
 // booleans and times are Unix seconds.
 //
 //   GET /kem/v1/spaces/{id}/policies  any confirmed member: the space's policies
-//   PUT /kem/v1/spaces/{id}/policies  owners and admins: replaces them
 //   GET /kem/v1/policies              what binds the caller across every space they are in
+//
+// A space's rules are set by a `policies` record of its chain (features/spaces), not by a route here.
 //
 // The server never sees a password or opens an item, so it can't enforce the master password
 // rules, the session timeout, "no PIN unlock" or "no export of space items": clients do, from
@@ -26,10 +27,7 @@ export interface MasterPasswordPolicyDto {
 
 export type TimeoutAction = 'lock' | 'logOut';
 
-/**
- * A space's policies. Every setting defaults to off, so a `PUT` that leaves one out turns it
- * off: send the whole object.
- */
+/** A space's policies. Every setting defaults to off. */
 export interface PoliciesDto {
   /** Members sign in through SSO only. Owners and admins are exempt. */
   requireSso: boolean;
@@ -71,7 +69,7 @@ export interface SpacePoliciesDto {
   updatedBy?: string | null;
 }
 
-/** Every policy off: where a space starts, and what a `PUT` that says nothing means. */
+/** Every policy off: where a space starts. */
 export const NO_POLICIES: PoliciesDto = {
   requireSso: false,
   twoStep: false,
@@ -93,9 +91,6 @@ export function createPoliciesApi(api: Pick<Api, 'request'>) {
   return {
     /** `GET /kem/v1/spaces/{id}/policies` */
     forSpace: (id: string) => api.request<SpacePoliciesDto>({ method: 'GET', path: space(id) }),
-    /** `PUT /kem/v1/spaces/{id}/policies`: replaces them all. */
-    setForSpace: (id: string, policies: PoliciesDto) =>
-      api.request<SpacePoliciesDto>({ method: 'PUT', path: space(id), body: policies }),
     /**
      * `GET /kem/v1/policies`: what binds the caller across every space they are in, the strictest
      * rules and the shortest timeout among them.

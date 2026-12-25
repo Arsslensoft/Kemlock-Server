@@ -19,6 +19,7 @@ mod sso_fakes;
 
 use axum::http::StatusCode;
 use common::{Req, b64};
+use kemlock_app::notices::Notice;
 use kemlock_app::ports::{Clock, DeviceRepo};
 use kemlock_app::ports::{TwoFactorMethod, TwoFactorRepo};
 use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
@@ -984,6 +985,18 @@ async fn resetting_two_step_removes_the_methods_and_not_your_own() {
         .await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
     assert!(rig.app.store.two_factor_of(sam.id).is_empty());
+    // Sam is told by mail that an admin did it.
+    assert!(
+        rig.notices
+            .0
+            .lock()
+            .expect("the lock")
+            .iter()
+            .any(|notice| matches!(
+                notice,
+                Notice::TwoStepRecovered(n) if n.by_admin && n.to.as_str() == "sam@kemlock.test"
+            ))
+    );
     let own = root
         .write(
             "POST",
@@ -3582,4 +3595,36 @@ async fn a_change_of_owner_on_a_chained_space_says_it_is_only_queued() {
         .await;
     assert_eq!(queued.status, StatusCode::OK, "{:?}", queued.json());
     assert_eq!(queued.json()["ownerChangeQueued"], true);
+}
+
+#[tokio::test]
+async fn the_push_relay_is_not_turned_on_without_an_address() {
+    let rig = Rig::new();
+    let root = rig.admin(ADMIN).await;
+    let token = root.step_up(&rig).await;
+    let refused = root
+        .write(
+            "PUT",
+            "/admin/v1/settings",
+            Some(json!({"changes": {"kemlock_push_relay": "true"}})),
+            &token,
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{:?}", refused.json());
+    assert_eq!(refused.problem(), "push-relay-no-address");
+    assert_eq!(rig.admin.saved_setting("setting.kemlock_push_relay"), None);
+
+    // With the address in the same save it goes through.
+    let saved = root
+        .write(
+            "PUT",
+            "/admin/v1/settings",
+            Some(json!({"changes": {
+                "kemlock_push_relay": "true",
+                "kemlock_push_relay_url": "https://relay.example.org"
+            }})),
+            &token,
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
 }

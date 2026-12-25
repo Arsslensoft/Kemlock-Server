@@ -28,6 +28,7 @@ use kemlock_app::admin::{
 };
 use kemlock_app::admin::{AdminEvent, Missing};
 use kemlock_app::b64url;
+use kemlock_app::notices::{Notice, TwoStepRecoveredNotice};
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::spaces::SpaceRepo;
 use kemlock_app::sso::{SsoRepos, TxtLookup};
@@ -476,6 +477,18 @@ where
             .await?;
         // Its open apps and pages ask for changes at once, and learn that their session is over
         env.api.hub.wake(Owner::User(user));
+        // The owner is told. The reset has happened, so nothing here fails the call.
+        if let Ok(Some(target)) = env.api.store.by_id(user).await {
+            env.api
+                .hub
+                .notices()
+                .send(Notice::TwoStepRecovered(TwoStepRecoveredNotice {
+                    to: target.email,
+                    at: env.api.crypto.now(),
+                    by_admin: true,
+                }))
+                .await;
+        }
         Ok(StatusCode::NO_CONTENT)
     }
 

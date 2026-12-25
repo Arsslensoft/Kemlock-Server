@@ -304,7 +304,12 @@ async fn the_spaces_routes_need_a_signed_in_device() {
 
 #[tokio::test]
 async fn a_space_is_made_listed_and_viewed() {
-    let rig = Rig::new();
+    let app = App::new(true);
+    let spaces = FakeSpaces::new(app.store.clone());
+    let router = app
+        .router_with(spaces.clone())
+        .merge(spaces_router(app.api.clone(), spaces.clone()));
+    let rig = Rig { app, router };
     let sam = rig.person("sam@example.org").await;
     let zed = rig.person("zed@example.org").await;
     let (space, collection) = make_space(&sam).await;
@@ -317,6 +322,10 @@ async fn a_space_is_made_listed_and_viewed() {
     assert_eq!(list[0]["member"]["role"], "owner");
     assert_eq!(list[0]["member"]["state"], "confirmed");
     assert_eq!(list[0]["chainHead"], Value::Null, "it has no chain");
+    assert_eq!(list[0]["manifestCounter"], Value::Null, "nor a list");
+    spaces.list_items(kemlock_domain::SpaceId(space), 7);
+    let list = sam.get("/kem/v1/spaces").await.json();
+    assert_eq!(list[0]["manifestCounter"], 7);
 
     let view = sam.get(&format!("/kem/v1/spaces/{space}")).await;
     assert_eq!(view.status, StatusCode::OK);

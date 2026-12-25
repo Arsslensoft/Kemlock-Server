@@ -54,3 +54,49 @@
   color: var(--muted);
   white-space: nowrap;
 }
+
+.filters,
+.filters.open {
+  display: contents;
+}
+.filters-toggle {
+  display: none;
+}
+@media (max-width: 640px) {
+  .filters {
+    display: none;
+  }
+  .filters-toggle {
+    display: inline-flex;
+    align-self: flex-start;
+  }
+  /* The vault's pill goes under the name: beside it, a long user name broke in the middle. */
+  .tbl.stacks thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .tbl.stacks tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 10px 0;
+    border-top: 1px solid var(--border);
+  }
+  .tbl.stacks td {
+    border: 0;
+    padding-block: 2px;
+  }
+  .tbl.stacks td:nth-child(1) {
+    grid-area: 1 / 1;
+  }
+  /* Under the name, past the tile. */
+  .tbl.stacks td:nth-child(3) {
+    grid-area: 2 / 1;
+  }
+  .card .tbl.stacks td:nth-child(3) {
+    padding-left: 68px;
+  }
+  .tbl.stacks td:last-child {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+}

@@ -169,6 +169,12 @@
   .adm-row-actions {
     flex-wrap: nowrap;
   }
+  /* A folded row has no column titles over it. */
+  .tbl.folds td[data-label]::before {
+    content: attr(data-label) ': ';
+    color: var(--muted);
+    font-size: 13px;
+  }
 }
 .adm-switchrow {
   display: flex;

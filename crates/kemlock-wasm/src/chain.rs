@@ -381,6 +381,80 @@ struct GrantOut {
     permission: &'static str,
 }
 
+/// The master password rules of a policy set, as the record spells them.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct MasterPasswordRules {
+    pub(crate) enforce_on_login: bool,
+    pub(crate) min_complexity: u8,
+    pub(crate) min_length: u8,
+    pub(crate) require_lower: bool,
+    pub(crate) require_numbers: bool,
+    pub(crate) require_special: bool,
+    pub(crate) require_upper: bool,
+}
+
+/// The session timeout of a policy set: `action` is `none`, `lock` or `log-out`.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SessionTimeoutRule {
+    pub(crate) action: String,
+    pub(crate) minutes: u32,
+}
+
+/// The policy set of the space, as the chain's last `policies` record gave it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PoliciesOut {
+    account_recovery: bool,
+    always_show_email: bool,
+    central_ownership: bool,
+    disable_export: bool,
+    disable_send: bool,
+    duplicate_matching: bool,
+    master_password: MasterPasswordRules,
+    no_card_items: bool,
+    no_passkey_use: bool,
+    no_pin_unlock: bool,
+    require_sso: bool,
+    session_timeout: SessionTimeoutRule,
+    single_space: bool,
+    two_step: bool,
+}
+
+impl From<&sc::Policies> for PoliciesOut {
+    fn from(p: &sc::Policies) -> PoliciesOut {
+        let mp = &p.master_password;
+        PoliciesOut {
+            account_recovery: p.account_recovery,
+            always_show_email: p.always_show_email,
+            central_ownership: p.central_ownership,
+            disable_export: p.disable_export,
+            disable_send: p.disable_send,
+            duplicate_matching: p.duplicate_matching,
+            master_password: MasterPasswordRules {
+                enforce_on_login: mp.enforce_on_login,
+                min_complexity: mp.min_complexity,
+                min_length: mp.min_length,
+                require_lower: mp.require_lower,
+                require_numbers: mp.require_numbers,
+                require_special: mp.require_special,
+                require_upper: mp.require_upper,
+            },
+            no_card_items: p.no_card_items,
+            no_passkey_use: p.no_passkey_use,
+            no_pin_unlock: p.no_pin_unlock,
+            require_sso: p.require_sso,
+            session_timeout: SessionTimeoutRule {
+                action: p.session_timeout.action.as_str().to_owned(),
+                minutes: p.session_timeout.minutes,
+            },
+            single_space: p.single_space,
+            two_step: p.two_step,
+        }
+    }
+}
+
 /// A key of the space, and what this account holds of it.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -455,6 +529,7 @@ pub(crate) struct ChainView {
     groups: Vec<GroupOut>,
     grants: Vec<GrantOut>,
     keys: Vec<KeyOut>,
+    policies: PoliciesOut,
 }
 
 fn uuid(id: &Id) -> String {
@@ -578,6 +653,7 @@ fn view_of(held: &HeldChain, me: &Id) -> ChainView {
             })
             .collect(),
         keys,
+        policies: PoliciesOut::from(&state.policies),
     }
 }
 
@@ -604,6 +680,7 @@ fn unchained() -> ChainView {
         groups: Vec::new(),
         grants: Vec::new(),
         keys: Vec::new(),
+        policies: PoliciesOut::from(&sc::Policies::default()),
     }
 }
 

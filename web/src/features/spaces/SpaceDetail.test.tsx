@@ -10,6 +10,7 @@ import { ChainRefused } from './model';
 import SpaceDetail from './SpaceDetail';
 
 const state = vi.hoisted(() => ({ trusted: false, marked: false, gone: false, refusal: undefined as unknown }));
+const setPolicies = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ appended: true })));
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(), useParams: () => ({ spaceId: '10000000-0000-4000-8000-000000000001' }) }));
 vi.mock('@/manifest/instance', () => ({
@@ -17,7 +18,10 @@ vi.mock('@/manifest/instance', () => ({
 }));
 vi.mock('@/features/vault/hooks', () => ({ acceptRestored: vi.fn(), putHeldBy: vi.fn() }));
 vi.mock('./SpaceFiles', () => ({ SpaceFiles: () => null }));
-vi.mock('./deps', () => ({ spaceDeps: { api: {}, crypto: { available: true } } }));
+vi.mock('./deps', () => ({
+  spaceDeps: { api: {}, crypto: { available: true } },
+  offersSso: async () => false,
+}));
 vi.mock('./boxes', async (original) => ({
   ...(await original<typeof import('./boxes')>()),
   signedInAccount: () => 'me',
@@ -36,6 +40,7 @@ vi.mock('./model', async (original) => ({
   },
   itemsToReseal: async () => [],
   sealPending: async () => false,
+  setPolicies,
   loadSpaceDetail: async () => {
     if (state.gone) throw new ApiError(404, undefined);
     return state.trusted
@@ -137,5 +142,21 @@ describe('someone taken out of the space while its page is open', () => {
     await client.invalidateQueries();
     expect(await screen.findByRole('alert')).toHaveTextContent("This space isn't there any more, or you no longer have access to it.");
     expect(screen.queryByRole('heading', { name: 'Who opens what' })).not.toBeInTheDocument();
+  });
+});
+
+describe('the rules of a space', () => {
+  it('are on its page, and saved as a change of the space', async () => {
+    Object.assign(state, { trusted: true, marked: false, gone: false });
+    renderWithIntl(
+      <QueryClientProvider client={new QueryClient()}>
+        <SpaceDetail />
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('switch', { name: 'No Sends' }));
+    await user.click(screen.getByRole('button', { name: 'Save rules' }));
+    await waitFor(() => expect(setPolicies).toHaveBeenCalledOnce());
+    expect(setPolicies.mock.calls[0]?.[2]).toEqual({ disableSend: true });
   });
 });

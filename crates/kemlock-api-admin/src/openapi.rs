@@ -707,7 +707,7 @@ doc!(
         ),
         (
             status = 409,
-            description = "The environment sets one of them",
+            description = "The environment sets one of them, or the push relay has no address (`push-relay-no-address`)",
             body = ProblemDoc,
             content_type = "application/problem+json"
         ),

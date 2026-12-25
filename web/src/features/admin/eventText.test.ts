@@ -68,6 +68,23 @@ describe('eventText', () => {
     expect(words('account.two_step_added')).toBe('Added a two-step login method');
   });
 
+  it("words what changed in a space and in the settings, not the server's codes", () => {
+    const said = (action: string, target: string) => eventText({ action, target }).details?.map((d) => format(d, t));
+    const space = '3f6a1c2e-0000-4000-8000-0000000091b4';
+    expect(said('space.chain.append', `${space}: confirm,seal (head 5)`)).toEqual(['member confirmed', 'keys shared']);
+    expect(eventText({ action: 'space.chain.append', target: `${space}: group-members (head 2)` }).target).toBe(space);
+    expect(said('space.chain.append', `${space}: group-members (head 2)`)).toEqual(['group members changed']);
+    expect(said('admin.settings.update', 'kemlock_push_relay: true -> false; smtp_password')).toEqual([
+      'Register with the push relay: turned off',
+      'SMTP password: changed',
+    ]);
+    expect(said('admin.settings.update', 'smtp_host: (unset) -> mail.example.co')).toEqual([
+      'SMTP server: set to mail.example.co',
+    ]);
+    // A note of another shape is shown as it came.
+    expect(said('admin.settings.update', 'something else entirely')).toBeUndefined();
+  });
+
   it('keeps the target of an ordinary event', () => {
     expect(eventText({ action: 'passkey.register', target: 'c691' }).target).toBe('c691');
   });
