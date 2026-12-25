@@ -293,14 +293,29 @@ const newItem = createRoute({
   validateSearch: (search): NewItemSearch => newItemSearch.parse(search),
   component: lazyPage(() => import('@/features/vault/NewItem')),
 });
+const ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** What an address may call a type besides its id: the plural, and the words a person reads. */
+const TYPE_ALIASES: Readonly<Record<string, string>> = { identities: 'identity', mfa: 'otp', 'mfa-codes': 'otp' };
+
+/** An address under /vault that is no item id leads to the list, of the type it names if it names one. */
+function itemsOnly({ params }: { params: { itemId: string } }) {
+  if (ITEM_ID.test(params.itemId)) return;
+  const word = params.itemId.toLowerCase();
+  const kind = TYPE_ALIASES[word] ?? KIND_ORDER.find((known) => word === known || word === `${known}s`);
+  throw redirect({ to: '/vault', search: kind ? { kind } : {}, replace: true });
+}
+
 const item = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/vault/$itemId',
+  beforeLoad: itemsOnly,
   component: lazyPage(() => import('@/features/vault/Item')),
 });
 const editItem = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/vault/$itemId/edit',
+  beforeLoad: itemsOnly,
   component: lazyPage(() => import('@/features/vault/NewItem')),
 });
 const trash = createRoute({
@@ -364,6 +379,7 @@ const duplicateMerge = createRoute({
 const itemWebsites = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/vault/$itemId/websites',
+  beforeLoad: itemsOnly,
   component: lazyPage(() => import('@/features/vault/ItemWebsites')),
 });
 const reports = createRoute({
