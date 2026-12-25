@@ -898,7 +898,7 @@ doc!(
     responses(
         (
             status = 200,
-            description = "Where push stands: the Apple push and UnifiedPush the server sends itself, and Klavidor's optional relay",
+            description = "Where push stands: the Apple push and UnifiedPush the server sends itself, and the optional push relay",
             body = PushRelayDto
         ),
         (
@@ -929,7 +929,7 @@ doc!(
         ),
         (
             status = 409,
-            description = "The relay could not be reached, or this server has none to turn on",
+            description = "The relay could not be reached, no relay address is set, or this server has none to turn on",
             body = ProblemDoc,
             content_type = "application/problem+json"
         ),

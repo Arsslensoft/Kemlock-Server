@@ -25,7 +25,6 @@ export function defaultBasics(address: string): ServerBasicsValues {
     mailSecurity: 'starttls',
     mailFrom: '',
     mailUser: '',
-    push: false,
     files: 'local',
     folder: '/data/files',
     backups: false,
@@ -47,7 +46,6 @@ export function basicsBody(values: ServerBasicsValues): SetupBasicsBody {
     mailFrom: values.mailFrom,
     mailUser: values.mailUser,
     address: values.address,
-    push: values.push,
     backups: values.backups,
     backupEvery: values.backupEvery,
     backupKeep: values.backupKeep,
@@ -179,16 +177,6 @@ export function SetupServerForm({
             autoComplete="off"
           />
         </div>
-      </section>
-
-      <section className="section" aria-labelledby="h-push">
-        <h2 id="h-push">{t('setup.server.push')}</h2>
-        <SwitchField
-          control={control}
-          name="push"
-          label={t('setup.server.pushLabel')}
-          hint={t('setup.server.pushHint')}
-        />
       </section>
 
       <section className="section" aria-labelledby="h-store">

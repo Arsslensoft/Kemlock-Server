@@ -476,6 +476,25 @@ fn a_new_relay_address_reaches_every_clone_and_a_bad_one_changes_nothing() {
     assert_eq!(clone.base(), "https://other.example.org");
 }
 
+#[tokio::test]
+async fn with_no_address_no_request_is_made() {
+    let client = RelayClient::new("https://relay.example.org").expect("a client");
+    for none in [
+        "",
+        " ",
+        "https://push.kemlock.app",
+        "HTTPS://Push.Kemlock.App.:443/",
+    ] {
+        client.set_base(none).expect("no relay is allowed");
+        assert_eq!(client.address(), None, "{none}");
+        assert_eq!(
+            client.register_installation().await.map(|i| i.id),
+            Err(RelayError::NotConfigured),
+            "{none}"
+        );
+    }
+}
+
 // ---- routing: Apple direct, the relay as a fallback, UnifiedPush direct, Firebase ignored ----
 
 /// What the fake Apple and the fake UnifiedPush distributor were asked.

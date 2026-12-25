@@ -293,18 +293,19 @@ logged), and the next one looks the name up again. An endpoint written as an add
 allowed is forgotten. An account may register at most 20 UnifiedPush endpoints; the 21st is refused
 with a 400.
 
-**Klavidor's hosted relay, optional, `KEMLOCK_PUSH_RELAY*`.** A fallback for iPhones on a server
-that has no Apple key (`docs/push-relay.md` is its contract). It is off unless you turn it on, and a
-server with an Apple key never uses it. It receives only a device's push token, this server's
-installation id and the nudge. Turn it on or off in the admin console's Push card (or
+**A push relay, optional, `KEMLOCK_PUSH_RELAY*`.** A fallback for iPhones on a server that has no
+Apple key. There is no public relay and no default address: you can run your own by the contract in
+`docs/push-relay.md`. It is off unless you set its address and turn it on, and a server with an Apple
+key never uses it. It receives only a device's push token, this server's installation id and the
+nudge. With an address set, turn it on or off in the admin console's Push card (or
 `POST /admin/v1/push-relay/enable` and `/disable`, behind the same password or code check as other
 changes), or set `KEMLOCK_PUSH_RELAY=true` so the server registers at its next start. Turning it off
 erases the installation at the relay and here, and works even when the relay can't be reached.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `KEMLOCK_PUSH_RELAY` | `false` | `true` registers this server with the relay at start when it hasn't yet |
-| `KEMLOCK_PUSH_RELAY_URL` | `https://push.kemlock.app` | another relay, such as your own; it must be `https`, because the installation key goes with every send, and its name must resolve to public addresses only (the server looks it up before each request and refuses a private or loopback answer); the relay is dialled directly, and `HTTPS_PROXY` and `ALL_PROXY` are ignored for it as for push endpoints, so a server that can only reach the internet through a proxy can't use the relay |
+| `KEMLOCK_PUSH_RELAY` | `false` | `true` registers this server with the relay at start when it hasn't yet; with no `KEMLOCK_PUSH_RELAY_URL` it only logs a warning |
+| `KEMLOCK_PUSH_RELAY_URL` | unset | the relay's address, such as your own relay; with none the server contacts no relay; it must be `https`, because the installation key goes with every send, and its name must resolve to public addresses only (the server looks it up before each request and refuses a private or loopback answer); the relay is dialled directly, and `HTTPS_PROXY` and `ALL_PROXY` are ignored for it as for push endpoints, so a server that can only reach the internet through a proxy can't use the relay |
 
 ### Push and backups are settings too
 

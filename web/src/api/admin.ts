@@ -159,15 +159,15 @@ export interface AdminUser {
 
 /**
  * Where push stands (`GET /admin/v1/push-relay`): the Apple push and UnifiedPush the server sends
- * itself, and Klavidor's optional relay.
+ * itself, and the optional push relay.
  */
 export interface PushRelay {
   /** Whether this server has registered with the optional relay (iPhones it has no Apple key for). */
   enabled: boolean;
   /** The relay's id for this server. The key it holds is never shown. */
   installationId: string | null;
-  /** The relay the server talks to. */
-  relayUrl: string;
+  /** The relay the server talks to, or null when no relay address is set. */
+  relayUrl: string | null;
   /** Whether the server holds an Apple push key and pushes to iPhones itself. */
   apnsConfigured: boolean;
   /** Whether that Apple key pushes through Apple's sandbox (development builds of the app). */

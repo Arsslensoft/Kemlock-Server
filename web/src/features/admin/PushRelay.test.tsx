@@ -31,7 +31,7 @@ describe('PushRelayCard', () => {
     expect(screen.queryByText('Configured')).not.toBeInTheDocument();
     expect(screen.getByText('Android')).toBeInTheDocument();
     expect(screen.getByText('Always on')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Hosted relay (optional)' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Push relay (optional)' })).toBeInTheDocument();
     expect(screen.getByText(/Only for iPhones, on a server with no Apple push key/)).toBeInTheDocument();
   });
 
@@ -51,6 +51,15 @@ describe('PushRelayCard', () => {
       />,
     );
     expect(screen.getByText('Sandbox')).toBeInTheDocument();
+  });
+
+  it('has no relay part when no relay address is set', () => {
+    view({ relay: { ...OFF, relayUrl: null } });
+    expect(screen.getByText('iPhone')).toBeInTheDocument();
+    expect(screen.getByText('Android')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Push relay (optional)' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/relay/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Turn on' })).not.toBeInTheDocument();
   });
 
   it('says the relay is off, shows its address and offers to turn it on', async () => {

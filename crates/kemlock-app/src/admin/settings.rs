@@ -247,9 +247,9 @@ pub const DEFINITIONS: &[Definition] = &[
         default: "10",
         env: "KEMLOCK_RATE_REGISTER_PER_HOUR",
     },
-    // Klavidor's push relay (`KEMLOCK_PUSH_RELAY*`). The running server follows them (`live`):
+    // The push relay (`KEMLOCK_PUSH_RELAY*`). The running server follows them (`live`):
     // no restart.
-    // Registers this server with Klavidor's relay when it isn't yet. Turning the relay off, which
+    // Registers this server with the relay when it isn't yet. Turning the relay off, which
     // erases the installation at the relay, stays the console's own action.
     Definition {
         key: "kemlock_push_relay",
@@ -258,7 +258,7 @@ pub const DEFINITIONS: &[Definition] = &[
         default: "false",
         env: "KEMLOCK_PUSH_RELAY",
     },
-    // Empty means Klavidor's own relay.
+    // Empty means no relay.
     Definition {
         key: "kemlock_push_relay_url",
         group: "push",

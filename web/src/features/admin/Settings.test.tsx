@@ -342,9 +342,9 @@ describe('the hint under each switch', () => {
     expect(screen.getAllByRole('switch')).toHaveLength(SWITCHES.length);
   });
 
-  it("says the server pushes itself and the relay is only a fallback, for Klavidor's relay", () => {
+  it('says the server pushes itself and the relay is only a fallback, for the push relay', () => {
     view({ settings: SWITCHES });
-    const relay = screen.getByRole('switch', { name: "Register with Klavidor's push relay" });
+    const relay = screen.getByRole('switch', { name: 'Register with the push relay' });
     expect(relay).toHaveAccessibleDescription(
       /pushes to Klavidor's iPhones \(Apple push\) and Android phones \(UnifiedPush\) itself/,
     );
