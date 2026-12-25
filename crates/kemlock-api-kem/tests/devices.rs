@@ -599,6 +599,7 @@ async fn signing_a_device_out_deletes_its_tokens_and_its_copy() {
     let other_id: DeviceId = other_session.device_id.parse().expect("a device id");
     assert!(app.store.key_copy_of(other_id).is_some());
 
+    let mut nudges = app.hub.subscribe();
     let out = open
         .post_authed(
             "/kem/v1/devices/sign-out",
@@ -607,6 +608,9 @@ async fn signing_a_device_out_deletes_its_tokens_and_its_copy() {
         )
         .await;
     assert_eq!(out.status, StatusCode::NO_CONTENT, "{:?}", out.body);
+    // The device that went is told to look, so it closes at once.
+    let told = nudges.try_recv().expect("a nudge");
+    assert_eq!(told.to_string(), format!("user:{}", session.user_id));
 
     assert!(app.store.key_copy_of(other_id).is_none());
     // Its access token has not run out and carries the account's stamp, and opens nothing now.

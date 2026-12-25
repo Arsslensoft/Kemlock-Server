@@ -30,6 +30,7 @@
   "error.email": "Type an email address, like name@example.co.",
   "error.emailNotConfirmed": "Confirm your email address first: open the link in the mail we sent you. If it is gone, signing in again after five minutes sends a new one.",
   "error.exists": "That already exists.",
+  "error.accountDisabled": "This account is disabled. Ask this server's administrator to enable it.",
   "error.forbidden": "You can't do that here.",
   "error.webVaultDisabled": "Web vault access is switched off for this account or server. Open your vault in the Klavidor mobile app, desktop app, or browser extension.",
   "error.generic": "Something went wrong. Try again.",
@@ -258,6 +259,7 @@
 
   "signIn.title": "Sign in",
   "signIn.lede": "One account for the web vault, Klavidor and Amethystora Vault.",
+  "signIn.ended": "You were signed out. That happens after a long time away, or when this session is ended from another device or by an administrator.",
   "signIn.or": "or",
   "signIn.ssoNamed": "Sign in with {provider}",
   "signIn.passkey": "Sign in with a passkey",

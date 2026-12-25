@@ -33,6 +33,7 @@ use kemlock_app::privacy::{
     AccountData, AccountEraser, EraseAccount, Erasure, ErasureFiles, ExportAccount, PrivacyLog,
     PrivacySettings, Requester,
 };
+use kemlock_domain::Owner;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -220,6 +221,8 @@ where
         })
         .await
         .ok_or_else(|| AppError::Store("the erasure stopped".to_owned()))??;
+    // Its other devices ask for changes at once, and learn that their session is over
+    api.hub.wake(Owner::User(account));
     Ok(match outcome {
         Erasure::Erased(_) => StatusCode::NO_CONTENT.into_response(),
         Erasure::Scheduled { due } => (
