@@ -10,7 +10,7 @@
 //! make two records with one index.
 
 use crate::cbor::Value;
-use crate::error::Result;
+use crate::error::{FedError, Result};
 use crate::home::{HomeRecord, MAX_PAYLOAD, Policy, VaultFederation, home_index, index_seq};
 use crate::parts;
 use crate::ports::{HomeStatus, StoredHomeRecord};
@@ -56,6 +56,8 @@ const SURVEY_PAGE: u32 = 500;
 
 /// The map key that marks a payload as "this entity is gone".
 pub(crate) const GONE_KEY: u64 = 15;
+/// How often a record is tried at a later index when another pass took the one it was made for.
+const PUT_TRIES: u32 = 4;
 
 /// The entity a payload is about: its key 1, a byte string.
 pub(crate) fn entity_key(payload: &[u8]) -> Option<Vec<u8>> {
@@ -328,25 +330,38 @@ impl<S: FedStore> Replica<S> {
         kind: &str,
         payload: Vec<u8>,
     ) -> Result<()> {
-        let record = HomeRecord {
-            vault: publisher.settings.owner,
-            index: home_index(publisher.settings.epoch, publisher.next_seq),
-            epoch: publisher.settings.epoch,
-            kind: kind.to_owned(),
-            payload,
-            signer: self.server_id(),
-        };
-        let signed = record.sign(&self.identity().signing)?.encode();
-        self.store
-            .put_home_record(&StoredHomeRecord {
+        let vault = publisher.settings.owner;
+        let epoch = publisher.settings.epoch;
+        for _ in 0..PUT_TRIES {
+            let record = HomeRecord {
+                vault,
+                index: home_index(epoch, publisher.next_seq),
+                epoch,
+                kind: kind.to_owned(),
+                payload: payload.clone(),
+                signer: self.server_id(),
+            };
+            let signed = record.sign(&self.identity().signing)?.encode();
+            let stored = StoredHomeRecord {
                 signed,
                 record,
                 status: HomeStatus::Applied,
-            })
-            .await?;
-        publisher.next_seq += 1;
-        publisher.made += 1;
-        Ok(())
+            };
+            if self.store.put_home_record(&stored).await? {
+                publisher.next_seq += 1;
+                publisher.made += 1;
+                return Ok(());
+            }
+            // Another pass over this vault took the index while this one read: go after it.
+            for held in self.held_home_records(vault).await? {
+                if held.record.epoch == epoch {
+                    publisher.next_seq = publisher.next_seq.max(index_seq(held.record.index) + 1);
+                }
+            }
+        }
+        Err(FedError::Store(
+            "a home record could not be written: its index stayed taken".to_owned(),
+        ))
     }
 
     /// The record a part completes: the whole payload as a record of its kind, once the last part
@@ -412,6 +427,52 @@ mod tests {
             entries.push((GONE_KEY, Value::flag(true)));
         }
         Value::map(entries).encode()
+    }
+
+    /// Two passes over one vault read the same next index; the one that writes second must not
+    /// count a record the store did not take.
+    #[tokio::test]
+    async fn a_record_whose_index_was_taken_is_written_after_it() {
+        use crate::memory::MemoryStore;
+        use crate::ports::VaultRepo as _;
+        use crate::testing::identity;
+
+        let me = identity(1, 1_800_000_000, &crate::Suite::IMPLEMENTED);
+        let id = me.server;
+        let replica = Replica::new(MemoryStore::new(id), std::sync::Arc::new(me));
+        let vault = Owner::User(kemlock_domain::UserId::random());
+        replica
+            .store()
+            .put_vault(&VaultFederation::federated(
+                vault,
+                id,
+                vec![ServerId::random()],
+            ))
+            .await
+            .expect("settings");
+        let mut first = replica.publisher(vault).await.expect("read").expect("home");
+        let mut second = replica.publisher(vault).await.expect("read").expect("home");
+
+        assert!(
+            replica
+                .publish(&mut first, "member", payload(1, 1, false))
+                .await
+                .expect("written")
+        );
+        assert!(
+            replica
+                .publish(&mut second, "member", payload(2, 1, false))
+                .await
+                .expect("written")
+        );
+
+        let held = replica
+            .store()
+            .home_records(vault, 0, 10)
+            .await
+            .expect("read");
+        let payloads: Vec<_> = held.iter().map(|h| h.record.payload.clone()).collect();
+        assert_eq!(payloads, [payload(1, 1, false), payload(2, 1, false)]);
     }
 
     #[test]
