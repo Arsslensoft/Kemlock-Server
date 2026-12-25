@@ -45,6 +45,7 @@
   "space.error.chainConflict": "Someone else changed the space at the same moment. Reload it and try again.",
   "space.error.gone": "This space isn't there any more, or you no longer have access to it.",
   "space.error.noAccount": "There is no account with that email.",
+  "space.error.alreadyIn": "They are already in this space, or already invited to it.",
   "space.error.unchecked": "This space can't be checked, so it can't be changed.",
 
   "space.chain.tag": "Can't be checked",

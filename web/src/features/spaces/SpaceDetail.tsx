@@ -26,6 +26,7 @@ import { RestoreRefused, type RestorePreview, acceptRestoredChain, keepReturned,
 import { refreshSpaces } from './refresh';
 import {
   type SpaceDetail as Detail,
+  AlreadyInSpace,
   ChainConflict,
   ChainRefused,
   ReplaceBlocked,
@@ -76,6 +77,7 @@ function describeSpaceError(error: unknown): Described {
   if (error instanceof ChainRefused) {
     return { id: 'space.error.chainRefused', values: { reason: error.reason } };
   }
+  if (error instanceof AlreadyInSpace) return { id: 'space.error.alreadyIn' };
   if (error instanceof ChainConflict) return { id: 'space.error.chainConflict' };
   if (error instanceof ReplaceBlocked) {
     return error.reason === 'too-large'

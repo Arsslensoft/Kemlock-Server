@@ -177,6 +177,14 @@ export class ReplaceCancelled extends Error {
   }
 }
 
+/** The person invited is already in the space, or already asked. */
+export class AlreadyInSpace extends Error {
+  constructor() {
+    super('they are already in the space');
+    this.name = 'AlreadyInSpace';
+  }
+}
+
 /** Someone else added records to the space's chain at the same time, twice running. */
 export class ChainConflict extends Error {
   constructor() {
@@ -807,9 +815,10 @@ export async function inviteMember(
   const custom = input.role === 'custom' ? input.custom : [];
   if (detail && isChained(detail, false)) {
     const found = await deps.api.lookup(spaceId, input.email.trim());
+    const there = detail.members.find((m) => m.user === found.account);
+    if (there && there.state !== 'revoked') throw new AlreadyInSpace();
     // Someone who declined is still in the space's records as invited.
-    if (detail.members.some((m) => m.user === found.account && m.state === 'revoked'))
-      await appendChange(deps, detail, { action: 'remove', member: found.account });
+    if (there) await appendChange(deps, detail, { action: 'remove', member: found.account });
     return appendChange(deps, detail, {
       action: 'invite',
       member: found.account,

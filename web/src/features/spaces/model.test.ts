@@ -28,6 +28,7 @@ import {
   spaceView,
 } from './fixtures';
 import {
+  AlreadyInSpace,
   ChainConflict,
   type SpaceDeps,
   SpaceNotChecked,
@@ -574,6 +575,12 @@ describe('changing a space that has a chain', () => {
     }
   }
 
+  /** The space before Theo was asked to join it. */
+  const withoutTheo = <T extends { members: MemberViewDto[] }>(detail: T): T => ({
+    ...detail,
+    members: detail.members.filter((m) => m.user !== THEO),
+  });
+
   it('invites the account the server looked up, as a record', async () => {
     const { spaceDeps, api, crypto, loaded } = chainedDeps();
     await inviteMember(
@@ -585,7 +592,7 @@ describe('changing a space that has a chain', () => {
         custom: ['manage-groups'],
         grants: [{ collection: INFRA, permission: 'view' }],
       },
-      loaded,
+      withoutTheo(loaded),
     );
     expect(api.lookup).toHaveBeenCalledWith(SPACE, 'theo@example.co');
     expect(crypto.changes).toEqual([
@@ -609,6 +616,13 @@ describe('changing a space that has a chain', () => {
       { action: 'remove', member: THEO },
       { action: 'invite', member: THEO, role: 'member', custom: [], grants: [] },
     ]);
+  });
+
+  it('says so when the person invited is already in the space', async () => {
+    const { spaceDeps, crypto, loaded } = chainedDeps();
+    const input = { email: 'theo@example.co', role: 'member' as const, custom: [], grants: [] };
+    await expect(inviteMember(spaceDeps, SPACE, input, loaded)).rejects.toBeInstanceOf(AlreadyInSpace);
+    expect(crypto.changes).toEqual([]);
   });
 
   it('confirms with the fingerprint the person compared, as a record', async () => {
@@ -814,7 +828,8 @@ describe('changing a space that has a chain', () => {
     );
     expect(crypto.changes).toEqual([]);
     // An invitation, a role, a grant, a removal need none.
-    await inviteMember(spaceDeps, SPACE, { email: 'theo@example.co', role: 'member', custom: [], grants: [] }, closed);
+    const theo = { email: 'theo@example.co', role: 'member' as const, custom: [], grants: [] };
+    await inviteMember(spaceDeps, SPACE, theo, withoutTheo(closed));
     await changeRole(spaceDeps, closed, LEE, 'admin', []);
     await grantAccess(spaceDeps, closed, { collection: FINANCE, grantee: `user:${LEE}`, permission: 'view' });
     await offboardMember(spaceDeps, closed, LEE, 'remove');
