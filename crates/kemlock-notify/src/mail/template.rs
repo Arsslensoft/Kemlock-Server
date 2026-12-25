@@ -773,11 +773,8 @@ mod tests {
             };
             notice.wait_days = 1;
             let r = render(&Notice::Emergency(notice), &brand());
-            assert!(
-                r.text.contains("1 day") && !r.text.contains("1 days"),
-                "{}",
-                r.text
-            );
+            assert!(r.text.contains("1 day"));
+            assert!(!r.text.contains("1 days"));
         }
     }
 
