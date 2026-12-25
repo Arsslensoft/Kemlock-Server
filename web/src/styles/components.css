@@ -688,6 +688,7 @@
 }
 .kind {
   display: inline-flex;
+  vertical-align: middle;
   align-items: center;
   gap: 8px;
   color: var(--text-2);

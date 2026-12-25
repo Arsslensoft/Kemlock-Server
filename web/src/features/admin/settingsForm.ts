@@ -41,6 +41,20 @@ const WHOLE_NUMBER = /^-?\d+$/;
 export const HOST_PATTERN = '[^\\s\\/]+';
 const HOST = new RegExp(`^${HOST_PATTERN}$`);
 
+/** What a few text settings need beyond their length, as the server asks for it, or as it uses it. */
+const TEXT_CHECKS: Record<string, [(value: string) => boolean, MessageId]> = {
+  smtp_host: [(value) => HOST.test(value), 'admin.settings.error.host'],
+  backup_recipient: [(value) => /^age1[a-z0-9]{58}$/.test(value), 'error.ageRecipient'],
+  backup_destination: [(value) => !/^\/|:|(^|[\\/])\.\.?([\\/]|$)/.test(value), 'admin.settings.error.folder'],
+  kemlock_push_relay_url: [(value) => /^https:\/\/[^\s/]+\.[^\s/]/.test(value), 'admin.settings.error.https'],
+  // security.txt takes the last two as well: a fingerprint, and a record in the DNS.
+  security_encryption: [(value) => /^(?:https:\/\/[^\s/]|openpgp4fpr:|dns:)\S*$/.test(value), 'admin.settings.error.https'],
+  security_contact: [
+    (value) => /^(?:(?:mailto:)?[^\s@:]+@[^\s@]+\.[^\s@]+|tel:\+?[\d().-]+|https:\/\/[^\s/]\S*)$/.test(value),
+    'admin.settings.error.contact',
+  ],
+};
+
 /** Whether the draft differs from what is saved: a typed secret counts. */
 export function isDirty(settings: AdminSetting[], draft: Draft): boolean {
   const saved = draftOf(settings);
@@ -64,11 +78,13 @@ export function errorOf(setting: AdminSetting, text: string): MessageId | undefi
       return setting.choices?.includes(value) ? undefined : 'admin.settings.error.choice';
     case 'email':
       return value === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? undefined : 'error.email';
-    case 'text':
-      if (setting.key === 'smtp_host' && value !== '' && !HOST.test(value)) return 'admin.settings.error.host';
+    case 'text': {
+      const check = TEXT_CHECKS[setting.key];
+      if (check && value !== '' && !check[0](value)) return check[1];
       return setting.maxLength != null && value.length > setting.maxLength
         ? 'admin.settings.error.tooLong'
         : undefined;
+    }
     default:
       return undefined;
   }

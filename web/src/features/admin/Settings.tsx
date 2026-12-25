@@ -171,7 +171,9 @@ function Field({
     setting.kind === 'bool' && switchHint ? t(switchHint) : '',
     setting.readOnly ? t('admin.settings.env', { name: setting.env }) : '',
     setting.kind === 'secret' ? t('admin.secretHint') : '',
-    setting.kind === 'int' && setting.min === 0 && setting.key.endsWith('_kib') ? t('admin.settings.noLimitHint') : '',
+    // Set by the environment, a 0 switches the files off; saved here, it is no limit.
+    setting.kind === 'int' && setting.min === 0 && setting.key.endsWith('_kib') && !setting.readOnly ? t('admin.settings.noLimitHint') : '',
+    setting.key.endsWith('_kib') && setting.readOnly && setting.value === '0' ? t('admin.settings.offHint') : '',
   ].filter((hint) => hint !== '');
   const hint = hints.length > 0 ? hints.join(' ') : undefined;
   switch (setting.kind) {
@@ -277,6 +279,7 @@ function Group({
   saved,
   saving,
   onSave,
+  error,
   warning,
 }: {
   group: string;
@@ -285,6 +288,8 @@ function Group({
   /** This group's save is on its way: a second press would send the same changes again. */
   saving: boolean;
   onSave: (changes: SettingChanges, group: string) => void;
+  /** Why this group's save failed: said here, as the top of the page may be far out of sight. */
+  error?: unknown;
   /** A line to warn the admin with, under the title. */
   warning?: string | undefined;
 }) {
@@ -307,6 +312,11 @@ function Group({
           <Notice tone="warn" live>
             <p>{warning}</p>
           </Notice>
+        </div>
+      ) : null}
+      {error ? (
+        <div className="adm-saved">
+          <ErrorNotice error={error} />
         </div>
       ) : null}
       {saved && !dirty ? (
@@ -400,18 +410,19 @@ export interface SettingsViewProps {
    *  server sends it back unchanged (a secret replaced by another). */
   saves?: Record<string, number> | undefined;
   error?: unknown;
+  /** The group whose save failed with `error`. */
+  failedGroup?: string | undefined;
   /** The address and data folder, when the server says. */
   address?: ServerAddress | undefined;
   /** The email breach lookup is on and the server has no mail: anyone with an account could look up addresses. */
   breachLookupWarning?: boolean | undefined;
 }
 
-export function SettingsView({ settings, onSave, savedGroup, savingGroup, saves, error, address, breachLookupWarning }: SettingsViewProps) {
+export function SettingsView({ settings, onSave, savedGroup, savingGroup, saves, error, failedGroup, address, breachLookupWarning }: SettingsViewProps) {
   const t = useT();
   return (
     <>
       <PageHead title={t('admin.settings')} lede={t('admin.settings.lede')} />
-      {error ? <ErrorNotice error={error} /> : null}
       {groupsOf(settings).map((view) => (
         <Group
           // A saved group remounts with what the server kept; the others keep their unsaved edits.
@@ -421,6 +432,7 @@ export function SettingsView({ settings, onSave, savedGroup, savingGroup, saves,
           saved={savedGroup === view.group}
           saving={savingGroup === view.group}
           onSave={onSave}
+          error={failedGroup === view.group ? error : undefined}
           warning={view.group === 'reports' && breachLookupWarning ? t('admin.settings.reports.warning') : undefined}
         />
       ))}
@@ -466,6 +478,7 @@ export default function Settings() {
         savingGroup={save.isPending ? save.variables?.group : undefined}
         saves={saves}
         error={save.error}
+        failedGroup={save.variables?.group}
         address={address.data}
         breachLookupWarning={notes.data?.breachLookupWarning}
       />

@@ -146,6 +146,10 @@ describe('server basics', () => {
       'backupRecipient:error.ageRecipient',
       'serverKeyStored:error.serverKeyStored',
     ]);
+    // What age-keygen makes since 1.3 unless told otherwise: no backup could be written to it
+    expect(issues({ backups: true, backupRecipient: `age1pq1${'q'.repeat(1952)}`, serverKeyStored: true })).toEqual([
+      'backupRecipient:error.ageRecipient',
+    ]);
     const age = 'age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p';
     expect(issues({ backups: true, backupRecipient: age, serverKeyStored: true })).toEqual([]);
   });

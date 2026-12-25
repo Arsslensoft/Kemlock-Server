@@ -230,6 +230,11 @@ describe('an empty or loading vault', () => {
     expect(screen.getByRole('link', { name: 'New item' })).toBeInTheDocument();
   });
 
+  it('offers the form of the type the empty list is of', async () => {
+    await renderInRouter(<ItemListView {...props({ rows: [], total: 0, hasItems: false, kind: 'file' })} />);
+    expect(screen.getByRole('link', { name: 'New item' })).toHaveAttribute('href', '/vault/new?kind=file');
+  });
+
   it('says it is opening the vault, and shows an error with a way to try again', async () => {
     const onRetry = vi.fn();
     await renderInRouter(<ItemListView {...props({ rows: [], total: 0, isLoading: true, error: new Error('boom'), onRetry })} />);

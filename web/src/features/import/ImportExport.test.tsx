@@ -113,7 +113,7 @@ describe('Import', () => {
   it('detects the file, reads it, shows a preview and imports into the chosen place', async () => {
     const { importInto } = setup();
     const user = await choose(BITWARDEN);
-    expect(await screen.findByText(/export\.json · read as Bitwarden \(\.json\)/)).toBeInTheDocument();
+    expect(await screen.findByText(/export\.json · read as Klavidor or Bitwarden \(\.json\)/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Read the file' }));
     expect(await screen.findByText('2 items are ready to import.')).toBeInTheDocument();
@@ -275,7 +275,7 @@ describe('Export', () => {
       },
     });
     const user = userEvent.setup();
-    expect(screen.getByText('What is in the Trash is left out.')).toBeInTheDocument();
+    expect(screen.getByText(/What is in the Trash is left out, and so are the contents of files/)).toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: /CSV, not encrypted/ }));
     await user.click(screen.getByRole('button', { name: 'Export' }));
     expect(await screen.findByRole('alert')).toBeInTheDocument();

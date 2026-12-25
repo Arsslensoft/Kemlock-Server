@@ -71,6 +71,28 @@ merged changes by their commit titles. This file keeps the summary that people r
   stayed open for up to half a minute, and so did a device you signed out yourself or by changing
   your password. The sign-in page then says that the session was ended, and a disabled account is
   told so when it signs in: it read "Something went wrong".
+- **A backup key that backups can't be written to says what is wrong with it.** Since version 1.3
+  `age-keygen` makes a post-quantum key (`age1pq1…`) unless told otherwise, as the guide had you run it.
+  In `KEMLOCK_BACKUP_RECIPIENT` such a key made every backup fail with "incorrect HRP", and the setup
+  page and the settings only said that it was no age recipient, or too long. All of them, and the
+  guide, now say to make one with `age-keygen -pq=false`.
+- **Too many wrong passwords are slowed down, as the setting says.** A client learns from the
+  server's first answer that a password is wrong and sent nothing more, so "Wrong passwords in 15
+  minutes, per account" never counted anything, and only the limit per address held back someone
+  who guessed. Every sign-in that is started now counts, for that account and that address, until a
+  right password follows. A stranger's guesses still never keep the owner out.
+- **0 in a storage limit means no limit, as the page says.** Saving 0 in "Attachments per person",
+  "Attachments per space" or "Send files per person", for instance after trying another number,
+  switched files off for everyone. A 0 set by the environment still switches them off, and the page
+  now says so. If you saved a 0 to switch files off, set it in the environment instead, as
+  `KEMLOCK_USER_ATTACHMENT_LIMIT=0`.
+- **Settings: a value that can't be used is marked where you type it**, with what to type instead, and
+  a save that fails says so in the card you saved. It said "Something went wrong" at the top of the
+  page. A backup folder outside the data folder, a push relay without `https://` and a contact that is
+  no address are now caught before you save; the last was taken and then left out of `security.txt`.
+- **"New item" in an empty list opens the form of that list**: from Files it opened a new login.
+- **The export says that the contents of files are not in it**, before you make it. It said "Every kind of
+  item", and only the import told you that the files were missing.
 - **The Federation page names the vaults**: the last change and the consistency check say whose vault it is, not its internal id, and when some vaults differ only those are listed.
 
 ## [0.5.0] - 2026-12-24

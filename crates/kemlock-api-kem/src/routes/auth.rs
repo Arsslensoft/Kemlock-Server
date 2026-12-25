@@ -150,14 +150,20 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             .await?;
         // Read before the start, so a change in between is refused at the finish.
         let opaque_epoch = api.crypto.active_epoch();
+        let message = decode("request", &request.request)?;
+        // The answer for an address that has an account tests one password of it.
+        let credential = credential_id(&request.email);
+        attempts::begin_guess(&api, &credential, ip)?;
         let response = api
             .register_for(&request.email, invitation.is_some())
             .start(RegisterStartInput {
                 email: request.email,
-                request: decode("request", &request.request)?,
+                request: message,
                 setup_grant: request.setup_grant,
             })
-            .await?;
+            .await;
+        attempts::settle_guess(&api, &credential, ip, &response);
+        let response = response?;
         Ok(Json(RegisterStartResponse {
             response: b64url::encode(&response),
             opaque_epoch,
@@ -231,10 +237,11 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         ))
     }
 
-    /// `POST /kem/v1/auth/opaque/start`: OPAQUE login, first message. Rate limited per IP: every
-    /// password guess needs one of these. Not per account: anyone can start a login for any
-    /// email, so counting starts against the account would let anyone lock it out. The account is
-    /// limited by its failed finishes instead.
+    /// `POST /kem/v1/auth/opaque/start`: OPAQUE login, first message. Every password guess needs
+    /// one of these, and only this: the answer already tells the client whether the password is
+    /// right. So it is limited per IP, and counted per account and IP until a right password
+    /// follows (10 in 15 minutes, then doubling delays). Never per account alone: anyone can start
+    /// a login for any email, and would lock its owner out.
     pub(crate) async fn handle_opaque_start(
         State(api): State<Self>,
         proof: Proof,
@@ -243,15 +250,20 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         let request: OpaqueStartRequest = body.json()?;
         check_email_len(&request.email)?;
         guard(&api.limits.sign_in, &ip_key(proof.ip), api.now())?;
+        let message = decode("request", &request.request)?;
+        let credential = credential_id(&request.email);
+        attempts::begin_guess(&api, &credential, proof.ip)?;
         // The login state is bound to the DPoP key that asks for it.
         let started = api
             .sign_in()
             .start(OpaqueStartInput {
                 email: request.email,
-                request: decode("request", &request.request)?,
+                request: message,
                 jkt: proof.jkt,
             })
-            .await?;
+            .await;
+        attempts::settle_guess(&api, &credential, proof.ip, &started);
+        let started = started?;
         Ok(Json(OpaqueStartResponse {
             response: b64url::encode(&started.response),
             login_state: b64url::encode(&started.login_state),
@@ -377,14 +389,19 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             .accept_invitation(&request.email, request.invite_token.as_deref())
             .await?;
         let wire_req = request.wire_request(api.crypto.active_epoch())?;
-        let (epoch, response) = api
+        // The answer for an address that has an account tests one password of it.
+        let credential = credential_id(&request.email);
+        attempts::begin_guess(&api, &credential, ip)?;
+        let started = api
             .register_for(&request.email, invitation.is_some())
             .start_v2(RegisterStartInput {
                 email: request.email,
                 request: wire_req,
                 setup_grant: request.setup_grant,
             })
-            .await?;
+            .await;
+        attempts::settle_guess(&api, &credential, ip, &started);
+        let (epoch, response) = started?;
         let encoded = b64url::encode(&response);
         Ok(Json(Opaque2RegisterStartResponse {
             epoch,
@@ -462,6 +479,8 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         check_email_len(&request.email)?;
         guard(&api.limits.sign_in, &ip_key(proof.ip), api.now())?;
         let wire_req = request.wire_request(api.crypto.active_epoch())?;
+        let credential = credential_id(&request.email);
+        attempts::begin_guess(&api, &credential, proof.ip)?;
         let started = api
             .sign_in()
             .start_v2(OpaqueStartInput {
@@ -469,7 +488,9 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
                 request: wire_req,
                 jkt: proof.jkt,
             })
-            .await?;
+            .await;
+        attempts::settle_guess(&api, &credential, proof.ip, &started);
+        let started = started?;
         let resp = &started.response;
         if resp.len() != kemlock_crypto::opaque2::LOGIN_RESPONSE_LEN {
             return Err(AppError::Store("malformed opaque2 login response".to_owned()).into());

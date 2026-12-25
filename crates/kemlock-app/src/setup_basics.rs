@@ -82,7 +82,9 @@ fn invalid(key: &str) -> AppError {
         "smtp_from" => "server basics: the mail sender isn't an email address",
         "smtp_username" => "server basics: the mail user is too long or has odd characters",
         "backup_keep" => "server basics: backups keep 7, 14 or 30",
-        "backup_recipient" => "server basics: the backup recipient isn't an age recipient",
+        "backup_recipient" => {
+            "server basics: the backup recipient isn't an age public key (age1 and 58 more characters; age-keygen -pq=false makes one)"
+        }
         _ => "server basics: a value isn't valid",
     })
 }
@@ -326,7 +328,7 @@ mod tests {
         b.backups = Some(BackupBasics {
             every: "six-hours".into(),
             keep: "14".into(),
-            recipient: "age1qqqqqqqq".into(),
+            recipient: "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p".into(),
         });
         let changes = b.changes().expect("valid");
         assert_eq!(

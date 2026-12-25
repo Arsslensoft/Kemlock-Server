@@ -16,7 +16,7 @@ use axum::{Json, Router};
 use kemlock_api_kem::dto::decode;
 use kemlock_api_kem::extract::{Body, DPOP_NONCE};
 use kemlock_api_kem::problem::rate_limited;
-use kemlock_api_kem::ratelimit::ip_key;
+use kemlock_api_kem::ratelimit::{ip_key, ip_key_64};
 use kemlock_api_kem::replay::Full;
 use kemlock_api_kem::{
     Api, Crypto, CustomFieldDto, CustomFieldsDto, Problem, Store, forget_step_up, reserve_step_up,
@@ -76,6 +76,11 @@ fn query<T>(parsed: Result<Query<T>, QueryRejection>) -> Result<T, ApiError> {
 
 fn time_of(secs: i64, name: &str) -> Result<OffsetDateTime, ApiError> {
     OffsetDateTime::from_unix_timestamp(secs).map_err(|_| bad(format!("{name} isn't a time")))
+}
+
+/// Whose guesses at the admin's password a step-up counts: the admin's, from this address.
+fn step_up_source(caller: &Caller) -> String {
+    format!("stepup:{}|{}", caller.actor.user, ip_key_64(caller.ip))
 }
 
 fn json_ok<T: serde::Serialize>(value: T) -> Result<Json<T>, ApiError> {
@@ -221,10 +226,17 @@ where
             .sign_in
             .check(&ip_key(caller.ip), now)
             .map_err(rate_limited)?;
-        let started = env
-            .step_up()
-            .password_start(&caller.actor, &decode("request", &request.request)?)
-            .await?;
+        let message = decode("request", &request.request)?;
+        // Each start answered is a guess at the password until a right one follows, as at sign-in,
+        // and counts for the address it came from.
+        let guesses = &env.api.limits.guesses;
+        let source = step_up_source(&caller);
+        guesses.reserve(&source, now).map_err(rate_limited)?;
+        let started = env.step_up().password_start(&caller.actor, &message).await;
+        if started.is_err() {
+            guesses.refund(&source, now);
+        }
+        let started = started?;
         json_ok(StepUpStartResponse {
             response: b64url::encode(&started.response),
             login_state: b64url::encode(&started.login_state),
@@ -265,6 +277,7 @@ where
             .await;
         if finished.is_ok() {
             env.api.limits.account.clear(&account);
+            env.api.limits.guesses.clear(&step_up_source(&caller));
         }
         let issued = finished?;
         json_ok(StepUpResponse {

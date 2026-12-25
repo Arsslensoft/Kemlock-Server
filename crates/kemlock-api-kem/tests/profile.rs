@@ -462,6 +462,39 @@ impl Person {
 // ---- the master password ----
 
 #[tokio::test]
+async fn asking_to_change_the_password_counts_as_a_guess_until_it_runs_out() {
+    let rig = rig();
+    let sam = rig.person(EMAIL).await;
+    rig.app.api.limits.guesses.set_limit(3);
+    // Someone with the session alone has the answers and not the password. All from one address:
+    // `call` takes a new one each time.
+    let (_state, request) =
+        kemlock_crypto::opaque::client_registration_start(&[9u8; 32]).expect("start");
+    let from = next_peer();
+    for n in 1..=4 {
+        let reply = sam
+            .client
+            .send(
+                "POST",
+                "/kem/v1/account/credentials/start",
+                Req {
+                    access_token: Some(sam.session.access_token.as_str()),
+                    body: Some(json!({"request": b64(&request)})),
+                    peer: Some(from),
+                    ..Req::default()
+                },
+            )
+            .await;
+        if n <= 3 {
+            assert_eq!(reply.status, StatusCode::OK, "{n}: {:?}", reply.json());
+        } else {
+            assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(reply.problem(), "rate-limited");
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_new_password_signs_in_and_the_old_one_does_not() {
     let rig = rig();
     let sam = rig.person(EMAIL).await;

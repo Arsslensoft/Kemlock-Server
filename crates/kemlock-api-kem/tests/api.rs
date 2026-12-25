@@ -587,6 +587,97 @@ async fn asking_for_logins_never_slows_an_account_down_from_other_addresses() {
 }
 
 #[tokio::test]
+async fn a_start_no_right_password_follows_is_a_guess_and_counts_for_its_address() {
+    let app = App::new(true);
+    let client = app.client();
+    register_and_sign_in(&client, "sam@example.org").await;
+    app.api.limits.guesses.set_limit(3);
+    let start = async |from: u8| {
+        let (_, request) = kemlock_crypto::opaque::client_login_start(&[9u8; 32]).expect("start");
+        client
+            .send(
+                "POST",
+                "/kem/v1/auth/opaque/start",
+                Req {
+                    body: Some(json!({"email": "sam@example.org", "request": b64(&request)})),
+                    peer: Some(peer(from)),
+                    ..Req::default()
+                },
+            )
+            .await
+    };
+    // A client learns from the start's answer that the password is wrong, and sends no finish:
+    // three guesses, then a wait that doubles.
+    for n in 1..=3 {
+        assert_eq!(start(1).await.status, StatusCode::OK, "guess {n}");
+    }
+    let waiting = start(1).await;
+    assert_eq!(waiting.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(waiting.problem(), "rate-limited");
+    assert_eq!(waiting.header("retry-after"), Some("1"));
+    app.clock.advance(Duration::seconds(1));
+    assert_eq!(start(1).await.status, StatusCode::OK);
+    assert_eq!(start(1).await.header("retry-after"), Some("2"));
+    // The owner, from another address, is not held up by a stranger's guesses, nor is another
+    // account from the stranger's.
+    let ok = sign_in_from(&client, "sam@example.org", &PASSWORD, peer(2)).await;
+    assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.json());
+    register(&client, "alex@example.org", None).await;
+    let other = sign_in_from(&client, "alex@example.org", &PASSWORD, peer(1)).await;
+    assert_eq!(other.status, StatusCode::OK, "{:?}", other.json());
+
+    // A right password gives the guesses before it back: two typos, then the right one, for ever.
+    for _ in 0..3 {
+        assert_eq!(start(3).await.status, StatusCode::OK);
+        assert_eq!(start(3).await.status, StatusCode::OK);
+        let right = sign_in_from(&client, "sam@example.org", &PASSWORD, peer(3)).await;
+        assert_eq!(right.status, StatusCode::OK, "{:?}", right.json());
+    }
+}
+
+#[tokio::test]
+async fn registering_an_address_that_has_an_account_counts_as_a_guess_at_its_password() {
+    let app = App::new(true);
+    let client = app.client();
+    register_and_sign_in(&client, "sam@example.org").await;
+    app.api.limits.guesses.set_limit(3);
+    // The answer to a registration's first message comes from the key of the account's sign-in: one
+    // counted sign-in, then registrations, would test passwords uncounted.
+    for path in [
+        "/kem/v1/auth/opaque/start",
+        "/kem/v1/accounts/register/start",
+        "/kem/v1/accounts/register/start",
+        "/kem/v1/auth/opaque/start",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (n, path) = path;
+        let request = if path.contains("register") {
+            kemlock_crypto::opaque::client_registration_start(&[9u8; 32])
+                .expect("start")
+                .1
+        } else {
+            kemlock_crypto::opaque::client_login_start(&[9u8; 32])
+                .expect("start")
+                .1
+        };
+        let reply = client
+            .post(
+                path,
+                json!({"email": " Sam@example.org", "request": b64(&request)}),
+            )
+            .await;
+        let expected = if n < 3 {
+            StatusCode::OK
+        } else {
+            StatusCode::TOO_MANY_REQUESTS
+        };
+        assert_eq!(reply.status, expected, "{n}: {path} {:?}", reply.json());
+    }
+}
+
+#[tokio::test]
 async fn wrong_passwords_lock_out_only_the_address_that_sent_them() {
     let app = App::new(true);
     let client = app.client();

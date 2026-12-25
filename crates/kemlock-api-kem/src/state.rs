@@ -191,9 +191,13 @@ pub struct Limits {
     pub sign_in: Limiter,
     /// Wrong passwords per account and source address: 10 in 15 minutes, then doubling delays,
     /// reserved before the password is looked at. Per source, because the account's name comes
-    /// from the request: counted per account alone, anyone could lock the owner out. Asking for
-    /// a login (which anyone can do for any email) never counts.
+    /// from the request: counted per account alone, anyone could lock the owner out.
     pub account: Limiter,
+    /// Sign-in starts per account and source address that no right password followed: the limit
+    /// and window of `account` (the console sets both). In OPAQUE the client learns from the
+    /// start's answer that a password is wrong and sends no finish, so this is the count that
+    /// meets every guess. Per source as well: a stranger's starts are only ever theirs.
+    pub guesses: Limiter,
     /// What every source's wrong passwords add up to for one account: 10 in 15 minutes, then
     /// doubling slowdowns of at most a few seconds. It never refuses a right password; the hard
     /// limit is `account`, per account and source.
@@ -280,6 +284,7 @@ impl Default for Limits {
         Limits {
             sign_in: Limiter::new(10, 60),
             account: Limiter::new(10, 900),
+            guesses: Limiter::new(10, 900),
             account_slow: Limiter::new(10, 900),
             account_cap: Limiter::new(100, 3600),
             finish_gate: crate::finish_gate::PasswordGate::default(),

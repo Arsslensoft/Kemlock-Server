@@ -17,7 +17,7 @@ import { RowCopy } from './ItemCopy';
 import { detailParts } from './itemDetails';
 import { type KeyFacts, useKeyFacts } from './keyFacts';
 import { kindSubtitle, listKind } from './kindList';
-import { KIND_ORDER, kindIcon, kindLabel, kindPluralLabel, tileLetter, timeAgo } from './kinds';
+import { KIND_ORDER, isKnownKind, kindIcon, kindLabel, kindPluralLabel, tileLetter, timeAgo } from './kinds';
 import { ALL_VAULTS, filterItems, knownVault } from './listFilters';
 import { VaultPill, VaultSelect } from './VaultSelect';
 import { useVaultFilter } from './vaultFilter';
@@ -145,7 +145,7 @@ export function ItemListView({
             <h2>{hasItems ? t('main.noMatch.title') : t('main.empty.title')}</h2>
             <p>{hasItems ? t('main.noMatch.body') : t('main.empty.body')}</p>
             {hasItems ? null : (
-              <Link to="/vault/new" className={buttonClass({ variant: 'primary' })}>
+              <Link to="/vault/new" search={kind && isKnownKind(kind) ? { kind } : {}} className={buttonClass({ variant: 'primary' })}>
                 <Icon name="plus" />
                 {t('action.newItem')}
               </Link>
