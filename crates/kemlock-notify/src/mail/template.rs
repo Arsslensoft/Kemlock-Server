@@ -1009,12 +1009,8 @@ mod tests {
             }),
             &brand(),
         );
-        assert!(
-            r.text.contains("an administrator reset two-step login"),
-            "{}",
-            r.text
-        );
-        assert!(!r.text.contains("recovery code"), "{}", r.text);
+        assert!(r.text.contains("an administrator reset two-step login"));
+        assert!(!r.text.contains("recovery code"));
     }
 
     #[test]
