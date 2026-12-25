@@ -6,6 +6,7 @@ mod common;
 use common::{MADE_AT, device, draft, file, file_url, memory, put, tombstone, unique_email, user};
 use kemlock_app::Actor;
 use kemlock_app::files::AttachmentRepo;
+use kemlock_app::manifests::ManifestRepo;
 use kemlock_app::policies::PolicyRepo;
 use kemlock_app::ports::{
     Clock, DeviceRepo, Event, EventLog, ItemStore, RefreshToken, StoreError, TokenRepo, UserRepo,
@@ -18,6 +19,7 @@ use kemlock_app::spaces::{
     AcceptInvitation, BundleFingerprints, ConfirmInput, ConfirmMember, CreateSpace,
     CreateSpaceInput, InviteInput, InviteMember, NewCollection, SealedCollectionKey, SpaceRepo,
 };
+use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::policies::SpacePolicies;
 use kemlock_domain::privacy::{Retention, SignInOutcome};
 use kemlock_domain::sends::{SendFile, SendFileFormat, SendId, SendKind, SendRecord};
@@ -28,6 +30,7 @@ use kemlock_domain::{
     Attachment, AttachmentId, AttachmentStatus, BlobId, DeviceId, ItemId, Owner, SpaceId, UserId,
 };
 use kemlock_store_sql::SqlStore;
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
@@ -702,9 +705,33 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
         "a member, or alone, is never blocked"
     );
 
+    // Ada was the last to sign the list of all three.
+    let lists = [
+        Owner::User(ada_id),
+        Owner::Space(alone),
+        Owner::Space(shared),
+    ];
+    for owner in lists {
+        let list = SignedManifest {
+            owner,
+            counter: 1,
+            bytes: vec![1; 200],
+            signature: vec![2; 3373],
+            signer: ada_id,
+            stored_at: MADE_AT,
+        };
+        assert_eq!(store.put_manifest(&list).await, Ok(true));
+    }
+
     let rows = AccountEraser::erase_user(&store, &ada.user)
         .await
         .expect("the erasure works");
+
+    // The space Bob is still in keeps its list: he can't replace the space's keys without it.
+    for owner in lists {
+        let list = ManifestRepo::manifest(&store, owner).await.expect("a read");
+        assert_eq!(list.is_some(), owner == Owner::Space(shared), "{owner}");
+    }
 
     assert_eq!(rows.items, 2);
     assert_eq!(rows.devices, 1);
@@ -712,6 +739,7 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
     assert_eq!(rows.sign_ins, 1);
     assert_eq!(rows.spaces_removed, 1);
     assert_eq!(rows.space_memberships, 1);
+    assert_eq!(rows.fellows, BTreeSet::from([bob.user.id]));
     assert_eq!(rows.sends, 1);
     assert_eq!(rows.blobs.len(), 2, "{rows:?}");
     assert!(rows.blobs.contains(&ada_blob) && rows.blobs.contains(&ada_send_blob));

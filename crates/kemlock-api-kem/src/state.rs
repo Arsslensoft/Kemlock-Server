@@ -29,7 +29,7 @@ use kemlock_app::{
     FirstRun, Platform, Prelogin, PutBatch, PutItem, Refresh, Register, Sessions, SetupCode,
     SetupState, SignIn, SyncDelta,
 };
-use kemlock_domain::{DeviceId, Email, UserId};
+use kemlock_domain::{DeviceId, Email, Owner, UserId};
 use std::net::IpAddr;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -477,6 +477,10 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             api: self.clone(),
             notices: self.hub.notices(),
         }))
+        .with_nudge({
+            let hub = self.hub.clone();
+            move |user, nudge| hub.wake_for(Owner::User(user), nudge)
+        })
     }
 
     /// `erasure`, run in the server's background tasks and only waited for: a request that is
