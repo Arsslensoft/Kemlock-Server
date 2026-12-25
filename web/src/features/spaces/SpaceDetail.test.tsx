@@ -6,10 +6,17 @@ import { ApiError } from '@/api/errors';
 import { NO_CHAIN } from '@/test/fake-space-crypto';
 import { renderWithIntl } from '@/test/render';
 import { INFRA, ME, detail } from './fixtures';
-import { ChainRefused } from './model';
+import { ChainRefused, type SpaceMove } from './model';
 import SpaceDetail from './SpaceDetail';
 
-const state = vi.hoisted(() => ({ trusted: false, marked: false, gone: false, refusal: undefined as unknown }));
+const state = vi.hoisted(() => ({
+  trusted: false,
+  marked: false,
+  gone: false,
+  refusal: undefined as unknown,
+  moved: undefined as SpaceMove | undefined,
+}));
+const confirmMove = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => {}));
 const setPolicies = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ appended: true })));
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(), useParams: () => ({ spaceId: '10000000-0000-4000-8000-000000000001' }) }));
@@ -41,10 +48,12 @@ vi.mock('./model', async (original) => ({
   itemsToReseal: async () => [],
   sealPending: async () => false,
   setPolicies,
+  confirmMove,
   loadSpaceDetail: async () => {
     if (state.gone) throw new ApiError(404, undefined);
     return state.trusted
       ? detail({
+          ...(state.moved ? { moved: state.moved } : {}),
           trust: {
             kind: 'verified',
             view: { ...NO_CHAIN, chained: true, trusted: true, space: { ...NO_CHAIN.space, marked: state.marked } },
@@ -158,5 +167,57 @@ describe('the rules of a space', () => {
     await user.click(screen.getByRole('button', { name: 'Save rules' }));
     await waitFor(() => expect(setPolicies).toHaveBeenCalledOnce());
     expect(setPolicies.mock.calls[0]?.[2]).toEqual({ disableSend: true });
+  });
+});
+
+describe('a space whose home moved', () => {
+  const open = () =>
+    renderWithIntl(
+      <QueryClientProvider client={new QueryClient()}>
+        <SpaceDetail />
+      </QueryClientProvider>,
+    );
+
+  it('is confirmed as an Owner opens it, and can be confirmed again if that failed', async () => {
+    Object.assign(state, {
+      trusted: true,
+      marked: false,
+      refusal: undefined,
+      moved: { kind: 'sign', moves: [] },
+    });
+    confirmMove.mockRejectedValueOnce(new ChainRefused('bad promotion', null));
+    open();
+    expect(await screen.findByText("The record of the move didn't check out, so nothing was signed.")).toBeVisible();
+    expect(screen.getByText('This space moved to another server')).toBeVisible();
+    expect(confirmMove).toHaveBeenCalledTimes(1);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Confirm the move' }));
+    await waitFor(() => expect(confirmMove).toHaveBeenCalledTimes(2));
+  });
+
+  it('tells anyone else that an Owner has to open it, and where', async () => {
+    confirmMove.mockClear();
+    Object.assign(state, { trusted: true, moved: { kind: 'owner', address: 'https://nas.example.org' } });
+    open();
+    expect(await screen.findByText(/They need to open it at https:\/\/nas\.example\.org\.|Open this space at https:\/\/nas\.example\.org/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Confirm the move' })).toBeNull();
+    expect(confirmMove).not.toHaveBeenCalled();
+  });
+
+  it('gives that reason when a change is refused for it', async () => {
+    Object.assign(state, {
+      trusted: true,
+      moved: undefined,
+      refusal: new ApiError(422, {
+        type: 'urn:kemlock:problem:space-chain-refused',
+        title: 'The record was refused',
+        status: 422,
+        reason: 'bad epoch',
+      }),
+    });
+    open();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Grant' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This space moved to another server. An owner has to open it before anything about its people can change.',
+    );
   });
 });

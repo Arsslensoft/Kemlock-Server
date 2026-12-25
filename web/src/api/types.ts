@@ -19,6 +19,21 @@ export interface ConfigResponse {
   setup: SetupPhase;
   signupsAllowed: boolean;
   features: string[];
+  /** The servers of the federated vaults asked about with `?vault=`. */
+  vaults?: VaultServersDto[];
+}
+
+/** A federated vault's home, as `/config` gives it. */
+export interface VaultServersDto {
+  /** `user:<uuid>` or `space:<uuid>`. */
+  vault: string;
+  /** The home epoch, from 1: each promotion raises it by one. */
+  epoch: number;
+  servers: Array<{ serverId: string; address: string; identityKey: string; role: 'home' | 'replica' }>;
+  /** The signed promotion record that made this epoch, base64url; null at epoch 1. */
+  promotion: string | null;
+  /** For a space that moved more than once: the records before `promotion`, oldest first. */
+  earlierPromotions?: string[];
 }
 
 export interface SetupVerifyRequest {

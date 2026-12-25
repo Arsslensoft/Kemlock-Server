@@ -68,6 +68,10 @@ merged changes by their commit titles. This file keeps the summary that people r
   being copied.
 - Removing large copies no longer holds up the sync of other vaults, and a large file goes on where
   it stopped. A server added again while its copy was being brought back keeps it.
+- **A space that moved to another server can be changed again.** After a promotion nothing about a
+  space's members, rights or keys could change: every attempt said "Something went wrong". The web
+  vault of an owner now confirms the move as they open the space, once for each move it missed, and
+  everyone else is told that an owner has to open it.
 
 ## [0.5.1] - 2026-12-25
 

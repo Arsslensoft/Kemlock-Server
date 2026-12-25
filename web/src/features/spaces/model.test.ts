@@ -31,7 +31,11 @@ import {
   AlreadyInSpace,
   ChainConflict,
   type SpaceDeps,
+  SpaceMoved,
   SpaceNotChecked,
+  type SpaceServers,
+  confirmMove,
+  spaceMove,
   acceptUnsignedSpace,
   canManageUsers,
   canReplaceKeys,
@@ -1371,5 +1375,113 @@ describe('sealing again what a replacement left under an old key', () => {
     expect(await resealItems(run.spaceDeps, loaded)).toEqual({ rewritten: 0, stuck: 1 });
     expect(run.crypto.resealings).toEqual([]);
     expect(await resealItems(run.spaceDeps, detail())).toEqual({ rewritten: 0, stuck: 0 });
+  });
+});
+
+describe("a space whose home moved", () => {
+  const server = (serverId: string, role: 'home' | 'replica') => ({
+    serverId,
+    address: `https://${serverId}.example`,
+    identityKey: `key-${serverId}`,
+    role,
+  });
+  /** This server is `here`, the home; `there` was the home before it. */
+  const held = (over: Partial<SpaceServers> = {}): SpaceServers => ({
+    vault: `space:${SPACE}`,
+    serverId: 'here',
+    epoch: 2,
+    servers: [server('here', 'home'), server('there', 'replica')],
+    promotion: 'p2',
+    ...over,
+  });
+  const keyed = (id: string) => ({ server: id, identityKey: `key-${id}` });
+
+  it('is asked nothing while its chain is at the home’s epoch', () => {
+    expect(spaceMove({ epoch: 2 }, held(), true)).toBeUndefined();
+  });
+
+  it('has its Owner sign one move, which must have made this server the home', () => {
+    expect(spaceMove({ epoch: 1 }, held(), true)).toEqual({
+      kind: 'sign',
+      moves: [{ promotion: 'p2', servers: [keyed('here')] }],
+    });
+  });
+
+  it('signs each move it missed, oldest first', () => {
+    expect(spaceMove({ epoch: 1 }, held({ epoch: 3, promotion: 'p3', earlierPromotions: ['p2'] }), true)).toEqual({
+      kind: 'sign',
+      moves: [
+        { promotion: 'p2', servers: [keyed('here'), keyed('there')] },
+        { promotion: 'p3', servers: [keyed('here')] },
+      ],
+    });
+    // Only the records the chain hasn't named.
+    expect(spaceMove({ epoch: 2 }, held({ epoch: 3, promotion: 'p3', earlierPromotions: ['p2'] }), true)).toEqual({
+      kind: 'sign',
+      moves: [{ promotion: 'p3', servers: [keyed('here')] }],
+    });
+  });
+
+  it('signs nothing without a record for every move', () => {
+    expect(spaceMove({ epoch: 1 }, held({ epoch: 3 }), true)).toEqual({ kind: 'unproven' });
+    expect(spaceMove({ epoch: 1 }, held({ promotion: null }), true)).toEqual({ kind: 'unproven' });
+  });
+
+  it('leaves it to an Owner, at the home', () => {
+    expect(spaceMove({ epoch: 1 }, held(), false)).toEqual({ kind: 'owner' });
+    expect(spaceMove({ epoch: 1 }, held({ serverId: 'there' }), true)).toEqual({
+      kind: 'owner',
+      address: 'https://here.example',
+    });
+  });
+
+  const moved = (loaded: ReturnType<typeof chainedDeps>['loaded']) => ({
+    ...loaded,
+    moved: spaceMove({ epoch: 1 }, held({ epoch: 3, promotion: 'p3', earlierPromotions: ['p2'] }), true)!,
+  });
+
+  it('is told of the move when it is opened', async () => {
+    const { spaceDeps } = chainedDeps();
+    const open = { ...spaceDeps, servers: async () => held() };
+    expect((await loadSpaceDetail(open, SPACE)).moved?.kind).toBe('sign');
+    expect((await loadSpaceDetail({ ...spaceDeps, servers: async () => null }, SPACE)).moved).toBeUndefined();
+    // A server list that can't be read asks nothing: the home refuses a change by itself.
+    const failing = {
+      ...spaceDeps,
+      servers: async () => {
+        throw new NetworkError('offline');
+      },
+    };
+    expect((await loadSpaceDetail(failing, SPACE)).moved).toBeUndefined();
+  });
+
+  it('refuses every change about its people until the move is confirmed, saying why', async () => {
+    const { spaceDeps, loaded, api } = chainedDeps();
+    const detail = moved(loaded);
+    for (const change of [
+      () => grantAccess(spaceDeps, detail, { collection: FINANCE, grantee: `user:${LEE}`, permission: 'view' }),
+      () => changeRole(spaceDeps, detail, LEE, 'admin', []),
+      () => setPolicies(spaceDeps, detail, {}),
+    ]) {
+      await expect(change()).rejects.toBeInstanceOf(SpaceMoved);
+    }
+    expect(api.appendChain).not.toHaveBeenCalled();
+  });
+
+  it('confirms each move with a fence of its own, one request each, in order', async () => {
+    const { spaceDeps, loaded, api, crypto } = chainedDeps();
+    await confirmMove(spaceDeps, moved(loaded));
+    expect(crypto.changes).toEqual([
+      { action: 'fence', promotion: 'p2', servers: [keyed('here'), keyed('there')] },
+      { action: 'fence', promotion: 'p3', servers: [keyed('here')] },
+    ]);
+    expect(api.appendChain).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends nothing for a record the worker refuses', async () => {
+    const { spaceDeps, loaded, api, crypto } = chainedDeps();
+    crypto.built = { ok: false, reason: 'bad promotion', seq: null };
+    await expect(confirmMove(spaceDeps, moved(loaded))).rejects.toMatchObject({ reason: 'bad promotion' });
+    expect(api.appendChain).not.toHaveBeenCalled();
   });
 });

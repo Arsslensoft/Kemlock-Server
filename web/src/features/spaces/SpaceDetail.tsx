@@ -50,6 +50,8 @@ import {
   type Resealed,
   itemsToReseal,
   keysAwaitReplacement,
+  SpaceMoved,
+  confirmMove,
   renameCollection,
   replaceKeys,
   resealItems,
@@ -76,8 +78,17 @@ function describeSpaceError(error: unknown): Described {
   if (error instanceof SpaceNotChecked) {
     return { id: error.kind === 'verified' ? 'space.error.chained' : 'space.error.unchecked' };
   }
+  // The home of a moved space takes no record until the `fence` is in, whatever else asks first.
+  if (
+    error instanceof SpaceMoved ||
+    (isApiError(error, 'space-chain-refused') && error.problem?.['reason'] === 'bad epoch')
+  ) {
+    return { id: 'space.error.moved' };
+  }
   if (error instanceof ChainRefused) {
-    return { id: 'space.error.chainRefused', values: { reason: error.reason } };
+    return error.reason === 'bad promotion'
+      ? { id: 'space.error.badPromotion' }
+      : { id: 'space.error.chainRefused', values: { reason: error.reason } };
   }
   if (error instanceof AlreadyInSpace) return { id: 'space.error.alreadyIn' };
   if (error instanceof ChainConflict) return { id: 'space.error.chainConflict' };
@@ -192,7 +203,7 @@ export default function SpaceDetail() {
   // who holds keys, so a reader of a space is never asked anything.
   const sealedAt = useRef('');
   useEffect(() => {
-    if (!detail || detail.trust?.kind !== 'verified' || !detail.readable) return;
+    if (!detail || detail.trust?.kind !== 'verified' || !detail.readable || detail.moved) return;
     const head = detail.trust.view.head;
     const at = `${spaceId}:${head?.seq ?? ''}:${head?.link ?? ''}`;
     if (sealedAt.current === at) return;
@@ -201,6 +212,22 @@ export default function SpaceDetail() {
       .then((sealed) => (sealed ? refreshSpaces(queryClient) : undefined))
       .catch(() => undefined);
   }, [detail, spaceId, queryClient]);
+
+  // The space's home moved to this server and this account is an Owner: confirm it at once, so
+  // its members and rights can be changed again ("`fence`").
+  const [confirmed, setConfirmed] = useState('');
+  const movedAt = useRef('');
+  async function confirmTheMove(current: Detail) {
+    if (await worked(() => confirmMove(spaceDeps, current).then(() => true))) setConfirmed(spaceId);
+  }
+  useEffect(() => {
+    if (detail?.moved?.kind !== 'sign' || detail.trust?.kind !== 'verified') return;
+    const at = `${spaceId}:${detail.trust.view.epoch}`;
+    if (movedAt.current === at) return;
+    movedAt.current = at;
+    void confirmTheMove(detail);
+    // `confirmTheMove` is new at every render and only reports what failed.
+  }, [detail, spaceId]);
 
   // A restore waits for the members it brought back: once none is left, what was put by is sent.
   useEffect(() => {
@@ -306,9 +333,13 @@ export default function SpaceDetail() {
       toReseal={toReseal}
       resealed={resealed}
       cryptoAvailable={spaceDeps.crypto.available}
+      moveConfirmed={confirmed === spaceId}
       onBack={() => void navigate({ to: '/spaces' })}
       onReport={() => void navigate({ to: '/spaces/$spaceId/report', params: { spaceId } })}
       actions={{
+        confirmMove: () => {
+          if (detail) void confirmTheMove(detail);
+        },
         invite: (input) => worked(() => inviteMember(spaceDeps, spaceId, input, detail)),
         acceptFirstContact: () => {
           if (!detail) return;

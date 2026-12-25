@@ -45,6 +45,13 @@ export const vaultHooks: {
 export const spaceDeps: SpaceDeps = {
   api: sharingChainReads(createSpacesApi(api)),
   crypto: spaceCrypto,
+  // Whether the space's home moved, and the signed records of the moves.
+  servers: async (spaceId) => {
+    const vault = `space:${spaceId}`;
+    const config = await api.vaultConfig(vault);
+    const held = config.vaults?.find((candidate) => candidate.vault === vault);
+    return held ? { ...held, serverId: config.serverId } : null;
+  },
   // A key replacement seals the space's critical sites again under the new key with these.
   reports: createSpaceReportsApi(api),
   anchors: stores.anchors,
