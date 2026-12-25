@@ -1495,10 +1495,11 @@ impl VaultErasure for SqlStore {
         &self,
         vault: Owner,
         home: ServerId,
+        epoch: u64,
         has: &VersionVector,
     ) -> Result<Withdrawal, StoreError> {
         let txn = self.writer().begin().await.store()?;
-        match withdraw_replica_vault(&txn, self.origin(), vault, home, has).await {
+        match withdraw_replica_vault(&txn, self.origin(), vault, home, epoch, has).await {
             Ok(done) => {
                 txn.commit().await.store()?;
                 Ok(done)

@@ -258,6 +258,9 @@ fn ciphertext_bytes(entries: &[Exported]) -> u64 {
         .sum()
 }
 
+/// What a server answers about a vault whose set does not list the asker.
+pub(crate) const NOT_IN_SET: &str = "the peer is not in the vault's set";
+
 fn expect_changes(response: Response, vault: Owner) -> Result<(Vec<Vec<u8>>, VersionVector, bool)> {
     match response {
         Response::Changes {
@@ -532,7 +535,7 @@ impl<S: FedStore> Replica<S> {
             return Err(FedError::UnknownPeer);
         }
         if !settings.holds(peer) {
-            return Err(FedError::Refused("the peer is not in the vault's set"));
+            return Err(FedError::Refused(NOT_IN_SET));
         }
         Ok(settings)
     }
@@ -753,7 +756,7 @@ impl<S: FedStore> Replica<S> {
                     .await?
                     .ok_or(FedError::UnknownVault)?;
                 if !current.holds(peer) {
-                    return Err(FedError::Refused("the peer is not in the vault's set"));
+                    return Err(FedError::Refused(NOT_IN_SET));
                 }
                 // Kept for the admin of this server too, and answered as any passed epoch is, which
                 // older and newer servers read alike.

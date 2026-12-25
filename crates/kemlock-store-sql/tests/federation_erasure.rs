@@ -25,11 +25,13 @@ use kemlock_federation::extra::{
     AccountStanding, ErasureOutbox, FedAdminRepo, MemberApply, MemberStore, StoredOffer,
     VaultErased, VaultErasure, Withdrawal,
 };
+use kemlock_federation::forget::Forgetting as _;
 use kemlock_federation::home::VaultFederation;
 use kemlock_federation::members::{MemberAccount, MemberDevice};
 use kemlock_federation::message::OfferState;
 use kemlock_federation::ports::{PeerRepo, ReplicaStore, VaultRepo};
 use kemlock_federation::relay::{LearnedKey, OriginKeys};
+use kemlock_federation::sendsync::{SendApply, SendSync};
 use kemlock_store_sql::SqlStore;
 use time::macros::datetime;
 
@@ -72,6 +74,12 @@ fn note(owner: UserId) -> SendRecord {
         created_at: made,
         revised_at: made,
     }
+}
+
+/// The home changes a vault's servers, which queues a withdrawal for each one left out.
+async fn take_off(store: &SqlStore, next: &VaultFederation) {
+    let held = store.get_vault(next.owner).await.expect("read");
+    assert_eq!(store.replace_vault(held.as_ref(), next).await, Ok(true));
 }
 
 async fn events_named(store: &SqlStore, action: &str) -> usize {
@@ -1734,47 +1742,211 @@ async fn a_withdrawn_copy_goes_and_can_be_copied_here_again() {
     let item = ItemId::random();
     put(&store, draft(item, vault, None, 1)).await;
 
+    // A home or an epoch that was replaced since the caller read the row: nothing goes.
+    let has = ReplicaStore::latest(&store, vault).await.expect("latest");
+    for (by, epoch) in [(ServerId::random(), 1), (home, 0)] {
+        let kept = VaultErasure::withdraw_vault(&store, vault, by, epoch, &has).await;
+        assert_eq!(kept, Ok(Withdrawal::Moved));
+        assert!(ItemStore::get(&store, item).await.expect("read").is_some());
+    }
+
     // A change the home is not known to hold keeps the whole copy.
-    let kept = VaultErasure::withdraw_vault(&store, vault, home, &VersionVector::new()).await;
+    let kept = VaultErasure::withdraw_vault(&store, vault, home, 1, &VersionVector::new()).await;
     assert_eq!(kept, Ok(Withdrawal::Untaken));
     assert!(ItemStore::get(&store, item).await.expect("read").is_some());
 
     // So does a Send made here, which the home never takes.
-    let has = ReplicaStore::latest(&store, vault).await.expect("latest");
     let send = note(id);
     SendRepo::add_send(&store, &send).await.expect("a Send");
-    let kept = VaultErasure::withdraw_vault(&store, vault, home, &has).await;
+    let kept = VaultErasure::withdraw_vault(&store, vault, home, 1, &has).await;
     assert_eq!(kept, Ok(Withdrawal::Sends));
     SendRepo::remove_send(&store, send.id)
         .await
         .expect("deleted");
 
-    let erased = gone(VaultErasure::withdraw_vault(&store, vault, home, &has).await);
+    let erased = gone(VaultErasure::withdraw_vault(&store, vault, home, 1, &has).await);
 
     assert_eq!(erased.items, 1);
     assert_eq!(erased.accounts, 1);
     assert_eq!(store.get_vault(vault).await, Ok(None));
     assert_eq!(UserRepo::by_id(&store, id).await, Ok(None));
     assert_eq!(ItemStore::get(&store, item).await, Ok(None));
-    // The home may offer it again: unlike an erasure, nothing is remembered as erased.
+    // The home may offer it again: unlike an erasure, nothing is remembered as erased. The
+    // settings and the items are taken as the first time, from the start.
+    let settings = VaultFederation::federated(vault, home, vec![me]);
+    store.put_vault(&settings).await.expect("settings");
     assert_eq!(
         store.apply_member_account(vault, home, &copy).await,
         Ok(MemberApply::Applied)
     );
+    assert_eq!(store.get_vault(vault).await, Ok(Some(settings)));
+    assert_eq!(
+        VaultRepo::peer_cursor(&store, home, vault).await,
+        Ok(VersionVector::new())
+    );
+    let again = ItemId::random();
+    put(&store, draft(again, vault, None, 1)).await;
+    assert!(ItemStore::get(&store, again).await.expect("read").is_some());
+}
+
+/// A space here with `user` in it, its vault homed at `home`.
+async fn space_homed_at(store: &SqlStore, home: ServerId, user: UserId) -> SpaceId {
+    let me = ServerInfo::server_id(store);
+    let space = SpaceId::random();
+    let now = datetime!(2026-06-01 12:00 UTC);
+    let mut changes = SpaceChanges::new(space);
+    changes.space = Some(Space {
+        id: space,
+        name: vec![1; 40],
+        key_version: 1,
+        keys_pending_since: None,
+        created_at: now,
+        updated_at: now,
+    });
+    let mut member = Member::invited(
+        space,
+        user,
+        SpaceRole::Member,
+        CustomPermissions::NONE,
+        user,
+        now,
+    );
+    member.state = MemberState::Confirmed;
+    changes.members.push(member);
+    SpaceRepo::create(store, changes).await.expect("a space");
+    store
+        .put_vault(&VaultFederation::federated(
+            Owner::Space(space),
+            home,
+            vec![me],
+        ))
+        .await
+        .expect("settings");
+    space
+}
+
+/// An account copied from `home` with its vault, a member of a space homed at `other`, and a Send
+/// of theirs copied from `home`.
+async fn copy_with_a_send(store: &SqlStore, home: ServerId, other: ServerId) -> (UserId, SendId) {
+    let me = ServerInfo::server_id(store);
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    store
+        .put_vault(&VaultFederation::federated(vault, home, vec![me]))
+        .await
+        .expect("settings");
+    assert_eq!(
+        store
+            .apply_member_account(vault, home, &copy_of(id, &unique_email("ada")))
+            .await,
+        Ok(MemberApply::Applied)
+    );
+    space_homed_at(store, other, id).await;
+    let send = note(id);
+    assert_eq!(
+        SendSync::apply_replicated_send(store, home, &send).await,
+        Ok(SendApply::Added)
+    );
+    (id, send.id)
+}
+
+#[tokio::test]
+async fn copied_sends_go_with_the_vault_when_the_account_stays_for_a_space() {
+    let store = memory().await;
+    let (home, other) = (ServerId::random(), ServerId::random());
+
+    let (ada, send) = copy_with_a_send(&store, home, other).await;
+    gone(
+        VaultErasure::withdraw_vault(&store, Owner::User(ada), home, 1, &VersionVector::new())
+            .await,
+    );
+    assert!(UserRepo::by_id(&store, ada).await.expect("read").is_some());
+    assert_eq!(SendSync::send_row(&store, send).await, Ok(None));
+
+    // And when the server they came from is unpaired.
+    let (bob, send) = copy_with_a_send(&store, home, other).await;
+    store.forget_peer(home).await.expect("forgotten");
+    assert!(UserRepo::by_id(&store, bob).await.expect("read").is_some());
+    assert_eq!(SendSync::send_row(&store, send).await, Ok(None));
+}
+
+/// This server stopped copying a vault to C while C was down, then handed the home to B. When B
+/// stops copying here too, or is unpaired, what was queued for C must not turn into an erasure.
+#[tokio::test]
+async fn a_queued_withdrawal_goes_with_the_vault_and_is_not_sent_as_an_erasure() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    for unpaired in [false, true] {
+        let (b, c) = (ServerId::random(), ServerId::random());
+        let vault = Owner::Space(SpaceId::random());
+        store
+            .put_vault(&VaultFederation::federated(vault, me, vec![c, b]))
+            .await
+            .expect("settings");
+        take_off(&store, &VaultFederation::federated(vault, me, vec![b])).await;
+        assert_eq!(store.pending_erasures(c).await.expect("queued").len(), 1);
+        let mut handed = VaultFederation::federated(vault, b, vec![me]);
+        handed.epoch = 2;
+        store.put_vault(&handed).await.expect("B is the home");
+
+        if unpaired {
+            store.forget_peer(b).await.expect("forgotten");
+        } else {
+            gone(VaultErasure::withdraw_vault(&store, vault, b, 2, &VersionVector::new()).await);
+        }
+
+        assert!(store.pending_erasures(c).await.expect("pending").is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_restore_drops_the_queued_withdrawals_and_keeps_the_erasures() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let peer = ServerId::random();
+    let (stopped, _) = account_with_items(&store, "ada", 1).await;
+    let (erased, _) = account_with_items(&store, "bob", 1).await;
+    for account in [&stopped, &erased] {
+        store
+            .put_vault(&VaultFederation::federated(
+                Owner::User(account.id),
+                me,
+                vec![peer],
+            ))
+            .await
+            .expect("settings");
+    }
+    // Ada's copy is stopped, Bob's account is erased: both are queued for the peer.
+    take_off(&store, &VaultFederation::local(Owner::User(stopped.id), me)).await;
+    AccountEraser::erase_user(&store, &erased)
+        .await
+        .expect("erased");
+    assert_eq!(store.pending_erasures(peer).await.expect("queued").len(), 2);
+
+    store.mark_restored().await.expect("as a restore does");
+
+    let pending = store.pending_erasures(peer).await.expect("pending");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].vault, Owner::User(erased.id));
 }
 
 #[tokio::test]
 async fn a_withdrawal_never_removes_an_account_that_lives_here() {
     let store = memory().await;
     let (ada, items) = account_with_items(&store, "ada", 2).await;
+    let (home, me) = (ServerId::random(), ServerInfo::server_id(&store));
+    store
+        .put_vault(&VaultFederation::federated(
+            Owner::User(ada.id),
+            home,
+            vec![me],
+        ))
+        .await
+        .expect("settings");
 
-    let refused = VaultErasure::withdraw_vault(
-        &store,
-        Owner::User(ada.id),
-        ServerId::random(),
-        &VersionVector::new(),
-    )
-    .await;
+    let refused =
+        VaultErasure::withdraw_vault(&store, Owner::User(ada.id), home, 1, &VersionVector::new())
+            .await;
 
     assert_eq!(refused, Ok(Withdrawal::OwnAccount));
     assert!(
@@ -1830,7 +2002,7 @@ async fn a_withdrawn_space_goes_with_the_account_copies_that_were_only_here_for_
         .expect("settings");
 
     let erased = gone(
-        VaultErasure::withdraw_vault(&store, Owner::Space(space), home, &VersionVector::new())
+        VaultErasure::withdraw_vault(&store, Owner::Space(space), home, 1, &VersionVector::new())
             .await,
     );
 

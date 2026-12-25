@@ -179,6 +179,8 @@ impl<S: FedStore> Replica<S> {
                 "the offer does not name this server as a replica",
             ));
         }
+        // The home copies it here again: what was noted when it stopped no longer holds.
+        self.notes().stopped.remove(&(peer, vault));
         if let Some(held) = self.store.get_vault(vault).await? {
             if held.policy == Policy::Federated && held.home == home && held.epoch == epoch {
                 // What the home took away goes at once: fewer servers hold the vault. A server

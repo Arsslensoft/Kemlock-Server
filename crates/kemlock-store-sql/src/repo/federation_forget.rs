@@ -8,7 +8,7 @@
 //! member of a space homed elsewhere are never touched.
 
 use super::federation::lock_meta;
-use super::privacy::{delete_owner_data, delete_space};
+use super::privacy::{delete_owner_data, delete_space, drop_copied_sends, drop_withdrawals};
 use crate::error::StoreResult;
 use crate::store::SqlStore;
 use crate::tables::federation::vault_federation;
@@ -120,6 +120,8 @@ impl SqlStore {
             let (owner_type, owner_id) = owner_parts(Owner::User(user));
             let mut rows = ErasedRows::default();
             delete_owner_data(&txn, owner_type, owner_id, me, &mut rows).await?;
+            drop_copied_sends(&txn, user.0, Some(peer), &mut rows).await?;
+            drop_withdrawals(&txn, owner_type, owner_id).await?;
             txn.commit().await.store()?;
             out.items += rows.items;
             out.blobs.extend(rows.blobs);
@@ -180,6 +182,8 @@ impl Forgetting for SqlStore {
                         continue;
                     }
                     let mut rows = ErasedRows::default();
+                    let (owner_type, owner_id) = owner_parts(vault.owner);
+                    drop_withdrawals(&txn, owner_type, owner_id).await?;
                     match delete_space(&txn, space.0, me, &mut rows).await {
                         Ok(()) => txn.commit().await.store()?,
                         Err(err) => {

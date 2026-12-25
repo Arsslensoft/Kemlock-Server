@@ -1117,16 +1117,28 @@ pub(crate) async fn erase_replica_vault(
 /// space. An account that stays for another vault keeps its row. No account is remembered as
 /// erased, so the vault can be copied here again. Nothing is deleted for the personal vault of an
 /// account that lives here, while a version is held that `has` doesn't cover, or while the vault's
-/// owner has a Send that was made here.
+/// owner has a Send that was made here. The vault's row is read again under the lock: a promotion
+/// since the caller read it stops this.
 pub(crate) async fn withdraw_replica_vault(
     txn: &DatabaseTransaction,
     me: ServerId,
     vault: Owner,
     home: ServerId,
+    epoch: u64,
     has: &VersionVector,
 ) -> Result<Withdrawal, StoreError> {
     lock_meta(txn).await?;
     let (owner_type, owner_id) = owner_parts(vault);
+    let unchanged = vault_federation::Entity::find_by_id((owner_type, owner_id))
+        .one(txn)
+        .await
+        .store()?
+        .is_some_and(|row| {
+            row.home == home.0 && u64::try_from(row.epoch).is_ok_and(|held| held == epoch)
+        });
+    if !unchanged {
+        return Ok(Withdrawal::Moved);
+    }
     let mut rows = ErasedRows::default();
     let mut accounts = 0;
     let account = match vault {
@@ -1164,8 +1176,12 @@ pub(crate) async fn withdraw_replica_vault(
                         .await
                         .store()?;
                 }
-                // Also a member of a space held here: the account stays for it.
-                _ => delete_owner_data(txn, owner_type, owner_id, me, &mut rows).await?,
+                // Also a member of a space held here: the account stays for it, without the
+                // Sends that came with this vault.
+                _ => {
+                    delete_owner_data(txn, owner_type, owner_id, me, &mut rows).await?;
+                    drop_copied_sends(txn, owner_id, None, &mut rows).await?;
+                }
             }
         }
         Owner::Space(space) => {
@@ -1220,12 +1236,68 @@ pub(crate) async fn withdraw_replica_vault(
             }
         }
     }
+    drop_withdrawals(txn, owner_type, owner_id).await?;
     forget_replica_extras(txn, owner_type, owner_id).await?;
     Ok(Withdrawal::Erased(VaultErased {
         items: rows.items,
         blobs: rows.blobs,
         accounts,
     }))
+}
+
+/// Drops what is queued for other servers about a vault that leaves this one though nobody
+/// deleted it here: those entries were withdrawals, and with its settings gone each would be
+/// sent as an erasure. Only for such a vault: the erasures of one deleted here must stay.
+pub(super) async fn drop_withdrawals(
+    txn: &DatabaseTransaction,
+    owner_type: i16,
+    owner_id: Uuid,
+) -> Result<(), StoreError> {
+    federation_erasures::Entity::delete_many()
+        .filter(federation_erasures::Column::OwnerType.eq(owner_type))
+        .filter(federation_erasures::Column::OwnerId.eq(owner_id))
+        .exec(txn)
+        .await
+        .store()?;
+    Ok(())
+}
+
+/// Deletes the Sends of `user` that were copied here, from `from` or from any server, so their
+/// links stop opening. A Send made here stays.
+pub(super) async fn drop_copied_sends(
+    txn: &DatabaseTransaction,
+    user: Uuid,
+    from: Option<ServerId>,
+    out: &mut ErasedRows,
+) -> Result<(), StoreError> {
+    let held = sends::Entity::find()
+        .filter(sends::Column::OwnerId.eq(user))
+        .all(txn)
+        .await
+        .store()?;
+    let mut blobs = Vec::new();
+    for send in held {
+        let copied = federation_replicated_sends::Entity::find_by_id(send.id)
+            .one(txn)
+            .await
+            .store()?
+            .is_some_and(|mark| from.is_none_or(|from| mark.from_server == from.0));
+        if !copied {
+            continue;
+        }
+        federation_replicated_sends::Entity::delete_by_id(send.id)
+            .exec(txn)
+            .await
+            .store()?;
+        sends::Entity::delete_by_id(send.id)
+            .exec(txn)
+            .await
+            .store()?;
+        blobs.extend(send.file_blob_id.map(BlobId::from_uuid));
+    }
+    queue_blobs(txn, &blobs).await?;
+    out.blobs.extend(blobs);
+    Ok(())
 }
 
 /// Whether `user` has a Send that was made on this server: one that no other server copied here.
@@ -1387,12 +1459,16 @@ impl SqlStore {
             erase_in(&txn, user, self.origin()).await
         };
         let checked = match checked {
-            // A person or an admin erased the account, not the removal of the peer it came from.
-            Ok(rows) if !matches!(when, When::StillOf(_)) => {
-                mark_account_erased(&txn, user.id.0, self.origin().0)
+            // The removal of the peer it came from: what was to be withdrawn is not to be erased.
+            Ok(rows) if matches!(when, When::StillOf(_)) => {
+                drop_withdrawals(&txn, i16::from(Owner::TYPE_USER), user.id.0)
                     .await
-                    .map(|_| rows)
+                    .map(|()| rows)
             }
+            // A person or an admin erased the account, not the removal of the peer it came from.
+            Ok(rows) => mark_account_erased(&txn, user.id.0, self.origin().0)
+                .await
+                .map(|_| rows),
             other => other,
         };
         match checked {

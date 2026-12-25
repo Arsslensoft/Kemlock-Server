@@ -654,11 +654,12 @@ pub trait VaultErasure: Send + Sync {
     /// so the vault can be copied here again. Nothing is deleted for the personal vault of an
     /// account that lives here, while a version is held that `has` (what `home` is known to hold)
     /// doesn't cover, or while a Send made here would go with it. One transaction, under the lock
-    /// that item writes take.
+    /// that item writes take, and only while `home` still is the vault's home at `epoch`.
     fn withdraw_vault(
         &self,
         _vault: Owner,
         _home: ServerId,
+        _epoch: u64,
         _has: &VersionVector,
     ) -> impl Future<Output = R<Withdrawal>> + Send {
         ready(Ok(Withdrawal::Erased(VaultErased::default())))
@@ -676,6 +677,8 @@ pub enum Withdrawal {
     Untaken,
     /// Kept: it holds Sends made here.
     Sends,
+    /// Kept: the vault has another home or epoch by now, or is no longer federated here.
+    Moved,
 }
 
 /// Named leases, so a job runs on one replica of the server at a time. A holder that lives

@@ -891,7 +891,8 @@ device can make the proof: such an account is left with the devices that are sig
 follows the new one for an account that began on it: the name, the wrapped root key and the keys (it
 drops its own password record when those changed, since that password no longer opens them) and the
 devices. It never takes an address, a role or a security stamp from the new home and never adds a
-device to an admin's account. A device the new home adds cannot sign in there by its key, not even
+device to an admin's account. A device the new home does not list is removed there, also one that
+signed in there again after the home moved and that the new home has not heard of. A device the new home adds cannot sign in there by its key, not even
 once that server is the home again: only a device that registered at that server itself, with the
 key it had there, can, and none while the account has a single sign-on link. A sign-in counts as
 such a registration only while the server speaks for the account (it is no copy, and the home of the
@@ -1154,8 +1155,9 @@ the vault and the peer and holds no name or email.
 A home that takes a server off a vault's list, or makes the vault Local, queues an entry for that
 server in the same write, in the same queue as erasures; naming the server again drops the entry.
 What tells the two apart is that the home still holds the vault's settings. The job then sends an
-`Offer` (type 9) that does not name the server, with the home's epoch and the replicas that are
-left, over the same authenticated session. No message or signed format is new, and the trust is that
+`Offer` (type 9) with the home's epoch and an empty list of replicas, over the same authenticated
+session: not being named is what says it, and a server that is left out has no business knowing which
+servers stay. No message or signed format is new, and the trust is that
 of `Erase`: the vault's home deletes the copy it asked the server to hold.
 
 The copy may be the only place a change is, when people went on saving there while the two could not
@@ -1171,7 +1173,9 @@ the home lacks, until the queue is resumed.
 The server acts only for the vault's home as it holds it, and only for its current epoch or a later
 one. It drops the offer of that peer, so an offer not yet accepted can't be accepted any more, and
 deletes an accepted copy as an unpairing does: a space whole, a personal vault with the copied
-account, and the copied accounts of that home that were only there for this vault. Nothing is
+account, and the copied accounts of that home that were only there for this vault. Sends copied
+with the vault go too, also when the account stays for a space. The vault's home and epoch are read
+again under the lock that deletes, so a promotion that got in between stops it. Nothing is
 remembered as erased, so the vault can be offered again. It answers `OfferStatus` with `declined`,
 which completes the entry. Anything else keeps the entry, to be sent again at each visit; a server
 of an older version refuses the offer, and is asked again after it is updated.
@@ -1179,8 +1183,15 @@ of an older version refuses the offer, and is asked again after it is updated.
 A server that calls itself the vault's home (its admin promoted it, perhaps while the two could not
 reach each other) deletes nothing and answers "this server is the vault's home now". Both consoles
 then say that two servers call themselves its home, until the pairing ends or one of them gives the
-vault up. A personal vault whose account lives on that server is never deleted either. These two
-notes are kept in memory: after a restart they are back after the next visit, within 5 minutes.
+vault up. A personal vault whose account lives on that server is never deleted either: that answer
+is final, and the entry is dropped. What the consoles say of kept copies is in memory: after a
+restart it is back after the next visit, within 5 minutes, and goes when the home copies the vault
+to the server again.
+
+An entry waits for a vault that still exists. When the vault leaves this server without having been
+deleted here (its home took the copy back, or the pairing with its home ended), the entries go with
+it: without the vault's settings they would be read as erasures. A restore from a backup drops them
+too, and logs how many.
 
 ## Pairing over HTTP
 

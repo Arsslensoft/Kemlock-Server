@@ -1504,9 +1504,18 @@ impl VaultErasure for MemoryStore {
     async fn withdraw_vault(
         &self,
         vault: Owner,
-        _home: ServerId,
+        home: ServerId,
+        epoch: u64,
         has: &VersionVector,
     ) -> Result<Withdrawal, StoreError> {
+        if !self
+            .lock()
+            .vaults
+            .get(&vault)
+            .is_some_and(|held| held.home == home && held.epoch == epoch)
+        {
+            return Ok(Withdrawal::Moved);
+        }
         if self.extras().local_accounts.contains(&vault) {
             return Ok(Withdrawal::OwnAccount);
         }
@@ -1524,7 +1533,22 @@ impl VaultErasure for MemoryStore {
             return Ok(Withdrawal::Sends);
         }
         let erased = self.erase_vault(vault).await?;
-        self.extras().offers.remove(&vault);
+        self.erasures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|e| e.vault != vault);
+        let mut extras = self.extras();
+        extras.offers.remove(&vault);
+        let copied: Vec<SendId> = extras
+            .sends
+            .values()
+            .filter(|s| Owner::User(s.owner) == vault)
+            .map(|s| s.id)
+            .collect();
+        for id in copied {
+            extras.sends.remove(&id);
+            extras.send_marks.remove(&id);
+        }
         Ok(Withdrawal::Erased(erased))
     }
 }
