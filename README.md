@@ -12,10 +12,6 @@
 </p>
 
 <p align="center">
-  <sub>Klavidor Server was called Kemlock Server until December 2026.</sub>
-</p>
-
-<p align="center">
   <a href="https://github.com/Arsslensoft/Klavidor-Server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Arsslensoft/Klavidor-Server/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/Arsslensoft/Klavidor-Server/actions/workflows/audit.yml"><img alt="Audit" src="https://github.com/Arsslensoft/Klavidor-Server/actions/workflows/audit.yml/badge.svg"></a>
   <a href="https://github.com/Arsslensoft/Klavidor-Server/actions/workflows/fuzz.yml"><img alt="Fuzz" src="https://github.com/Arsslensoft/Klavidor-Server/actions/workflows/fuzz.yml/badge.svg"></a>

@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Klavidor Server (Kemlock Server until December 2026) are listed here. The format follows
+All notable changes to Klavidor Server are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project will follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from its first release.
 
@@ -32,6 +32,7 @@ merged changes by their commit titles. This file keeps the summary that people r
   server knows the ids of the extension in the Chrome Web Store and on Firefox Add-ons.
   `KEMLOCK_BROWSER_EXTENSION_IDS` is only for an extension of another id: it replaces the list, and
   `none` empties it. Servers that set it keep what they set.
+- The Klavidor logo on dark backgrounds has plain light letters: the metallic ones were hard to read when small.
 - **There is no default push relay any more.** The old default, `push.kemlock.app`, was never
   registered. The Push card shows a relay only when you set `KEMLOCK_PUSH_RELAY_URL` to one of your
   own, and a server registered with the old default forgets that registration.
