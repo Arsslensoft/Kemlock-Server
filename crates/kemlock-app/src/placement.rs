@@ -74,20 +74,21 @@ pub struct Placement {
     pub apps: Vec<PlacementApp>,
 }
 
-/// The host of a server address such as `https://vps.example.net:8443/`: `vps.example.net`.
+/// The host of an address as people read it, lower case, without its scheme, path or user. A port
+/// other than the scheme's own stays: two servers may share a host.
 pub fn host_of(address: &str) -> String {
-    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let (scheme, rest) = address.split_once("://").unwrap_or(("https", address));
     let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
     let authority = authority.rsplit('@').next().unwrap_or(authority);
-    let host = if let Some(stripped) = authority.strip_prefix('[') {
-        // An IPv6 literal keeps its brackets.
-        stripped
-            .split_once(']')
-            .map_or(authority.to_owned(), |(h, _)| format!("[{h}]"))
+    let usual = if scheme.eq_ignore_ascii_case("http") {
+        ":80"
     } else {
-        authority.split(':').next().unwrap_or(authority).to_owned()
+        ":443"
     };
-    host.to_ascii_lowercase()
+    authority
+        .strip_suffix(usual)
+        .unwrap_or(authority)
+        .to_ascii_lowercase()
 }
 
 /// Two addresses name the same server: same scheme-less authority, ignoring case and a trailing
@@ -210,14 +211,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn host_of_drops_scheme_port_path_and_userinfo() {
+    fn host_of_drops_scheme_path_userinfo_and_the_usual_port() {
         assert_eq!(
             host_of("https://VPS.example.net:8443/x?y"),
-            "vps.example.net"
+            "vps.example.net:8443"
         );
+        assert_eq!(host_of("https://vps.example.net:443"), "vps.example.net");
+        assert_eq!(host_of("http://home.lan:80/"), "home.lan");
+        assert_eq!(host_of("http://localhost:443"), "localhost:443");
         assert_eq!(host_of("http://u:p@home.lan"), "home.lan");
         assert_eq!(host_of("vault.example.org"), "vault.example.org");
-        assert_eq!(host_of("https://[::1]:8080/"), "[::1]");
+        assert_eq!(host_of("https://[::1]:8080/"), "[::1]:8080");
+        assert_eq!(host_of("https://[::1]/"), "[::1]");
     }
 
     #[test]

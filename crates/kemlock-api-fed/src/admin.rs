@@ -21,6 +21,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use kemlock_app::b64url;
 use kemlock_app::federation_view::BoxFut;
+use kemlock_app::placement::host_of;
 use kemlock_domain::{Owner, ServerId, UserId};
 use kemlock_federation::consent::OfferTerms;
 use kemlock_federation::extra::{Acknowledgement, StoredOffer};
@@ -897,20 +898,6 @@ fn waiting_note(waiting: &kemlock_federation::Waiting) -> Option<String> {
         Some("counted against the last pull from each server".to_owned())
     } else {
         None
-    }
-}
-
-/// The host of an address: `https://vault.example.co:443/x` is `vault.example.co`.
-fn host_of(address: &str) -> String {
-    let bare = address
-        .split_once("://")
-        .map_or(address, |(_, rest)| rest)
-        .split('/')
-        .next()
-        .unwrap_or_default();
-    match bare.rsplit_once(':') {
-        Some((host, port)) if port.chars().all(|c| c.is_ascii_digit()) => host.to_owned(),
-        _ => bare.to_owned(),
     }
 }
 
