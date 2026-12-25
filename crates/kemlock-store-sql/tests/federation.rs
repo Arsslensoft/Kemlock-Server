@@ -6,14 +6,16 @@ mod common;
 
 use common::{draft, memory, put, user_owner};
 use kemlock_app::ports::StoreError;
-use kemlock_domain::{ChangeId, Hlc, ItemId, Owner, Revision, ServerId, VersionVector};
+use kemlock_app::spaces::{EarlierPromotion, SpaceChainRepo};
+use kemlock_domain::{ChangeId, Hlc, ItemId, Owner, Revision, ServerId, SpaceId, VersionVector};
 use kemlock_federation::change::ChangeRecord;
-use kemlock_federation::home::{HomeRecord, VaultFederation};
+use kemlock_federation::home::{HomeRecord, PromotionRecord, VaultFederation};
 use kemlock_federation::ports::{
     ApplyOutcome, HomeStatus, LogSwitches, Peer, PeerRepo, PeerState, ReplicaStore,
     StoredHomeRecord, VaultRepo,
 };
 use kemlock_federation::relay::{LearnedKey, OriginKeys};
+use kemlock_federation::signed::Signed;
 use kemlock_federation::wire::ChangeKey;
 use kemlock_store_sql::SqlStore;
 use time::Duration;
@@ -1216,4 +1218,58 @@ async fn settings_are_written_only_over_the_ones_that_were_read() {
     late.held_demotion = vec![vec![1, 2, 3]];
     assert_eq!(store.replace_vault(Some(&read), &late).await, Ok(false));
     assert_eq!(store.get_vault(vault).await, Ok(Some(promoted)));
+}
+
+/// What a space's chain that missed promotions is checked against: the current one, and each
+/// earlier one with the epoch it made and its new home.
+#[tokio::test]
+async fn a_moved_spaces_gate_lists_the_promotions_it_kept() {
+    let store = memory().await;
+    let space = SpaceId::random();
+    let vault = Owner::Space(space);
+    let me = ReplicaStore::server_id(&store);
+    let other = peer(1).id;
+    let envelope = |epoch: u64, new_home: ServerId, previous_home: ServerId| {
+        let record = PromotionRecord {
+            vault,
+            epoch,
+            new_home,
+            previous_home,
+            issued_at: 1_800_000_000,
+            replicas: vec![previous_home],
+        };
+        Signed {
+            body: record.to_body(),
+            // The gate reads records this server checked when it applied them.
+            signature: vec![0; kemlock_crypto::sig1::SIGNATURE_LEN],
+        }
+        .encode()
+    };
+    let (there, back) = (envelope(2, other, me), envelope(3, me, other));
+    let mut settings = VaultFederation::federated(vault, me, vec![other]);
+    store.put_vault(&settings).await.expect("put");
+    for (epoch, home, replica, promotion) in [(2, other, me, &there), (3, me, other, &back)] {
+        settings.epoch = epoch;
+        settings.home = home;
+        settings.replicas = vec![replica];
+        settings.promotion = Some(promotion.clone());
+        store.put_vault(&settings).await.expect("put");
+    }
+
+    let gate = store
+        .chain_home_gate(space)
+        .await
+        .expect("read")
+        .expect("federated");
+    assert!(gate.is_home);
+    assert_eq!(gate.epoch, 3);
+    assert_eq!(gate.promotion, Some(kemlock_crypto::hash::sha256(&back)));
+    assert_eq!(
+        gate.earlier,
+        vec![EarlierPromotion {
+            epoch: 2,
+            home: *other.as_bytes(),
+            promotion: kemlock_crypto::hash::sha256(&there),
+        }]
+    );
 }

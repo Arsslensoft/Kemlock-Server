@@ -71,7 +71,17 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
                     .map_err(|e| Problem::from(AppError::from(e)))?;
                 // A vault that isn't federated here is left out, not reported as missing.
                 if let Some(servers) = known {
-                    vaults.push(VaultServersDto::from_view(&servers));
+                    let mut listed = VaultServersDto::from_view(&servers);
+                    if matches!(owner, Owner::Space(_)) {
+                        listed.earlier_promotions = view
+                            .earlier_promotions(owner)
+                            .await
+                            .map_err(|e| Problem::from(AppError::from(e)))?
+                            .iter()
+                            .map(|envelope| kemlock_app::b64url::encode(envelope))
+                            .collect();
+                    }
+                    vaults.push(listed);
                 }
             }
         }

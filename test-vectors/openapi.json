@@ -7295,6 +7295,13 @@
       "VaultServersDto": {
         "description": "A federated vault's servers in failover order.",
         "properties": {
+          "earlierPromotions": {
+            "description": "For a space that moved more than once: the records before `promotion`, oldest first,\nwhich its chain's `fence`s name. Left out when there are none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "epoch": {
             "description": "The vault's home epoch, from 1.",
             "format": "int64",

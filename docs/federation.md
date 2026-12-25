@@ -539,6 +539,11 @@ keeps exactly the servers the peer knows. Two replicas that promote themselves a
 record for the next epoch; the first one a peer takes wins and the other fails the previous-home
 check, which is why an admin does it, with a step-up token.
 
+**A space's chain follows with a `fence`.** The new home takes no record of a space's signed chain
+until an Owner's client confirms the move with a `fence` naming this record (docs/crypto.md,
+"`fence`"), one for each epoch the chain is behind. `/config` gives a device the current record as
+`promotion` and, for a space, the records before it as `earlierPromotions`, oldest first.
+
 **Promoting because the old home was broken into.** A promotion moves the vault, not the accounts:
 the old home stays paired, stays a replica, and stays the server that speaks for the accounts that
 began there, so it can still change their keys and devices on the servers that hold copies, through

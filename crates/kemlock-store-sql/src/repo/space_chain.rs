@@ -15,16 +15,16 @@ use crate::tables::settings;
 use crate::tables::space_chain::{held, names, pending, records, seals};
 use kemlock_app::ports::StoreError;
 use kemlock_app::spaces::{
-    AppendOutcome, ChainAppend, ChainHead, ChainUsage, ExternalChangeMode, ExternalSource,
-    HomeGate, PendingChange, PendingExternal, SpaceChainRepo, StoredRecord, StoredSeal,
-    pending_from_changes, replay_records,
+    AppendOutcome, ChainAppend, ChainHead, ChainUsage, EarlierPromotion, ExternalChangeMode,
+    ExternalSource, HomeGate, PendingChange, PendingExternal, SpaceChainRepo, StoredRecord,
+    StoredSeal, pending_from_changes, replay_records,
 };
 use kemlock_crypto::space_chain::State;
 use kemlock_crypto::space_chain::{self as sc, KeyRef};
 use kemlock_domain::spaces::{CollectionId, CollectionPermission, CustomPermissions, SpaceRole};
 use kemlock_domain::{ItemDraft, ItemId, Owner, SpaceId, UserId};
 use kemlock_federation::chain::{ChainWire, WireName, WireSeal};
-use kemlock_federation::home::Policy;
+use kemlock_federation::home::{Policy, peek_promotion};
 use kemlock_federation::ports::{ReplicaStore, VaultRepo};
 use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::{Alias, Expr, Query, SelectStatement};
@@ -445,11 +445,22 @@ impl SpaceChainRepo for SqlStore {
             return Ok(None);
         }
         let me = ReplicaStore::server_id(self);
+        let mut earlier = Vec::new();
+        for envelope in VaultRepo::earlier_promotions(self, Owner::Space(space)).await? {
+            // Its signature was checked when it was applied.
+            let record = peek_promotion(&envelope).map_err(|_| bad("earlier promotion"))?;
+            earlier.push(EarlierPromotion {
+                epoch: u32::try_from(record.epoch).map_err(|_| bad("promotion epoch"))?,
+                home: *record.new_home.as_bytes(),
+                promotion: kemlock_crypto::hash::sha256(&envelope),
+            });
+        }
         Ok(Some(HomeGate {
             is_home: vault.home == me,
             epoch: u32::try_from(vault.epoch).unwrap_or(u32::MAX),
             server: *me.as_bytes(),
             promotion: vault.promotion.as_deref().map(kemlock_crypto::hash::sha256),
+            earlier,
         }))
     }
 

@@ -79,6 +79,10 @@ pub struct VaultServersDto {
     pub servers: Vec<ServerEntryDto>,
     /// The signed promotion record that made this epoch, base64url; `null` at epoch 1.
     pub promotion: Option<String>,
+    /// For a space that moved more than once: the records before `promotion`, oldest first,
+    /// which its chain's `fence`s name. Left out when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub earlier_promotions: Vec<String>,
 }
 
 impl VaultServersDto {
@@ -97,6 +101,7 @@ impl VaultServersDto {
                 })
                 .collect(),
             promotion: servers.promotion.as_deref().map(b64url::encode),
+            earlier_promotions: Vec::new(),
         }
     }
 }

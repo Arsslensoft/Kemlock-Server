@@ -541,6 +541,10 @@ impl FederationView for View {
         Box::pin(async move { Ok(self.runner.not_accepted(vault)) })
     }
 
+    fn earlier_promotions(&self, vault: Owner) -> BoxFut<'_, Result<Vec<Vec<u8>>, StoreError>> {
+        Box::pin(async move { VaultRepo::earlier_promotions(self.replica.store(), vault).await })
+    }
+
     fn siblings(&self, owner: Owner) -> BoxFut<'_, Result<Vec<SiblingSet>, StoreError>> {
         Box::pin(async move {
             let store = self.replica.store();

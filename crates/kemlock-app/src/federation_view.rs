@@ -269,6 +269,13 @@ pub trait FederationView: Send + Sync {
     ) -> BoxFut<'_, Result<CancelOutcome, StoreError>> {
         Box::pin(async { Ok(CancelOutcome::Unknown) })
     }
+
+    /// The signed promotion records of `vault` before the one it holds now, oldest first, as far
+    /// as this server kept them: what a space's chain that missed one names in its `fence`
+    /// (docs/crypto.md, "`fence`").
+    fn earlier_promotions(&self, _vault: Owner) -> BoxFut<'_, Result<Vec<Vec<u8>>, StoreError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// The view as the API holds it, in a request extension.

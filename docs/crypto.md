@@ -2386,6 +2386,21 @@ State: the recovery key is `key`, or none.
 
 State: the epoch rises by one, and the home is `home` with this promotion hash.
 
+**Making one.** An Owner's client learns of a move from `GET /kem/v1/config?vault=space:<id>` at the
+home: the federation epoch there is above the chain's. It signs one `fence` for each epoch between
+the two, oldest first, each naming that epoch's promotion record and the server the record made the
+home. The current record is `promotion`; a space that moved more than once lists the records before
+it, oldest first, as `earlierPromotions` (left out when there are none; a server keeps the last 8).
+Before it signs, the client checks each record itself: the envelope is deterministic CBOR, its
+signature verifies under `"federation-promotion"` with the identity key of the server it names as the
+new home (the `servers` of the same answer), its vault is the space's (`0x02` then the id), its
+epoch is the chain's plus one, and the last record's new home is the server it is signing at. A
+record that fails any of these is not signed for. A missing record leaves the space as it is: its
+items still work, and nothing about its members, rights or keys can change.
+
+The identity keys come from the same server as the record. A client that pinned a server's key
+earlier checks the record with the pinned one.
+
 ### Epochs
 
 A record's `epoch` equals the state's epoch, or the state's epoch plus one. It is the epoch plus one
@@ -2810,9 +2825,11 @@ The server refuses a record unless all of these hold:
 - A3. `seq` and `prev` follow the current head. The append is atomic against the head: of two racing
   appends one wins and the other gets `409`.
 - A4. `epoch` is the chain's current epoch, or that plus one for a `fence`. The home accepts records
-  only while it is the home of the space's current federation epoch. After a promotion it accepts only
-  a `fence` whose epoch is the promotion's, whose `home` is itself and whose `promotion` is the hash
-  of that promotion record, and then records of that epoch.
+  only while it is the home of the space's current federation epoch. A chain whose epoch is below that
+  one takes only the `fence` for its own epoch plus one, whose `promotion` is the hash of the
+  promotion record of that epoch and whose `home` is that record's new home (for the current epoch,
+  the server itself). When the chain reaches the federation epoch, the home takes records of it. A
+  space that moved twice with no `fence` between therefore takes two, in order.
 - A5. `by` is the authenticated account, for every record of the request.
 - A6. `at` is within 10 minutes of the server's clock. Clients don't check it.
 - A7. The record passes every rule of its kind, "Removal and replacement", "Limits" and

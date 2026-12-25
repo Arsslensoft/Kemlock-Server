@@ -27,6 +27,8 @@ use time::OffsetDateTime;
 struct FakeView {
     unaccepted: Mutex<Vec<ServerId>>,
     vaults: HashMap<Owner, VaultServers>,
+    /// The promotion records before the current one, per vault.
+    earlier: HashMap<Owner, Vec<Vec<u8>>>,
     /// Vaults added once an account exists, whose id the test learns at sign-in.
     late_vaults: Mutex<HashMap<Owner, VaultServers>>,
     siblings: Mutex<HashMap<Owner, Vec<SiblingSet>>>,
@@ -52,6 +54,10 @@ struct FakeView {
 }
 
 impl FederationView for FakeView {
+    fn earlier_promotions(&self, vault: Owner) -> BoxFut<'_, Result<Vec<Vec<u8>>, StoreError>> {
+        Box::pin(async move { Ok(self.earlier.get(&vault).cloned().unwrap_or_default()) })
+    }
+
     fn vault_servers(&self, vault: Owner) -> BoxFut<'_, Result<Option<VaultServers>, StoreError>> {
         Box::pin(async move {
             let late = self.late_vaults.lock().expect("lock").get(&vault).cloned();
@@ -248,6 +254,36 @@ async fn an_epoch_one_vault_has_no_promotion_record() {
         .await
         .json();
     assert!(json["vaults"][0]["promotion"].is_null());
+}
+
+#[tokio::test]
+async fn config_lists_the_earlier_promotions_of_a_space_only() {
+    let space = Owner::Space(kemlock_domain::SpaceId::random());
+    let user = Owner::User(UserId::random());
+    let once = Owner::Space(kemlock_domain::SpaceId::random());
+    let mut view = FakeView::default();
+    for vault in [space, user] {
+        view.vaults
+            .insert(vault, servers_of(vault, 3, Some(vec![7; 12])));
+        view.earlier.insert(vault, vec![vec![6; 12]]);
+    }
+    view.vaults
+        .insert(once, servers_of(once, 2, Some(vec![7; 12])));
+    let (_app, client) = with_view(Arc::new(view));
+
+    let json = client
+        .get(&format!(
+            "/kem/v1/config?vault={space}&vault={user}&vault={once}"
+        ))
+        .await
+        .json();
+    assert_eq!(
+        json["vaults"][0]["earlierPromotions"],
+        json!([b64url::encode(&[6; 12])])
+    );
+    for listed in [&json["vaults"][1], &json["vaults"][2]] {
+        assert!(listed.get("earlierPromotions").is_none(), "{listed}");
+    }
 }
 
 #[tokio::test]
