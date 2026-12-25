@@ -179,6 +179,10 @@ pub trait VaultRepo: Send + Sync {
     /// [`put_vault`](Self::put_vault) only while the stored row is still `expected` (`None`: there
     /// is none), so that a change made between the read and the write isn't undone. False when
     /// it had changed and nothing was written. A store does both in one transaction.
+    ///
+    /// At the vault's home, the same write queues an erasure for each replica `next` leaves out
+    /// ([`ErasureOutbox`](crate::extra::ErasureOutbox)), so the server is told, and drops what
+    /// was queued for one `next` names.
     fn replace_vault(
         &self,
         expected: Option<&VaultFederation>,

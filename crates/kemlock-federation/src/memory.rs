@@ -581,6 +581,39 @@ impl VaultRepo for MemoryStore {
         Ok(())
     }
 
+    async fn replace_vault(
+        &self,
+        expected: Option<&VaultFederation>,
+        next: &VaultFederation,
+    ) -> Result<bool, StoreError> {
+        let held = self.get_vault(next.owner).await?;
+        if held.as_ref() != expected {
+            return Ok(false);
+        }
+        self.put_vault(next).await?;
+        let me = self.lock().server;
+        if next.home == me
+            && let Some(held) = held.filter(|held| held.home == me)
+        {
+            let mut erasures = self.erasures.lock().unwrap_or_else(PoisonError::into_inner);
+            erasures.retain(|e| !(e.vault == next.owner && next.replicas.contains(&e.peer)));
+            for peer in held.replicas {
+                if !next.replicas.contains(&peer)
+                    && !erasures
+                        .iter()
+                        .any(|e| e.peer == peer && e.vault == next.owner)
+                {
+                    erasures.push(PendingErasure {
+                        peer,
+                        vault: next.owner,
+                        queued_at: crate::session::unix_now(),
+                    });
+                }
+            }
+        }
+        Ok(true)
+    }
+
     async fn earlier_promotions(&self, owner: Owner) -> Result<Vec<Vec<u8>>, StoreError> {
         Ok(self
             .lock()
@@ -1017,6 +1050,11 @@ impl crate::extra::FedAdminRepo for MemoryStore {
         Ok(self.extras().offers.values().cloned().collect())
     }
 
+    async fn delete_offer(&self, vault: Owner) -> Result<(), StoreError> {
+        self.extras().offers.remove(&vault);
+        Ok(())
+    }
+
     async fn owns_vault(&self, vault: Owner) -> Result<bool, StoreError> {
         Ok(!self.extras().unowned.contains(&vault))
     }
@@ -1414,6 +1452,10 @@ impl ErasureOutbox for MemoryStore {
             .retain(|e| !(e.peer == peer && e.vault == vault));
         Ok(())
     }
+
+    async fn drop_erasure(&self, peer: ServerId, vault: Owner) -> Result<(), StoreError> {
+        self.complete_erasure(peer, vault).await
+    }
 }
 
 impl VaultErasure for MemoryStore {
@@ -1457,6 +1499,16 @@ impl VaultErasure for MemoryStore {
             items: ids.len() as u64,
             ..VaultErased::default()
         })
+    }
+
+    async fn withdraw_vault(
+        &self,
+        vault: Owner,
+        _home: ServerId,
+    ) -> Result<VaultErased, StoreError> {
+        let erased = self.erase_vault(vault).await?;
+        self.extras().offers.remove(&vault);
+        Ok(erased)
     }
 }
 

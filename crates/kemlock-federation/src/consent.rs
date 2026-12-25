@@ -169,6 +169,11 @@ impl<S: FedStore> Replica<S> {
         if peer != home {
             return Err(FedError::Refused("only a vault's home offers it"));
         }
+        // A home that names its vault's servers and leaves this one out stopped copying here.
+        if epoch != 0 && !replicas.contains(&me) && !replicas.contains(&home) {
+            self.receive_withdrawal(peer, vault, epoch).await?;
+            return Ok(OfferState::Declined);
+        }
         if epoch == 0 || !replicas.contains(&me) || replicas.contains(&home) {
             return Err(FedError::Refused(
                 "the offer does not name this server as a replica",

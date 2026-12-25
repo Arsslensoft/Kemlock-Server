@@ -191,6 +191,11 @@ export function FederationView({
   const waits = (peer: Peer) => peer.state === 'offline' && toAllow.some((change) => change.peerId === peer.serverId);
   const offline = peers.filter((p) => p.state === 'offline' && !waits(p));
   const promoted = vaults.find((v) => v.id === promoting);
+  // A server that was told to delete its copy and kept it, and one that stopped copying here
+  // while this server kept the vault: both are for the admin to settle.
+  const keptBy = vaults.flatMap((vault) => (vault.withdrawing ?? []).flatMap((w) => (w.kept ? [{ vault, peerId: w.peerId, kept: w.kept }] : [])));
+  const stopped = vaults.flatMap((vault) => (vault.stoppedBy ?? []).map((peerId) => ({ vault, peerId })));
+  const KEPT = { home: 'home', 'own-account': 'account', other: 'other' } as const;
 
   return (
     <>
@@ -235,6 +240,24 @@ export function FederationView({
               })}
             </b>{' '}
             {t('admin.fed.offlineBody', { name: peer.name })}
+          </p>
+        </div>
+      ))}
+
+      {keptBy.map(({ vault, peerId, kept }) => (
+        <div className={kept === 'home' ? 'adm-banner bad' : 'adm-banner'} role={kept === 'home' ? 'alert' : 'status'} key={`${vault.id} ${peerId}`}>
+          <p>
+            <b>{t(`admin.fed.withdraw.${KEPT[kept]}`, { peer: nameOf(peerId), vault: vaultName(vault.id) })}</b>{' '}
+            {t(`admin.fed.withdraw.${KEPT[kept]}Body`, { peer: nameOf(peerId) })}
+          </p>
+        </div>
+      ))}
+
+      {stopped.map(({ vault, peerId }) => (
+        <div className="adm-banner bad" role="alert" key={`${vault.id} ${peerId}`}>
+          <p>
+            <b>{t('admin.fed.stopped.title', { peer: nameOf(peerId), vault: vaultName(vault.id) })}</b>{' '}
+            {t(vault.homeId === self.serverId ? 'admin.fed.stopped.home' : 'admin.fed.stopped.account', { peer: nameOf(peerId) })}
           </p>
         </div>
       ))}
@@ -488,6 +511,13 @@ export function FederationView({
                               {index + 1} {nameOf(id)}
                             </span>
                           ))}
+                      {(vault.withdrawing ?? [])
+                        .filter((w) => !w.kept)
+                        .map((w) => (
+                          <div className="adm-cell-sub" key={w.peerId}>
+                            {t('admin.fed.withdraw.waiting', { peer: nameOf(w.peerId) })}
+                          </div>
+                        ))}
                     </td>
                     <td className="mono">{vault.sizeBytes === null ? '—' : bytes(vault.sizeBytes)}</td>
                     <td>

@@ -14,10 +14,17 @@
 //!   erasure (a lost acknowledgement) is harmless.
 //!
 //! Both sides log it (`tracing`, at info), and the store records an event on each server.
+//!
+//! **A home that stops copying** a vault to a server queues the same entry, in the write that takes
+//! the server off the vault's list. What tells the two apart is that the home still holds the
+//! vault's settings. The server is then sent an [`Request::Offer`] that doesn't name it, over the
+//! same authenticated session, and deletes its copy as an unpairing would
+//! ([`Replica::receive_withdrawal`]). Nothing on the wire is new.
 
 use crate::error::{FedError, Result};
-use crate::extra::PendingErasure;
+use crate::extra::{PendingErasure, VaultErased};
 use crate::message::{OfferState, Request, Response};
+use crate::notes::Kept;
 use crate::ports::PeerState;
 use crate::replicate::{Channel, FedStore, Replica};
 use kemlock_domain::{Owner, ServerId};
@@ -28,6 +35,20 @@ use kemlock_app::ports::StoreError;
 /// peer, whoever it has become, can have a local account's vault erased. It is final: the home
 /// stops asking, as it would after an acknowledgement, and logs it.
 pub const ERASE_LOCAL_ACCOUNT: &str = "this server holds that vault's account itself";
+
+/// What a server that calls itself a vault's home answers a former home that asks it to remove
+/// its copy. The asker reads it back, so both say the same words.
+pub const HOME_IS_HERE: &str = "this server is the vault's home now";
+
+/// What a queued entry asks of a peer.
+enum Owed {
+    /// The vault is gone here: delete it.
+    Erase,
+    /// The vault is held here and the peer is not one of its servers any more.
+    Withdraw { epoch: u64, replicas: Vec<ServerId> },
+    /// Nothing: the peer is one of its servers again.
+    Nothing,
+}
 
 impl<S: FedStore> Replica<S> {
     /// Handles an erasure `peer` asks for. The peer must be paired and the vault's home (by the
@@ -69,19 +90,7 @@ impl<S: FedStore> Replica<S> {
             Err(StoreError::Duplicate) => return Err(FedError::Refused(ERASE_LOCAL_ACCOUNT)),
             Err(e) => return Err(e.into()),
         };
-        let mut files_failed = 0usize;
-        if let Some(files) = &self.files {
-            for blob in &erased.blobs {
-                // A file another row holds (a Send's) is not this vault's to delete.
-                if self.blob_in_use(*blob).await? {
-                    continue;
-                }
-                if let Err(e) = files.delete(*blob).await {
-                    files_failed += 1;
-                    tracing::warn!(error = %e, "couldn't delete a file of an erased vault");
-                }
-            }
-        }
+        let files_failed = self.delete_erased_files(&erased).await?;
         tracing::info!(
             %peer,
             ?vault,
@@ -94,9 +103,113 @@ impl<S: FedStore> Replica<S> {
         Ok(())
     }
 
+    /// Deletes the files whose rows an erasure removed. Returns how many could not be deleted.
+    async fn delete_erased_files(&self, erased: &VaultErased) -> Result<usize> {
+        let mut failed = 0usize;
+        if let Some(files) = &self.files {
+            for blob in &erased.blobs {
+                // A file another row holds (a Send's) is not this vault's to delete.
+                if self.blob_in_use(*blob).await? {
+                    continue;
+                }
+                if let Err(e) = files.delete(*blob).await {
+                    failed += 1;
+                    tracing::warn!(error = %e, "couldn't delete a file of an erased vault");
+                }
+            }
+        }
+        Ok(failed)
+    }
+
+    /// `peer`, the home of `vault` as far as it knows, stopped copying it to this server: the
+    /// copy is deleted as an unpairing would delete it, and an offer of it can't be accepted any
+    /// more. Refused, with nothing deleted, when this server calls itself the vault's home or
+    /// the vault's account lives here: the console then says so.
+    pub(crate) async fn receive_withdrawal(
+        &self,
+        peer: ServerId,
+        vault: Owner,
+        epoch: u64,
+    ) -> Result<()> {
+        if self
+            .store
+            .offer(vault)
+            .await?
+            .is_some_and(|o| o.home == peer)
+        {
+            self.store.delete_offer(vault).await?;
+        }
+        let Some(held) = self.store.get_vault(vault).await? else {
+            return Ok(());
+        };
+        let me = self.server_id();
+        if held.home != peer {
+            // Told apart from "not held here" only for a server that was this vault's home: to
+            // any other the answer is the same, so it can't ask which vaults live here.
+            if held.home == me && held.home_history.iter().any(|(_, home)| *home == peer) {
+                self.notes().stopped.insert((peer, vault));
+                return Err(FedError::Refused(HOME_IS_HERE));
+            }
+            return Ok(());
+        }
+        if epoch < held.epoch {
+            return Err(FedError::Refused("the vault has had another home since"));
+        }
+        let erased = match self.store.withdraw_vault(vault, peer).await {
+            Ok(erased) => erased,
+            Err(StoreError::Duplicate) => {
+                self.notes().stopped.insert((peer, vault));
+                return Err(FedError::Refused(ERASE_LOCAL_ACCOUNT));
+            }
+            Err(e) => return Err(e.into()),
+        };
+        self.notes().stopped.remove(&(peer, vault));
+        let files_failed = self.delete_erased_files(&erased).await?;
+        tracing::info!(
+            %peer,
+            ?vault,
+            items = erased.items,
+            files = erased.blobs.len(),
+            files_failed,
+            accounts = erased.accounts,
+            "deleted a copy its home stopped keeping here"
+        );
+        Ok(())
+    }
+
+    /// What a queued entry for `peer` about `vault` asks of it now.
+    async fn owed(&self, peer: ServerId, vault: Owner) -> Result<Owed> {
+        let Some(settings) = self.store.get_vault(vault).await? else {
+            return Ok(Owed::Erase);
+        };
+        if settings.holds(peer) {
+            return Ok(Owed::Nothing);
+        }
+        let me = self.server_id();
+        Ok(if settings.home == me {
+            Owed::Withdraw {
+                epoch: settings.epoch,
+                replicas: settings.replicas,
+            }
+        } else {
+            // Another server is the home by now: said as of the last epoch this one was.
+            settings
+                .home_history
+                .iter()
+                .filter(|(_, home)| *home == me)
+                .map(|(epoch, _)| *epoch)
+                .max()
+                .map_or(Owed::Nothing, |epoch| Owed::Withdraw {
+                    epoch,
+                    replicas: Vec::new(),
+                })
+        })
+    }
+
     /// Tells `peer`, over `channel`, about each vault this server erased that the peer holds a
-    /// copy of. An erasure the peer acknowledges is completed; one it refuses or can't take stays
-    /// queued for the next session. Returns how many were acknowledged.
+    /// copy of, and each one it stopped copying there. An entry the peer acknowledges is
+    /// completed; one it refuses or can't take stays queued for the next session. Returns how
+    /// many were acknowledged.
     pub async fn forward_erasures<C: Channel>(
         &self,
         channel: &mut C,
@@ -107,11 +220,45 @@ impl<S: FedStore> Replica<S> {
             vault, queued_at, ..
         } in self.store.pending_erasures(peer).await?
         {
-            match channel.call(&Request::Erase { vault }).await? {
-                Response::Ack => {
+            let (request, withdrawal) = match self.owed(peer, vault).await? {
+                Owed::Erase => (Request::Erase { vault }, false),
+                Owed::Withdraw { epoch, replicas } => (
+                    Request::Offer {
+                        vault,
+                        home: self.server_id(),
+                        epoch,
+                        replicas,
+                    },
+                    true,
+                ),
+                Owed::Nothing => {
+                    self.store.drop_erasure(peer, vault).await?;
+                    continue;
+                }
+            };
+            match channel.call(&request).await? {
+                Response::Ack if !withdrawal => {
                     self.store.complete_erasure(peer, vault).await?;
                     acknowledged += 1;
                     tracing::info!(%peer, ?vault, queued_at, "a peer erased its copy of a vault");
+                }
+                Response::OfferStatus {
+                    vault: answered,
+                    state: OfferState::Declined,
+                } if withdrawal && answered == vault => {
+                    self.store.complete_erasure(peer, vault).await?;
+                    self.notes().kept.remove(&(peer, vault));
+                    acknowledged += 1;
+                    tracing::info!(%peer, ?vault, queued_at, "a peer removed a vault no longer copied to it");
+                }
+                Response::Error { detail, .. } if withdrawal => {
+                    let kept = match detail.as_str() {
+                        HOME_IS_HERE => Kept::Home,
+                        ERASE_LOCAL_ACCOUNT => Kept::OwnAccount,
+                        _ => Kept::Other,
+                    };
+                    self.notes().kept.insert((peer, vault), kept);
+                    tracing::warn!(%peer, ?vault, %detail, "a peer kept a vault no longer copied to it");
                 }
                 Response::Error { detail, .. } if detail == ERASE_LOCAL_ACCOUNT => {
                     // Final: the peer will never erase it, so asking again every visit is no use.
@@ -131,12 +278,13 @@ impl<S: FedStore> Replica<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extra::ErasureOutbox;
+    use crate::extra::{ErasureOutbox, FedAdminRepo as _};
+    use crate::home::{Policy, VaultFederation};
     use crate::memory::MemoryStore;
     use crate::ports::VaultRepo;
     use crate::suite::Suite;
     use crate::testing::identity;
-    use kemlock_domain::UserId;
+    use kemlock_domain::{ItemId, UserId};
     use std::sync::Arc;
 
     const NOW: u64 = 1_800_000_000;
@@ -202,10 +350,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_offer_is_no_ground_for_an_erasure_but_an_accepted_vault_is() {
-        use crate::extra::{FedAdminRepo as _, StoredOffer};
+        use crate::extra::StoredOffer;
         use crate::ports::ReplicaStore as _;
         use crate::testing::draft;
-        use kemlock_domain::ItemId;
         let ia = identity(1, NOW, &Suite::IMPLEMENTED);
         let ib = identity(2, NOW, &Suite::IMPLEMENTED);
         let (a_id, b_id) = (ia.server, ib.server);
@@ -245,5 +392,208 @@ mod tests {
         assert_eq!(b.store.leaves(vault).await.expect("leaves").len(), 1);
         b.receive_erasure(a_id, vault).await.expect("erased");
         assert!(b.store.leaves(vault).await.expect("leaves").is_empty());
+    }
+
+    /// A home `a` and a replica `b` that accepted `vault`, with `a` holding it as federated to `b`.
+    async fn copied() -> (Replica<MemoryStore>, Replica<MemoryStore>, Owner) {
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let (a_id, b_id) = (ia.server, ib.server);
+        let a = Replica::new(MemoryStore::new(a_id), Arc::new(ia.clone()));
+        let b = Replica::new(MemoryStore::new(b_id), Arc::new(ib.clone()));
+        a.pin_peer(&ib.descriptor, NOW).await.expect("pin");
+        b.pin_peer(&ia.descriptor, NOW).await.expect("pin");
+        let vault = Owner::User(UserId::random());
+        a.store
+            .put_vault(&VaultFederation::federated(vault, a_id, vec![b_id]))
+            .await
+            .expect("settings");
+        b.accept_vault(vault, a_id, vec![b_id])
+            .await
+            .expect("accept");
+        (a, b, vault)
+    }
+
+    /// `a` stops copying `vault`: the change an admin makes.
+    async fn stop_copying(a: &Replica<MemoryStore>, vault: Owner) {
+        let held = a.store.get_vault(vault).await.expect("get").expect("held");
+        let mut next = held.clone();
+        next.replicas.clear();
+        next.policy = Policy::Local;
+        assert!(
+            a.store
+                .replace_vault(Some(&held), &next)
+                .await
+                .expect("saved")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_server_left_out_of_a_vault_removes_its_copy() {
+        use crate::ports::ReplicaStore as _;
+        use crate::testing::draft;
+        let (a, b, vault) = copied().await;
+        let (a_id, b_id) = (a.server_id(), b.server_id());
+        b.store
+            .put(draft(ItemId::random(), vault, None, 1, 1_000))
+            .expect("an item");
+        stop_copying(&a, vault).await;
+        assert_eq!(
+            a.store.pending_erasures(b_id).await.expect("queued").len(),
+            1
+        );
+
+        let mut channel = Direct {
+            remote: &b,
+            caller: a_id,
+        };
+        assert_eq!(
+            a.forward_erasures(&mut channel, b_id)
+                .await
+                .expect("a visit"),
+            1
+        );
+        assert!(b.store.get_vault(vault).await.expect("get").is_none());
+        assert!(b.store.leaves(vault).await.expect("leaves").is_empty());
+        assert!(
+            a.store
+                .pending_erasures(b_id)
+                .await
+                .expect("pending")
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_offer_can_no_longer_be_accepted() {
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let (a_id, b_id) = (ia.server, ib.server);
+        let a = Replica::new(MemoryStore::new(a_id), Arc::new(ia.clone()));
+        let b = Replica::new(MemoryStore::new(b_id), Arc::new(ib.clone()));
+        b.pin_peer(&ia.descriptor, NOW).await.expect("pin");
+        let vault = Owner::User(UserId::random());
+        a.store
+            .put_vault(&VaultFederation::federated(vault, a_id, vec![b_id]))
+            .await
+            .expect("settings");
+        b.receive_offer(a_id, vault, a_id, 1, &[b_id], NOW)
+            .await
+            .expect("offered");
+        stop_copying(&a, vault).await;
+
+        let mut channel = Direct {
+            remote: &b,
+            caller: a_id,
+        };
+        a.forward_erasures(&mut channel, b_id)
+            .await
+            .expect("a visit");
+        assert!(b.store.offer(vault).await.expect("a read").is_none());
+    }
+
+    #[tokio::test]
+    async fn only_the_home_takes_a_copy_back() {
+        let (a, b, vault) = copied().await;
+        let other = identity(3, NOW, &Suite::IMPLEMENTED);
+        b.pin_peer(&other.descriptor, NOW).await.expect("pin");
+        // A server that isn't the vault's home can't name itself in a withdrawal of it.
+        let answer = b
+            .serve(
+                other.server,
+                &Request::Offer {
+                    vault,
+                    home: other.server,
+                    epoch: 9,
+                    replicas: Vec::new(),
+                },
+                NOW,
+            )
+            .await
+            .response;
+        assert!(
+            matches!(
+                answer,
+                Response::OfferStatus {
+                    state: OfferState::Declined,
+                    ..
+                }
+            ),
+            "{answer:?}"
+        );
+        assert!(b.store.get_vault(vault).await.expect("get").is_some());
+        // Nor in the home's name.
+        let answer = b
+            .serve(
+                other.server,
+                &Request::Offer {
+                    vault,
+                    home: a.server_id(),
+                    epoch: 9,
+                    replicas: Vec::new(),
+                },
+                NOW,
+            )
+            .await
+            .response;
+        assert!(matches!(answer, Response::Error { .. }), "{answer:?}");
+        assert!(b.store.get_vault(vault).await.expect("get").is_some());
+    }
+
+    #[tokio::test]
+    async fn a_copy_that_calls_itself_home_is_kept_and_both_sides_know() {
+        let (a, b, vault) = copied().await;
+        let (a_id, b_id) = (a.server_id(), b.server_id());
+        // B made itself the home while A was not looking.
+        let held = b.store.get_vault(vault).await.expect("get").expect("held");
+        let mut promoted = held.clone();
+        promoted.home = b_id;
+        promoted.epoch = 2;
+        promoted.replicas = vec![a_id];
+        promoted.home_history.push((1, a_id));
+        b.store.put_vault(&promoted).await.expect("settings");
+        stop_copying(&a, vault).await;
+
+        let mut channel = Direct {
+            remote: &b,
+            caller: a_id,
+        };
+        assert_eq!(
+            a.forward_erasures(&mut channel, b_id)
+                .await
+                .expect("a visit"),
+            0
+        );
+        assert!(b.store.get_vault(vault).await.expect("get").is_some());
+        assert_eq!(a.kept_by(b_id, vault), Some(Kept::Home));
+        assert_eq!(b.stopped_copying(vault), vec![a_id]);
+        assert_eq!(
+            a.store.pending_erasures(b_id).await.expect("pending").len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_server_copied_to_again_is_not_told_to_remove_anything() {
+        let (a, b, vault) = copied().await;
+        let b_id = b.server_id();
+        stop_copying(&a, vault).await;
+        let held = a.store.get_vault(vault).await.expect("get").expect("held");
+        let mut next = held.clone();
+        next.policy = Policy::Federated;
+        next.replicas = vec![b_id];
+        assert!(
+            a.store
+                .replace_vault(Some(&held), &next)
+                .await
+                .expect("saved")
+        );
+        assert!(
+            a.store
+                .pending_erasures(b_id)
+                .await
+                .expect("pending")
+                .is_empty()
+        );
     }
 }

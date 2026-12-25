@@ -1632,3 +1632,165 @@ async fn a_device_registered_as_the_vault_moves_away_is_not_marked() {
         0
     );
 }
+
+#[tokio::test]
+async fn a_home_that_leaves_a_server_out_queues_its_withdrawal_until_it_is_named_again() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let vault = Owner::User(UserId::random());
+    let (kept, left) = (ServerId::random(), ServerId::random());
+    let both = VaultFederation::federated(vault, me, vec![kept, left]);
+    assert!(store.replace_vault(None, &both).await.expect("saved"));
+
+    let mut one = both.clone();
+    one.replicas = vec![kept];
+    assert!(store.replace_vault(Some(&both), &one).await.expect("saved"));
+    let pending = store.pending_erasures(left).await.expect("pending");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].vault, vault);
+    assert!(
+        store
+            .pending_erasures(kept)
+            .await
+            .expect("pending")
+            .is_empty()
+    );
+
+    // Named again before it was told: nothing is left to tell it.
+    assert!(store.replace_vault(Some(&one), &both).await.expect("saved"));
+    assert!(
+        store
+            .pending_erasures(left)
+            .await
+            .expect("pending")
+            .is_empty()
+    );
+
+    // Made local, every replica is told.
+    let mut local = both.clone();
+    local.policy = kemlock_federation::home::Policy::Local;
+    local.replicas.clear();
+    assert!(
+        store
+            .replace_vault(Some(&both), &local)
+            .await
+            .expect("saved")
+    );
+    for peer in [kept, left] {
+        assert_eq!(
+            store.pending_erasures(peer).await.expect("pending").len(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_withdrawn_copy_goes_and_can_be_copied_here_again() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let home = ServerId::random();
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    let copy = copy_of(id, &unique_email("ada"));
+    store
+        .put_vault(&VaultFederation::federated(vault, home, vec![me]))
+        .await
+        .expect("settings");
+    assert_eq!(
+        store.apply_member_account(vault, home, &copy).await,
+        Ok(MemberApply::Applied)
+    );
+    let item = ItemId::random();
+    put(&store, draft(item, vault, None, 1)).await;
+
+    let erased = VaultErasure::withdraw_vault(&store, vault, home)
+        .await
+        .expect("removed");
+
+    assert_eq!(erased.items, 1);
+    assert_eq!(erased.accounts, 1);
+    assert_eq!(store.get_vault(vault).await, Ok(None));
+    assert_eq!(UserRepo::by_id(&store, id).await, Ok(None));
+    assert_eq!(ItemStore::get(&store, item).await, Ok(None));
+    // The home may offer it again: unlike an erasure, nothing is remembered as erased.
+    assert_eq!(
+        store.apply_member_account(vault, home, &copy).await,
+        Ok(MemberApply::Applied)
+    );
+}
+
+#[tokio::test]
+async fn a_withdrawal_never_removes_an_account_that_lives_here() {
+    let store = memory().await;
+    let (ada, items) = account_with_items(&store, "ada", 2).await;
+
+    let refused =
+        VaultErasure::withdraw_vault(&store, Owner::User(ada.id), ServerId::random()).await;
+
+    assert_eq!(refused, Err(kemlock_app::ports::StoreError::Duplicate));
+    assert!(
+        UserRepo::by_id(&store, ada.id)
+            .await
+            .expect("read")
+            .is_some()
+    );
+    for item in items {
+        assert!(ItemStore::get(&store, item).await.expect("read").is_some());
+    }
+}
+
+#[tokio::test]
+async fn a_withdrawn_space_goes_with_the_account_copies_that_were_only_here_for_it() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let home = ServerId::random();
+    let copied = UserId::random();
+    store
+        .apply_member_account(
+            Owner::User(copied),
+            home,
+            &copy_of(copied, &unique_email("ada")),
+        )
+        .await
+        .expect("a copy");
+    let (local, _) = account_with_items(&store, "bob", 1).await;
+    let space = SpaceId::random();
+    let now = datetime!(2026-06-01 12:00 UTC);
+    let mut changes = SpaceChanges::new(space);
+    changes.space = Some(Space {
+        id: space,
+        name: vec![1; 40],
+        key_version: 1,
+        keys_pending_since: None,
+        created_at: now,
+        updated_at: now,
+    });
+    for (user, role) in [(copied, SpaceRole::Owner), (local.id, SpaceRole::Member)] {
+        let mut member = Member::invited(space, user, role, CustomPermissions::NONE, copied, now);
+        member.state = MemberState::Confirmed;
+        changes.members.push(member);
+    }
+    SpaceRepo::create(&store, changes).await.expect("a space");
+    store
+        .put_vault(&VaultFederation::federated(
+            Owner::Space(space),
+            home,
+            vec![me],
+        ))
+        .await
+        .expect("settings");
+
+    let erased = VaultErasure::withdraw_vault(&store, Owner::Space(space), home)
+        .await
+        .expect("removed");
+
+    assert_eq!(erased.accounts, 1);
+    assert_eq!(SpaceRepo::load(&store, space).await, Ok(None));
+    assert_eq!(UserRepo::by_id(&store, copied).await, Ok(None));
+    assert!(
+        UserRepo::by_id(&store, local.id)
+            .await
+            .expect("read")
+            .is_some()
+    );
+}

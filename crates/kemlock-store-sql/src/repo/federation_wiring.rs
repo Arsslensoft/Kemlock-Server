@@ -4,7 +4,7 @@
 //! replica's deletion of its copy, and the lease a replication job runs under.
 
 use super::federation::{lock_meta, replace_peer_in, write_vault};
-use super::privacy::erase_replica_vault;
+use super::privacy::{erase_replica_vault, withdraw_replica_vault};
 use super::users::{insert_account, update_in};
 use crate::convert::{corrupt, from_i64};
 use crate::error::{StoreResult, is_unique_violation, map_db};
@@ -512,6 +512,14 @@ impl FedAdminRepo for SqlStore {
             .store()?
             .map(vault_offers::Model::into_domain)
             .transpose()
+    }
+
+    async fn delete_offer(&self, vault: Owner) -> Result<(), StoreError> {
+        vault_offers::Entity::delete_by_id(owner_parts(vault))
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(())
     }
 
     async fn list_offers(&self) -> Result<Vec<StoredOffer>, StoreError> {
@@ -1426,6 +1434,15 @@ impl ErasureOutbox for SqlStore {
             .collect()
     }
 
+    async fn drop_erasure(&self, peer: ServerId, vault: Owner) -> Result<(), StoreError> {
+        let (owner_type, owner_id) = owner_parts(vault);
+        federation_erasures::Entity::delete_by_id((peer.0, owner_type, owner_id))
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(())
+    }
+
     async fn complete_erasure(&self, peer: ServerId, vault: Owner) -> Result<(), StoreError> {
         let (owner_type, owner_id) = owner_parts(vault);
         let done = federation_erasures::Entity::delete_by_id((peer.0, owner_type, owner_id))
@@ -1468,6 +1485,26 @@ impl VaultErasure for SqlStore {
                 .store()?;
         }
         Ok(())
+    }
+
+    async fn withdraw_vault(
+        &self,
+        vault: Owner,
+        home: ServerId,
+    ) -> Result<VaultErased, StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        match withdraw_replica_vault(&txn, self.origin(), vault, home).await {
+            Ok(erased) => {
+                txn.commit().await.store()?;
+                Ok(erased)
+            }
+            Err(err) => {
+                if let Err(rollback) = txn.rollback().await {
+                    tracing::warn!(%rollback, "rollback after a failed withdrawal failed");
+                }
+                Err(err)
+            }
+        }
     }
 
     async fn erase_vault(&self, vault: Owner) -> Result<VaultErased, StoreError> {

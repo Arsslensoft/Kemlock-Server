@@ -29,7 +29,7 @@ use kemlock_federation::hub::{AwaitingPeer, Confirmation, Side};
 use kemlock_federation::job::{PeerStatus, VaultStatus};
 use kemlock_federation::ports::{LogSwitches, StoredHomeRecord};
 use kemlock_federation::{
-    Connector, FedError, FedStore, Federation, KeyChange, Leases, PeerView, UnpairReport,
+    Connector, FedError, FedStore, Federation, Kept, KeyChange, Leases, PeerView, UnpairReport,
     VaultView, unix_now,
 };
 use serde::{Deserialize, Serialize};
@@ -541,6 +541,24 @@ struct VaultDto {
     /// account here (no password record, no device that may sign in by its key, no passkey, no
     /// single sign-on link). The console warns before promoting.
     no_way_in: bool,
+    /// At the home: the servers it stopped copying the vault to that have not removed it yet.
+    /// They are asked again at every visit.
+    withdrawing: Vec<WithdrawingDto>,
+    /// The servers that stopped copying the vault to this one, which kept it: it calls itself the
+    /// home, or the account lives here.
+    #[schema(value_type = Vec<String>)]
+    stopped_by: Vec<ServerId>,
+}
+
+/// A server that still holds a vault no longer copied to it.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+struct WithdrawingDto {
+    #[schema(value_type = String)]
+    peer: ServerId,
+    /// Why it keeps the vault, as it last answered: `home` (it calls itself the home),
+    /// `own-account` or `other`. Absent while it has not answered.
+    kept: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -825,6 +843,8 @@ fn settings_dto(settings: &VaultFederation, is_home: bool) -> VaultDto {
         held_demotion: held.first().cloned(),
         held_promotions: held,
         no_way_in: false,
+        withdrawing: Vec::new(),
+        stopped_by: Vec::new(),
     }
 }
 
@@ -838,6 +858,15 @@ fn vault_dto(view: &VaultView) -> VaultDto {
     dto.waiting_changes = view.waiting.changes;
     dto.waiting_note = waiting_note(&view.waiting);
     dto.no_way_in = view.no_way_in;
+    dto.withdrawing = view
+        .withdrawing
+        .iter()
+        .map(|(peer, kept)| WithdrawingDto {
+            peer: *peer,
+            kept: kept.map(Kept::as_str),
+        })
+        .collect();
+    dto.stopped_by.clone_from(&view.stopped_by);
     dto
 }
 

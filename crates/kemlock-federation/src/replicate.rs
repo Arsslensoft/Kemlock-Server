@@ -25,6 +25,7 @@ use crate::home::{self, HomeRecord, Policy, PromotionRecord, VaultFederation, Ve
 use crate::identity::LocalIdentity;
 use crate::keyrecs::KeyStore;
 use crate::message::{MAX_LEAVES, MAX_PAGE, MAX_PAGES_PER_VISIT, Request, Response, code};
+use crate::notes::{Kept, Notes};
 use crate::outbox::Withholding;
 use crate::ports::{
     ApplyOutcome, Exported, HomeStatus, Peer, PeerRepo, PeerState, ReplicaStore, StoredHomeRecord,
@@ -45,7 +46,7 @@ use kemlock_crypto::sig1;
 use kemlock_domain::{ItemId, Owner, ServerId, VersionVector};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 /// Everything federation needs from storage.
 pub trait FedStore:
@@ -202,6 +203,7 @@ pub struct Replica<S> {
     /// The most applied home records of a vault one signer may have made
     /// ([`MAX_HOME_RECORDS_PER_SIGNER`]).
     home_record_cap: u64,
+    notes: Mutex<Notes>,
 }
 
 impl<S> std::fmt::Debug for Replica<S> {
@@ -282,7 +284,28 @@ impl<S: FedStore> Replica<S> {
             work: WorkMeter::default(),
             work_limits: WorkLimits::default(),
             home_record_cap: MAX_HOME_RECORDS_PER_SIGNER,
+            notes: Mutex::default(),
         }
+    }
+
+    pub(crate) fn notes(&self) -> MutexGuard<'_, Notes> {
+        self.notes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Why `peer` still holds `vault` though this server stopped copying it there, as its last
+    /// answer said. `None` when it has not answered since this server started.
+    pub fn kept_by(&self, peer: ServerId, vault: Owner) -> Option<Kept> {
+        self.notes().kept.get(&(peer, vault)).copied()
+    }
+
+    /// The servers that stopped copying `vault` to this one, which kept it.
+    pub fn stopped_copying(&self, vault: Owner) -> Vec<ServerId> {
+        self.notes()
+            .stopped
+            .iter()
+            .filter(|(_, held)| *held == vault)
+            .map(|(peer, _)| *peer)
+            .collect()
     }
 
     /// Gives the engine this server's file storage, so it serves and fetches attachments.

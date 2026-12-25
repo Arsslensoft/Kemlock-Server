@@ -1138,6 +1138,29 @@ acknowledgement) is harmless. Both servers log it, and each writes an event
 (`federation.erasure_forwarded` at the home, `federation.vault_erased` at the replica) that names
 the vault and the peer and holds no name or email.
 
+### A home that stops copying
+
+A home that takes a server off a vault's list, or makes the vault Local, queues an entry for that
+server in the same write, in the same queue as erasures; naming the server again drops the entry.
+What tells the two apart is that the home still holds the vault's settings. The job then sends an
+`Offer` (type 9) that does not name the server, with the home's epoch and the replicas that are
+left, over the same authenticated session. No message or signed format is new, and the trust is that
+of `Erase`: the vault's home deletes the copy it asked the server to hold.
+
+The server acts only for the vault's home as it holds it, and only for its current epoch or a later
+one. It drops the offer of that peer, so an offer not yet accepted can't be accepted any more, and
+deletes an accepted copy as an unpairing does: a space whole, a personal vault with the copied
+account, and the copied accounts of that home that were only there for this vault. Nothing is
+remembered as erased, so the vault can be offered again. It answers `OfferStatus` with `declined`,
+which completes the entry. Anything else keeps the entry, to be sent again at each visit; a server
+of an older version refuses the offer, and is asked again after it is updated.
+
+A server that calls itself the vault's home (its admin promoted it, perhaps while the two could not
+reach each other) deletes nothing and answers "this server is the vault's home now". Both consoles
+then say that two servers call themselves its home, until the pairing ends or one of them gives the
+vault up. A personal vault whose account lives on that server is never deleted either. These two
+notes are kept in memory: after a restart they are back after the next visit, within 5 minutes.
+
 ## Pairing over HTTP
 
 The three pairing messages travel between the two servers as plain HTTP bodies, authenticated by

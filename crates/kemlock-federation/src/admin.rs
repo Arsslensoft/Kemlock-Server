@@ -24,6 +24,7 @@ use crate::keyrecs::{
     HeldRotationView, IdentityRotator, PendingAddresses, revocation_record, rotation_record,
 };
 use crate::net::Http;
+use crate::notes::Kept;
 use crate::pairing::Fingerprint;
 use crate::ports::{HomeStatus, LogSwitches, Peer, PeerState, StoredHomeRecord};
 use crate::replicate::{FedStore, Replica};
@@ -31,7 +32,7 @@ use crate::session::unix_now;
 use crate::suite::Suite;
 use kemlock_app::federation_view::BoxFut;
 use kemlock_domain::{Owner, ServerId};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Who holds the lease while the console compares hash trees by hand.
@@ -129,6 +130,11 @@ pub struct VaultView {
     /// For an account's vault this server holds and may become the home of: nobody could sign in
     /// to the account here ([`FedAdminRepo::no_way_in`](crate::extra::FedAdminRepo::no_way_in)).
     pub no_way_in: bool,
+    /// The servers this one stopped copying the vault to that have not removed it yet, each with
+    /// why, when it answered that it keeps it.
+    pub withdrawing: Vec<(ServerId, Option<Kept>)>,
+    /// The servers that stopped copying the vault to this one, which kept it.
+    pub stopped_by: Vec<ServerId>,
 }
 
 /// What unpairing a peer did.
@@ -610,6 +616,12 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
     pub async fn vaults(&self) -> Result<Vec<VaultView>> {
         let me = self.me();
         let mut out = Vec::new();
+        let mut queued: HashMap<Owner, Vec<ServerId>> = HashMap::new();
+        for peer in self.replica.store().list_peers().await? {
+            for entry in self.replica.store().pending_erasures(peer.id).await? {
+                queued.entry(entry.vault).or_default().push(peer.id);
+            }
+        }
         for settings in self.replica.store().list_vaults().await? {
             let info = self.replica.store().vault_info(settings.owner).await?;
             let waiting = self.waiting_of(&settings).await?;
@@ -623,8 +635,18 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
                 }
                 _ => false,
             };
+            let owner = settings.owner;
+            let withdrawing = queued
+                .remove(&owner)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|peer| !settings.holds(*peer))
+                .map(|peer| (peer, self.replica.kept_by(peer, owner)))
+                .collect();
             out.push(VaultView {
                 is_home: settings.home == me,
+                withdrawing,
+                stopped_by: self.replica.stopped_copying(owner),
                 settings,
                 info,
                 waiting,
@@ -820,6 +842,13 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
         }
         for peer in vault.replicas.iter() {
             self.runner.mark_dirty(*peer);
+        }
+        // Those left out are told at once, to remove their copies.
+        for peer in existing.iter().flat_map(|v| v.replicas.iter()) {
+            if !vault.replicas.contains(peer) {
+                self.runner.forget_vault(*peer, owner);
+                self.runner.mark_dirty(*peer);
+            }
         }
         Ok(vault)
     }

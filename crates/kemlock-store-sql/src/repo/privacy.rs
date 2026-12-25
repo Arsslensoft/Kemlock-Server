@@ -1100,6 +1100,126 @@ pub(crate) async fn erase_replica_vault(
             .await
             .store()?;
     }
+    forget_replica_extras(txn, owner_type, owner_id).await?;
+    Ok(VaultErased {
+        items: rows.items,
+        blobs: rows.blobs,
+        accounts,
+    })
+}
+
+/// The copy of a vault the server `home` stopped copying here, deleted in the caller's
+/// transaction as an unpairing deletes it: a space whole, a personal vault with the account copy
+/// that was here for it, and the account copies of `home` that were only here as members of this
+/// space. An account that stays for another vault keeps its row. No account is remembered as
+/// erased, so the vault can be copied here again. `Duplicate`, and nothing deleted, for the
+/// personal vault of an account that lives here.
+pub(crate) async fn withdraw_replica_vault(
+    txn: &DatabaseTransaction,
+    me: ServerId,
+    vault: Owner,
+    home: ServerId,
+) -> Result<VaultErased, StoreError> {
+    lock_meta(txn).await?;
+    let (owner_type, owner_id) = owner_parts(vault);
+    let mut rows = ErasedRows::default();
+    let mut accounts = 0;
+    match vault {
+        Owner::User(_) => {
+            let account = users::Entity::find_by_id(owner_id).one(txn).await.store()?;
+            let copy = replicated_accounts::Entity::find_by_id(owner_id)
+                .one(txn)
+                .await
+                .store()?
+                .is_some_and(|copy| copy.home != me.0);
+            if account.is_some() && !copy {
+                return Err(StoreError::Duplicate);
+            }
+            let member = members::Entity::find()
+                .filter(members::Column::UserId.eq(owner_id))
+                .one(txn)
+                .await
+                .store()?
+                .is_some();
+            match account {
+                Some(model) if !member => {
+                    rows = erase_in(txn, &model.into_domain()?, me).await?;
+                    accounts = 1;
+                    replicated_accounts::Entity::delete_by_id(owner_id)
+                        .exec(txn)
+                        .await
+                        .store()?;
+                }
+                // Also a member of a space held here: the account stays for it.
+                _ => delete_owner_data(txn, owner_type, owner_id, me, &mut rows).await?,
+            }
+        }
+        Owner::Space(space) => {
+            let held: Vec<Uuid> = members::Entity::find()
+                .filter(members::Column::SpaceId.eq(space.0))
+                .all(txn)
+                .await
+                .store()?
+                .into_iter()
+                .map(|m| m.user_id)
+                .collect();
+            if spaces::Entity::find_by_id(space.0)
+                .one(txn)
+                .await
+                .store()?
+                .is_some()
+            {
+                delete_space(txn, space.0, me, &mut rows).await?;
+            } else {
+                delete_owner_data(txn, owner_type, owner_id, me, &mut rows).await?;
+            }
+            for user in held {
+                let from_home = replicated_accounts::Entity::find_by_id(user)
+                    .one(txn)
+                    .await
+                    .store()?
+                    .is_some_and(|copy| copy.home == home.0);
+                let needed = members::Entity::find()
+                    .filter(members::Column::UserId.eq(user))
+                    .one(txn)
+                    .await
+                    .store()?
+                    .is_some()
+                    || vault_federation::Entity::find_by_id((i16::from(Owner::TYPE_USER), user))
+                        .one(txn)
+                        .await
+                        .store()?
+                        .is_some();
+                if !from_home || needed {
+                    continue;
+                }
+                if let Some(model) = users::Entity::find_by_id(user).one(txn).await.store()? {
+                    let theirs = erase_in(txn, &model.into_domain()?, me).await?;
+                    rows.items += theirs.items;
+                    rows.blobs.extend(theirs.blobs);
+                    accounts += 1;
+                }
+                replicated_accounts::Entity::delete_by_id(user)
+                    .exec(txn)
+                    .await
+                    .store()?;
+            }
+        }
+    }
+    forget_replica_extras(txn, owner_type, owner_id).await?;
+    Ok(VaultErased {
+        items: rows.items,
+        blobs: rows.blobs,
+        accounts,
+    })
+}
+
+/// What federation keeps beside a replica's copy of a vault, and the event that says it went.
+async fn forget_replica_extras(
+    txn: &DatabaseTransaction,
+    owner_type: i16,
+    owner_id: Uuid,
+) -> Result<(), StoreError> {
     // What federation keeps beside the vault's items: the event log copies the peers sent.
     peer_events::Entity::delete_many()
         .filter(peer_events::Column::OwnerType.eq(owner_type))
@@ -1134,11 +1254,7 @@ pub(crate) async fn erase_replica_vault(
     .exec(txn)
     .await
     .store()?;
-    Ok(VaultErased {
-        items: rows.items,
-        blobs: rows.blobs,
-        accounts,
-    })
+    Ok(())
 }
 
 /// What must still hold as an account is erased.

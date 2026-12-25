@@ -9,7 +9,7 @@
 //! the same code the in-memory store uses.
 
 use crate::convert::{corrupt, from_i64, to_i64};
-use crate::error::StoreResult;
+use crate::error::{StoreResult, map_db};
 use crate::store::SqlStore;
 use crate::tables::federation::{
     change_meta, home_records, item_siblings, peer_cursors, peer_log_switches, peers,
@@ -42,12 +42,13 @@ use kemlock_federation::ports::{
 };
 use kemlock_federation::wire::{ChangeKey, pack_keys, unpack_keys};
 use sea_orm::ActiveValue::{NotSet, Set};
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     AccessMode, ColumnTrait, Condition, DatabaseTransaction, DbBackend, EntityTrait,
     IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 use std::collections::{HashMap, HashSet};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 fn fed(e: FedError) -> StoreError {
@@ -182,6 +183,54 @@ pub(super) async fn lock_meta(txn: &DatabaseTransaction) -> Result<(), StoreErro
         .exec(txn)
         .await
         .store()?;
+    Ok(())
+}
+
+/// The home changed the servers of a vault: queues an erasure for each one it left out, which
+/// the replication job passes on, and drops what was queued for those it names.
+async fn queue_withdrawals(
+    txn: &DatabaseTransaction,
+    held: &VaultFederation,
+    next: &VaultFederation,
+) -> Result<(), StoreError> {
+    let (owner_type, owner_id) = owner_parts(next.owner);
+    if !next.replicas.is_empty() {
+        federation_erasures::Entity::delete_many()
+            .filter(federation_erasures::Column::OwnerType.eq(owner_type))
+            .filter(federation_erasures::Column::OwnerId.eq(owner_id))
+            .filter(federation_erasures::Column::Peer.is_in(next.replicas.iter().map(|p| p.0)))
+            .exec(txn)
+            .await
+            .store()?;
+    }
+    let queued_at = OffsetDateTime::now_utc().unix_timestamp();
+    for peer in held.replicas.iter().filter(|p| !next.replicas.contains(p)) {
+        let queued = federation_erasures::Entity::insert(federation_erasures::ActiveModel {
+            peer: Set(peer.0),
+            owner_type: Set(owner_type),
+            owner_id: Set(owner_id),
+            queued_at: Set(queued_at),
+        })
+        .on_conflict(
+            OnConflict::columns([
+                federation_erasures::Column::Peer,
+                federation_erasures::Column::OwnerType,
+                federation_erasures::Column::OwnerId,
+            ])
+            .do_nothing_on([
+                federation_erasures::Column::Peer,
+                federation_erasures::Column::OwnerType,
+                federation_erasures::Column::OwnerId,
+            ])
+            .to_owned(),
+        )
+        .exec(txn)
+        .await;
+        match queued {
+            Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => {}
+            Err(err) => return Err(map_db(err)),
+        }
+    }
     Ok(())
 }
 
@@ -1095,7 +1144,7 @@ impl ReplicaStore for SqlStore {
             Ok(_) => Ok(()),
             // Pinned already, or by another write between the read and this one.
             Err(err) if crate::error::is_unique_violation(&err) => Ok(()),
-            Err(err) => Err(crate::error::map_db(err)),
+            Err(err) => Err(map_db(err)),
         }
     }
 
@@ -1441,6 +1490,12 @@ impl VaultRepo for SqlStore {
             return Ok(false);
         }
         write_vault(&txn, next).await?;
+        let me = self.origin();
+        if next.home == me
+            && let Some(held) = held.filter(|held| held.home == me)
+        {
+            queue_withdrawals(&txn, &held, next).await?;
+        }
         txn.commit().await.store()?;
         Ok(true)
     }

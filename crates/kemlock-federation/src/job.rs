@@ -460,6 +460,17 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         self.state().dirty.insert(peer);
     }
 
+    /// Forgets what was last found and told of `vault` with `peer`, which holds it no more.
+    pub fn forget_vault(&self, peer: ServerId, vault: Owner) {
+        let mut state = self.state();
+        state.told.remove(&(peer, vault));
+        state.reconciled.remove(&(peer, vault));
+        state.unverified.remove(&(peer, vault));
+        if let Some(status) = state.peers.get_mut(&peer) {
+            status.vaults.retain(|seen| seen.vault != vault);
+        }
+    }
+
     /// Forgets the peers that are gone: one that unpaired is removed by the session that carried
     /// its notice, which holds no runner, and one paired again must be told everything anew.
     fn forget_removed(&self, peers: &[Peer]) {

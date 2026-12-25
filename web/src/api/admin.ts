@@ -582,6 +582,13 @@ export interface FedVault {
   heldPromotions?: Array<{ newHomeId: string; epoch: number; at: number; split?: boolean }>;
   /** Nobody could sign in to the account on this server, were it the vault's home. */
   noWayIn?: boolean;
+  /**
+   * Servers this one stopped copying the vault to that still hold it. `kept` says why, when the
+   * server answered that it keeps it.
+   */
+  withdrawing?: Array<{ peerId: string; kept: 'home' | 'own-account' | 'other' | null }>;
+  /** Servers that stopped copying the vault to this one, which kept it. */
+  stoppedBy?: string[];
 }
 
 export interface ConsistencyEntry {

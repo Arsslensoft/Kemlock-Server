@@ -157,6 +157,10 @@ export interface WireVault {
   heldPromotions?: Array<{ newHome: string; epoch: number; issuedAt: number; split?: boolean }>;
   /** Nobody could sign in to the account here, were this server its home (absent from older servers). */
   noWayIn?: boolean;
+  /** Servers this one stopped copying the vault to that still hold it (absent from older servers). */
+  withdrawing?: Array<{ peer: string; kept?: 'home' | 'own-account' | 'other' | null }>;
+  /** Servers that stopped copying the vault to this one, which kept it. */
+  stoppedBy?: string[];
 }
 
 export interface WireOffer {
@@ -397,6 +401,8 @@ function vaultOf(vault: WireVault): FedVault {
       : null,
     heldPromotions: (vault.heldPromotions ?? []).map((p) => ({ newHomeId: p.newHome, epoch: p.epoch, at: p.issuedAt, split: p.split })),
     noWayIn: vault.noWayIn ?? false,
+    withdrawing: (vault.withdrawing ?? []).map((w) => ({ peerId: w.peer, kept: w.kept ?? null })),
+    stoppedBy: vault.stoppedBy ?? [],
   };
 }
 

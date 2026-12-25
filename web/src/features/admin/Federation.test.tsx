@@ -105,9 +105,30 @@ describe('FederationView', () => {
     await user.click(screen.getByRole('button', { name: `Choose the servers that copy ${mine.name ?? ''}` }));
     const dialog = within(screen.getByRole('dialog', { name: `Servers that copy ${mine.name ?? ''}` }));
     await user.click(dialog.getByRole('checkbox', { name: 'Office server' }));
-    expect(dialog.getByRole('status')).toHaveTextContent('What it already holds stays there.');
+    expect(dialog.getByRole('status')).toHaveTextContent('That server is told to delete its copy.');
     await user.click(dialog.getByRole('button', { name: 'Stop copying' }));
     expect(onSetCopies).toHaveBeenCalledWith(mine.id, []);
+  });
+
+  it('says which server has yet to delete a copy, and warns when it calls itself the home', () => {
+    const office = OVERVIEW.peers.find((p) => p.name === 'Office server');
+    const [, mine] = OVERVIEW.vaults;
+    if (!office || !mine) throw new Error('the fixture changed');
+    const left = (kept: 'home' | null) => ({ ...mine, replicas: [], request: null, withdrawing: [{ peerId: office.serverId, kept }] });
+    view({ ...OVERVIEW, vaults: [left(null)] });
+    expect(screen.getByText('Waiting for Office server to delete its copy')).toBeInTheDocument();
+    expect(screen.queryByText(/call themselves the home/)).toBeNull();
+    cleanup();
+    view({ ...OVERVIEW, vaults: [left('home')] });
+    expect(screen.getByRole('alert')).toHaveTextContent(`Two servers call themselves the home of ${mine.name ?? ''}.`);
+  });
+
+  it('warns that a server stopped copying a vault this one is the home of', () => {
+    const office = OVERVIEW.peers.find((p) => p.name === 'Office server');
+    const [, mine] = OVERVIEW.vaults;
+    if (!office || !mine) throw new Error('the fixture changed');
+    view({ ...OVERVIEW, vaults: [{ ...mine, homeId: OVERVIEW.self.serverId, request: null, stoppedBy: [office.serverId] }] });
+    expect(screen.getByRole('alert')).toHaveTextContent('It is kept because this server is its home.');
   });
 
   it('tells the admin which servers must be upgraded before writes are signed', () => {

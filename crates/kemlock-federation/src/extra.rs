@@ -158,6 +158,11 @@ pub trait FedAdminRepo: Send + Sync {
         ready(Ok(None))
     }
 
+    /// Drops the offer of `vault`, whatever it says: the home took it back.
+    fn delete_offer(&self, _vault: Owner) -> impl Future<Output = R<()>> + Send {
+        ready(Ok(()))
+    }
+
     /// Writes the vault as `vault` and its offer as `accepted`, in one, and only while the stored
     /// offer is still `read`. False when it isn't.
     fn accept_stored_offer(
@@ -599,6 +604,12 @@ pub trait ErasureOutbox: Send + Sync {
     ) -> impl Future<Output = R<()>> + Send {
         ready(Ok(()))
     }
+
+    /// Drops a queued erasure that has nothing left to say, without recording that a peer was
+    /// told.
+    fn drop_erasure(&self, _peer: ServerId, _vault: Owner) -> impl Future<Output = R<()>> + Send {
+        ready(Ok(()))
+    }
 }
 
 /// What a replica deleted of a vault its home erased.
@@ -627,6 +638,19 @@ pub trait VaultErasure: Send + Sync {
     /// copy followed `home`. A store that keeps no such mark does nothing.
     fn keep_erased(&self, _vault: Owner, _home: ServerId) -> impl Future<Output = R<()>> + Send {
         ready(Ok(()))
+    }
+
+    /// `home` stopped copying `vault` here: deletes the copy as an unpairing does. Unlike
+    /// [`erase_vault`](Self::erase_vault) it deletes a space whole, takes along the account
+    /// copies of `home` that were here only for this vault, and remembers no account as erased,
+    /// so the vault can be copied here again. `Duplicate`, and nothing deleted, for the personal
+    /// vault of an account that lives here. One transaction.
+    fn withdraw_vault(
+        &self,
+        _vault: Owner,
+        _home: ServerId,
+    ) -> impl Future<Output = R<VaultErased>> + Send {
+        ready(Ok(VaultErased::default()))
     }
 }
 
