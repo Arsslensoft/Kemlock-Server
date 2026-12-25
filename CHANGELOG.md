@@ -179,6 +179,8 @@ merged changes by their commit titles. This file keeps the summary that people r
 - Single sign-on settings can be saved from the end of the page too, and an unknown address no longer shows
   "Possible man in the middle".
 - A server with no other servers is no longer asked every few seconds where your vault is stored.
+- Websites and match rules, the Duplicates page and the Merge page fit narrow and laptop screens: no
+  field one letter wide, no column out of view and no sideways scrolling on a phone.
 
 ## [0.5.0] - 2026-12-24
 

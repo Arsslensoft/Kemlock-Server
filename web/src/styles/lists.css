@@ -89,8 +89,12 @@
   .tbl.stacks td:nth-child(1) {
     grid-area: 1 / 1;
   }
+  /* Under the name, past the tile. */
   .tbl.stacks td:nth-child(3) {
     grid-area: 2 / 1;
+  }
+  .card .tbl.stacks td:nth-child(3) {
+    padding-left: 68px;
   }
   .tbl.stacks td:last-child {
     grid-area: 1 / 2 / 3 / 3;

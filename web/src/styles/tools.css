@@ -7,6 +7,10 @@
   gap: 20px;
   align-items: start;
 }
+/* A grid's child is as wide as its longest word unless told otherwise, and the page scrolls. */
+.two-col > * {
+  min-width: 0;
+}
 
 .grid-2 {
   display: grid;
@@ -34,16 +38,23 @@
 }
 
 /* ---- Websites ---- */
+/* The address and its rule stack where the card is too narrow for both, whatever the screen. */
 .website-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 220px) auto;
+  display: flex;
+  flex-wrap: wrap;
   gap: 12px;
-  align-items: end;
+  align-items: flex-end;
   padding: 14px 20px;
   border-top: 1px solid var(--border);
 }
+.website-row .field:first-child {
+  flex: 1 1 260px;
+}
+.website-row .field:nth-child(2) {
+  flex: 1 1 180px;
+}
 .website-row .website-hint {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
 }
 .website-row .hint,
 .warn-line {
@@ -73,6 +84,7 @@
 
 /* ---- Pick lists (Duplicates, Merge, Import) ---- */
 .pick {
+  min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
@@ -102,7 +114,16 @@
   background: var(--accent-wash);
 }
 .pick-opt input {
+  flex: none;
   margin-top: 3px;
+}
+.pick-opt > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* In the merge table a column keeps room to be read; the table scrolls before it is squeezed out. */
+.tbl .pick-opt {
+  min-width: 130px;
 }
 .pick-opt .hint,
 .pick-opt .sub {
