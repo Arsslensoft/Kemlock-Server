@@ -1101,9 +1101,13 @@ export function createAdminApi(api: AdminTransport) {
      */
     clearContest: (peerId: string, grant?: string) =>
       act('DELETE', `/federation/peers/${encodeURIComponent(peerId)}/contest`, undefined, grant),
-    /** `POST /admin/v1/federation/peers/{id}/unpair`: stops copying and asks the peer to delete. Needs a step-up token. */
-    unpairPeer: (peerId: string, grant?: string) =>
-      post<UnpairReport>(`/federation/peers/${encodeURIComponent(peerId)}/unpair`, undefined, grant),
+    /**
+     * `POST /admin/v1/federation/peers/{id}/unpair`: takes back what the peer holds, asks it to
+     * delete and stops copying. Refused when something can't be taken back (`unpairWouldLose`),
+     * unless `anyway`. Needs a step-up token.
+     */
+    unpairPeer: (peerId: string, grant?: string, anyway = false) =>
+      post<UnpairReport>(`/federation/peers/${encodeURIComponent(peerId)}/unpair${anyway ? '?anyway=true' : ''}`, undefined, grant),
     /** `GET /admin/v1/federation/rotations`: peer key rotations held for the admin to accept or refuse. */
     rotations: () =>
       get<Array<Omit<KeyRotation, 'peerId'> & { peer: string }>>('/federation/rotations').then((all) =>
@@ -1288,4 +1292,20 @@ export type AdminApi = ReturnType<typeof createAdminApi>;
  */
 export function isCopyFromAnotherServer(error: unknown): boolean {
   return isApiError(error, 'account-copy-from-another-server') && error.status === 409;
+}
+
+/** What an unpairing was refused for: the vaults of which the other server may hold what has not arrived. */
+export interface UnpairLoss {
+  vaults: string[];
+  /** The other server didn't answer, so nothing could be looked for. */
+  unreachable: boolean;
+}
+
+export function unpairWouldLose(error: unknown): UnpairLoss | null {
+  if (!isApiError(error, 'unpair-would-lose-changes')) return null;
+  const vaults = error.problem?.['vaults'];
+  return {
+    vaults: Array.isArray(vaults) ? vaults.filter((v): v is string => typeof v === 'string') : [],
+    unreachable: error.problem?.['unreachable'] === true,
+  };
 }

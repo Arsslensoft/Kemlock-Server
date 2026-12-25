@@ -1,7 +1,8 @@
 import { cleanup, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { FedVault, FederationOverview } from '@/api/admin';
+import { type FedVault, type FederationOverview, unpairWouldLose } from '@/api/admin';
+import { ApiError } from '@/api/errors';
 import { renderWithIntl } from '@/test/render';
 import { FederationView } from './Federation';
 import { NOW, OVERVIEW, fakeLabels, peer } from './fixtures';
@@ -334,9 +335,49 @@ describe('FederationView', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Unpair Old box' }));
     const dialog = screen.getByRole('dialog', { name: 'Unpair Old box?' });
-    expect(within(dialog).getByText(/this server asks it to delete/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/then asks it to delete/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Unpair' }));
     expect(onUnpair).toHaveBeenCalledWith(expect.objectContaining({ name: 'Old box' }));
+  });
+
+  it('names what unpairing would lose and unpairs only when told to do it anyway', async () => {
+    const [, mine] = OVERVIEW.vaults;
+    if (!mine) throw new Error('the fixture changed');
+    const old = peer({ name: 'Old box' });
+    const onUnpairAnyway = vi.fn();
+    const onKeepPairing = vi.fn();
+    view(
+      { ...OVERVIEW, peers: [old], vaults: [{ ...mine, name: 'Ada at home' }] },
+      { wouldLose: { peer: old, vaults: [mine.id], unreachable: false }, onUnpairAnyway, onKeepPairing },
+    );
+    const user = userEvent.setup();
+    const dialog = screen.getByRole('dialog', { name: 'Unpair Old box and lose changes?' });
+    expect(within(dialog).getByRole('listitem')).toHaveTextContent('Ada at home');
+    expect(within(dialog).getByText(/what is only there is lost/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Unpair anyway' }));
+    expect(onUnpairAnyway).toHaveBeenCalledWith(old);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(onKeepPairing).toHaveBeenCalled();
+  });
+
+  it('says a server that cannot be reached keeps what has not arrived here', () => {
+    const old = peer({ name: 'Old box' });
+    view({ ...OVERVIEW, peers: [old] }, { wouldLose: { peer: old, vaults: [], unreachable: true } });
+    const dialog = screen.getByRole('dialog', { name: 'Unpair Old box and lose changes?' });
+    expect(within(dialog).getByText(/Old box can't be reached/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/this server never gets it/)).toBeInTheDocument();
+  });
+
+  it('reads which vaults a refused unpairing is about', () => {
+    const refused = new ApiError(409, {
+      type: 'urn:kemlock:problem:unpair-would-lose-changes',
+      title: 'Unpairing would lose changes',
+      status: 409,
+      vaults: ['user:1'],
+      unreachable: true,
+    });
+    expect(unpairWouldLose(refused)).toEqual({ vaults: ['user:1'], unreachable: true });
+    expect(unpairWouldLose(new ApiError(409, { type: 'urn:kemlock:problem:refused', title: 'Refused', status: 409 }))).toBeNull();
   });
 
   it('says who ended a pairing, and shows its vaults as not paired, not online', () => {

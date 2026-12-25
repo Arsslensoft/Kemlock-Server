@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useState } from 'react';
-import { type AddressChange, type FedVault, type FederationOverview, type KeyRotation, type Peer, type PeerState, type ShareableVault, type UnpairReport, isCopyFromAnotherServer } from '@/api/admin';
+import { type AddressChange, type FedVault, type FederationOverview, type KeyRotation, type Peer, type PeerState, type ShareableVault, type UnpairLoss, type UnpairReport, isCopyFromAnotherServer, unpairWouldLose } from '@/api/admin';
 import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
@@ -123,6 +123,10 @@ export interface FederationViewProps {
   onClearContest?: (peer: Peer) => void;
   /** Ends the pairing with a peer, asking it to delete when it is still trusted. */
   onUnpair?: (peer: Peer) => void;
+  /** An unpairing that was refused: it would lose what only the other server holds. */
+  wouldLose?: (UnpairLoss & { peer: Peer }) | undefined;
+  onUnpairAnyway?: (peer: Peer) => void;
+  onKeepPairing?: () => void;
   /** What the last unpairing did. */
   unpaired?: { name: string; report: UnpairReport };
   /** The vaults homed here that no other server holds yet. */
@@ -156,6 +160,9 @@ export function FederationView({
   onAcceptRehome,
   onClearContest,
   onUnpair,
+  wouldLose,
+  onUnpairAnyway,
+  onKeepPairing,
   unpaired,
   shareable,
   onSetCopies,
@@ -971,6 +978,33 @@ export function FederationView({
           )}
         </p>
       </ConfirmDialog>
+
+      <ConfirmDialog
+        isOpen={wouldLose !== undefined}
+        onOpenChange={(open) => {
+          if (!open) onKeepPairing?.();
+        }}
+        title={t('admin.fed.unpair.lose.title', { peer: wouldLose?.peer.name ?? '' })}
+        confirmLabel={t('admin.fed.unpair.anyway')}
+        onConfirm={() => {
+          if (wouldLose) onUnpairAnyway?.(wouldLose.peer);
+        }}
+      >
+        {wouldLose ? (
+          <>
+            <p>
+              {t(wouldLose.unreachable ? 'admin.fed.unpair.lose.unreachable' : 'admin.fed.unpair.lose.body', {
+                peer: wouldLose.peer.name,
+              })}
+            </p>
+            <ul>
+              {wouldLose.vaults.map((id) => (
+                <li key={id}>{nameOfVault(id)}</li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+      </ConfirmDialog>
     </>
   );
 }
@@ -1043,9 +1077,11 @@ export default function Federation() {
     onSuccess: refresh,
   });
   const unpair = useMutation({
-    mutationFn: (peer: Peer) => guard((grant) => admin.unpairPeer(peer.serverId, grant)),
-    onSuccess: refresh,
+    mutationFn: ({ peer, anyway }: { peer: Peer; anyway: boolean }) => guard((grant) => admin.unpairPeer(peer.serverId, grant, anyway)),
+    // A refused unpairing has still taken back what it could.
+    onSettled: refresh,
   });
+  const unpairLoss = unpairWouldLose(unpair.error);
   const addressChanges = useQuery({
     queryKey: ['admin', 'federation', 'address-changes'],
     queryFn: () => admin.addressChanges(),
@@ -1106,8 +1142,11 @@ export default function Federation() {
         onApproveAddresses={(change) => approveAddresses.mutate(change)}
         onRefuseAddresses={(change) => refuseAddresses.mutate(change)}
         onClearContest={(peer) => clearContest.mutate(peer)}
-        onUnpair={(peer) => unpair.mutate(peer)}
-        unpaired={unpair.data && unpair.variables ? { name: unpair.variables.name, report: unpair.data } : undefined}
+        onUnpair={(peer) => unpair.mutate({ peer, anyway: false })}
+        wouldLose={unpairLoss && unpair.variables ? { ...unpairLoss, peer: unpair.variables.peer } : undefined}
+        onUnpairAnyway={(peer) => unpair.mutate({ peer, anyway: true })}
+        onKeepPairing={() => unpair.reset()}
+        unpaired={unpair.data && unpair.variables ? { name: unpair.variables.peer.name, report: unpair.data } : undefined}
         shareable={shareable.data}
         onSetCopies={(owner, replicas) => copies.mutate({ owner, replicas })}
         busy={
@@ -1142,7 +1181,7 @@ export default function Federation() {
           approveAddresses.error ??
           refuseAddresses.error ??
           clearContest.error ??
-          unpair.error ??
+          (unpairLoss ? undefined : unpair.error) ??
           copies.error
         }
       />
