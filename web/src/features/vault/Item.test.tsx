@@ -379,9 +379,17 @@ describe('an item that cannot be read', () => {
     expect(screen.getByText(/This app can't read this item/)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Edit' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Link an item' })).not.toBeInTheDocument();
+    // No empty cards either: they would say the item holds nothing.
+    expect(screen.queryByText('Username')).not.toBeInTheDocument();
+    expect(screen.queryByText('Linked items')).not.toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: 'More actions for login' }));
     const entries = await screen.findAllByRole('menuitem');
     expect(entries.map((entry) => entry.textContent)).toEqual(['What the server holds']);
+  });
+
+  it("says who to ask when it is a space's: its collection may not be shared with them", () => {
+    show(make('login', null, { owner: 'space:00000000-0000-4000-8000-0000000000bb' }));
+    expect(screen.getByText(/ask an admin of the space/)).toBeInTheDocument();
   });
 });
 

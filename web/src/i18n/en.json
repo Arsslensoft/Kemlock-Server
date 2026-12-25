@@ -446,6 +446,7 @@
   "main.copyPassword": "Copy the {name} password",
   "main.details.item": "Item",
   "main.details.note": "Secure note",
+  "main.details.noAccess": "You can't open this one",
   "main.details.unreadable": "Can't be opened in this app",
 
   "item.breadcrumb": "Breadcrumb",
@@ -463,6 +464,7 @@
   "item.text": "Text",
   "item.moveToTrash": "Move to Trash",
   "item.inTrash": "This item is in the Trash. Restore it to see it with your other items again.",
+  "item.unreadableSpace": "You can't open this item. Its collection may not be shared with you: ask an admin of the space. If it is, the item may come from a newer app. It is untouched on the server.",
   "item.unreadable": "This app can't read this item. It may come from a newer app, or be sealed to a key this browser doesn't have. It is untouched on the server.",
   "item.unsignedKey.tag": "Unverified key",
   "item.unsignedKey.title": "Opened with an unsigned key",

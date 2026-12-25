@@ -22,7 +22,7 @@ import { ALL_VAULTS, filterItems, knownVault } from './listFilters';
 import { VaultPill, VaultSelect } from './VaultSelect';
 import { useVaultFilter } from './vaultFilter';
 import { type VaultOption, type Vaults, useVaults } from './vaults';
-import { type VaultItem, itemName } from './vault';
+import { type VaultItem, itemName, spaceOf } from './vault';
 
 const route = getRouteApi('/_vault/vault');
 const PAGE_SIZE = 25;
@@ -61,7 +61,7 @@ export interface ItemListProps {
 
 function DetailsCell({ item, facts }: { item: VaultItem; facts: ReadonlyMap<string, KeyFacts> }) {
   const t = useT();
-  if (!item.data) return <>{t('main.details.unreadable')}</>;
+  if (!item.data) return <>{t(spaceOf(item.owner) ? 'main.details.noAccess' : 'main.details.unreadable')}</>;
   const line = detailParts(item, facts.get(item.id))
     .map((part) => ('text' in part ? part.text : t(part.id, part.values)))
     .join(' · ');

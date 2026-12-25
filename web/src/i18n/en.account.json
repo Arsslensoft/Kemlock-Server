@@ -122,6 +122,7 @@
   "space.detail.locked": "Space (name locked)",
   "space.detail.meta": "Your role: {role} · {members, plural, one {# member} other {# members}} · {collections, plural, one {# collection} other {# collections}}",
   "space.detail.metaInvited": "Your role: {role}",
+  "space.detail.acceptFirst": "Accept the invitation below. An admin of the space then confirms you, and its names and items open for you.",
   "space.detail.notConfirmed": "You haven't been confirmed in this space yet, so its names and keys stay closed to you. Ask an admin to confirm you.",
 
   "space.files.title": "Files no item uses",
@@ -199,6 +200,7 @@
 
   "space.collection.locked": "Collection (name locked)",
   "space.collections.title": "Collections",
+  "space.collections.noneForYou": "No collection is open to you yet. Ask an admin of the space.",
   "space.collections.none": "No collections yet.",
   "space.collections.inside": "Inside {name}",
   "space.collections.rename": "Rename {name}",
@@ -464,6 +466,7 @@
   "emergency.due": "{days, plural, one {# day} other {# days}} left",
   "emergency.needsWarning": "Access opens a day after a warning has reached the owner.",
   "emergency.state.invited": "Invited",
+  "emergency.state.acceptedByYou": "Waiting for them to confirm",
   "emergency.state.accepted": "Needs confirming",
   "emergency.state.confirmed": "Confirmed",
   "emergency.state.recovery-initiated": "Asked for access",

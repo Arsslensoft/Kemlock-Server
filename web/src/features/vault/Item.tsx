@@ -256,7 +256,7 @@ export default function Item() {
       ) : null}
       {item.data === null ? (
         <Notice tone="warn">
-          <p>{t('item.unreadable')}</p>
+          <p>{t(space ? 'item.unreadableSpace' : 'item.unreadable')}</p>
         </Notice>
       ) : null}
       {item.unsignedKey ? (
@@ -283,7 +283,8 @@ export default function Item() {
         </Notice>
       ) : null}
 
-      {login ? (
+      {/* Of an item that can't be read there is nothing to show: empty cards would say it holds nothing. */}
+      {login && readable ? (
         <section className="card" aria-labelledby="h-signin">
           <div className="card-head">
             <h2 id="h-signin">{t('item.signIn')}</h2>
@@ -318,7 +319,7 @@ export default function Item() {
         </section>
       ) : null}
 
-      {item.kind !== 'login' && item.kind !== 'note' ? (
+      {readable && item.kind !== 'login' && item.kind !== 'note' ? (
         <KindDetails item={item} extra={customRows} download={download} sites={sites} nextCode={nextCode} />
       ) : null}
 
@@ -333,7 +334,7 @@ export default function Item() {
           {customRows}
         </section>
       ) : null}
-      {item.kind === 'note' ? <AttachmentsCard data={item.data} download={download} /> : null}
+      {readable && item.kind === 'note' ? <AttachmentsCard data={item.data} download={download} /> : null}
 
       {item.kind !== 'note' && notes ? (
         <section className="card" aria-labelledby="h-notes">
@@ -357,18 +358,20 @@ export default function Item() {
         </section>
       ) : null}
 
-      <LinkedItems
-        item={item}
-        all={all}
-        canWrite={canWrite}
-        readOnly={!canChange}
-        onLink={async (other) => {
-          await link.mutateAsync({ a: item, b: other, linked: true });
-        }}
-        onUnlink={async (other) => {
-          await link.mutateAsync({ a: item, b: other, linked: false });
-        }}
-      />
+      {readable ? (
+        <LinkedItems
+          item={item}
+          all={all}
+          canWrite={canWrite}
+          readOnly={!canChange}
+          onLink={async (other) => {
+            await link.mutateAsync({ a: item, b: other, linked: true });
+          }}
+          onUnlink={async (other) => {
+            await link.mutateAsync({ a: item, b: other, linked: false });
+          }}
+        />
+      ) : null}
 
       {dialog === 'server' ? <ServerHolds item={item} name={name} onClose={() => setDialog(null)} /> : null}
       {dialog === 'move' ? <MoveDialog item={item} name={name} onClose={() => setDialog(null)} /> : null}

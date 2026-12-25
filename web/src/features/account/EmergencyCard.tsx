@@ -307,8 +307,8 @@ export function EmergencyCard({
                     {awaitsWarning(grant, now) ? ` · ${t('emergency.needsWarning')}` : ''}
                   </div>
                 </div>
-                <span className={grant.state === 'approved' ? 'tag ok' : 'tag warn'}>
-                  {t(`emergency.state.${grant.state}`)}
+                <span className={grant.state === 'approved' || grant.state === 'confirmed' ? 'tag ok' : 'tag warn'}>
+                  {t(grant.state === 'accepted' ? 'emergency.state.acceptedByYou' : `emergency.state.${grant.state}`)}
                 </span>
                 {grant.state === 'invited' ? (
                   <Button

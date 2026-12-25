@@ -63,7 +63,7 @@ function CollectionsCard({
         <h2 id="h-collections">{t('space.collections.title')}</h2>
       </div>
       {detail.collections.length === 0 ? (
-        <p className="empty">{t('space.collections.none')}</p>
+        <p className="empty">{t(manage || can ? 'space.collections.none' : 'space.collections.noneForYou')}</p>
       ) : (
         detail.collections.map((collection) => {
           const title = collection.title ?? t('space.collection.locked');
