@@ -85,6 +85,11 @@ export function isKemlockApp(kind: DeviceKind): boolean {
   return kind !== 'other';
 }
 
+/** Whether a device keeps the items it has after it is signed out: an app does, a web page doesn't. */
+export function keepsItems(kind: DeviceKind): boolean {
+  return kind !== 'other' && kind !== 'kemlock-web';
+}
+
 /** What a row's menu can do. */
 export type DeviceMenuAction = 'trust' | 'untrust' | 'sign-out';
 

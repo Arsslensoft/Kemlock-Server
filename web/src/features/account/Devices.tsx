@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { createDevicesApi } from '@/api/devices';
 import { signOut } from '@/app/actions';
+import { readEvery } from '@/app/readEvery';
 import { api, configQuery, session } from '@/app/services';
 import { useSessionState } from '@/app/session';
 import { vaultCrypto } from '@/crypto-port';
@@ -37,7 +38,12 @@ export default function Devices() {
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   });
-  const devices = useQuery({ queryKey: ['devices', 'list'], queryFn: () => devicesApi.devices() });
+  // Read again like the requests: an app connected from this page shows up while it is open.
+  const devices = useQuery({
+    queryKey: ['devices', 'list'],
+    queryFn: () => devicesApi.devices(),
+    refetchInterval: readEvery(10_000),
+  });
   const keyCopy = useQuery({ queryKey: ['devices', 'key-copy'], queryFn: () => devicesApi.keyCopy() });
   const { run, pending, error } = useRun();
   // Set while this browser signs itself out, so nothing else is pressed meanwhile.

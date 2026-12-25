@@ -477,16 +477,30 @@ describe('the header buttons', () => {
 
   it('warns about other servers only where the vault is kept on one', async () => {
     const warning = /kept on another server/;
-    const props = view({ others: [device({ name: 'Pixel 9' })] });
+    view({ others: [device({ name: 'Pixel 9' })] });
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Sign out everyone else' }));
     const dialog = await screen.findByRole('dialog', { name: 'Sign out every other device?' });
     expect(within(dialog).queryByText(warning)).toBeNull();
-    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    // One server: signing one device out asks nothing.
+    expect(within(dialog).getByText(/keep the items they already have/)).toBeInTheDocument();
+  });
+
+  it('says what a phone keeps before signing it out, and asks nothing for a web page', async () => {
+    const phone = device({ name: 'Pixel 9', kind: 'kemlock-android' });
+    const page = device({ id: 'page', name: 'Work laptop', kind: 'kemlock-web' });
+    const props = view({ others: [phone, page] });
+    const user = userEvent.setup();
+    await openMenu(user, 'Work laptop');
+    await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+    expect(props.onSignOut).toHaveBeenCalledWith(expect.objectContaining({ name: 'Work laptop' }));
     await openMenu(user, 'Pixel 9');
     await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
-    expect(props.onSignOut).toHaveBeenCalled();
+    expect(props.onSignOut).toHaveBeenCalledTimes(1);
+    const dialog = await screen.findByRole('dialog', { name: 'Sign out Pixel 9?' });
+    expect(within(dialog).getByText(/keeps the items it already has/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/kept on another server/)).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Sign out' }));
+    expect(props.onSignOut).toHaveBeenCalledWith(expect.objectContaining({ name: 'Pixel 9' }));
   });
 
   it('asks before signing out one device of a vault kept on another server', async () => {
