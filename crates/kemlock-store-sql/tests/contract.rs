@@ -6,8 +6,9 @@ use common::{device, memory, unique_email, user};
 use kemlock_app::devices::DeviceUseRepo;
 use kemlock_app::manifests::ManifestRepo;
 use kemlock_app::ports::{DeviceRepo, StoreError, UserRepo};
+use kemlock_app::spaces::SpaceRepo;
 use kemlock_domain::manifest::SignedManifest;
-use kemlock_domain::{DeviceId, Owner, UserId};
+use kemlock_domain::{DeviceId, Owner, SpaceId, UserId};
 use time::Duration;
 use time::macros::datetime;
 
@@ -72,6 +73,35 @@ async fn each_owner_has_its_own_counter() {
     UserRepo::insert(&store, &b).await.expect("insert");
     assert_eq!(store.put_manifest(&manifest(a.id, 9, 1)).await, Ok(true));
     assert_eq!(store.put_manifest(&manifest(b.id, 1, 2)).await, Ok(true));
+}
+
+#[tokio::test]
+async fn the_counters_of_several_spaces_are_read_at_once() {
+    let store = memory().await;
+    let account = user(&unique_email("counters"));
+    UserRepo::insert(&store, &account).await.expect("insert");
+    let [first, second, bare] = [(); 3].map(|()| SpaceId(uuid::Uuid::new_v4()));
+    for (space, counter) in [(first, 3), (first, 4), (second, 1)] {
+        let owner = Owner::Space(space);
+        let listed = SignedManifest {
+            owner,
+            ..manifest(account.id, counter, 1)
+        };
+        assert_eq!(store.put_manifest(&listed).await, Ok(true));
+    }
+    // The account's own list is another one.
+    assert_eq!(
+        store.put_manifest(&manifest(account.id, 9, 1)).await,
+        Ok(true)
+    );
+
+    let mut counters = store
+        .manifest_counters(&[second, bare, first])
+        .await
+        .expect("the counters");
+    counters.sort_by_key(|(space, _)| *space != first);
+    assert_eq!(counters, [(first, 4), (second, 1)]);
+    assert!(store.manifest_counters(&[]).await.expect("none").is_empty());
 }
 
 #[tokio::test]

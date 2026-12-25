@@ -1,17 +1,46 @@
 //! `ManifestRepo` on `signed_manifests`.
 
-use crate::convert::{to_i64, utc};
+use crate::convert::{from_i64, to_i64, utc};
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
 use crate::tables::{signed_manifests, users};
 use kemlock_app::manifests::ManifestRepo;
 use kemlock_app::ports::StoreError;
-use kemlock_domain::Owner;
 use kemlock_domain::manifest::SignedManifest;
+use kemlock_domain::{Owner, SpaceId};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
+    QuerySelect,
 };
+
+/// The counter of the manifest of each of `spaces` that has one, without the manifests themselves.
+pub(super) async fn counters_in<C: ConnectionTrait>(
+    db: &C,
+    spaces: &[SpaceId],
+) -> Result<Vec<(SpaceId, u64)>, StoreError> {
+    if spaces.is_empty() {
+        return Ok(Vec::new());
+    }
+    let owners = spaces.iter().map(|space| Owner::Space(*space).to_string());
+    signed_manifests::Entity::find()
+        .select_only()
+        .column(signed_manifests::Column::Owner)
+        .column(signed_manifests::Column::Counter)
+        .filter(signed_manifests::Column::Owner.is_in(owners))
+        .into_tuple::<(String, i64)>()
+        .all(db)
+        .await
+        .store()?
+        .into_iter()
+        .filter_map(|(owner, counter)| {
+            let space = spaces
+                .iter()
+                .find(|space| Owner::Space(**space).to_string() == owner)?;
+            Some(from_i64(counter, "manifest counter").map(|counter| (*space, counter)))
+        })
+        .collect()
+}
 
 impl ManifestRepo for SqlStore {
     async fn manifest(&self, owner: Owner) -> Result<Option<SignedManifest>, StoreError> {

@@ -6541,6 +6541,15 @@
               "null"
             ]
           },
+          "manifestCounter": {
+            "description": "The counter of the space's signed list of items (`GET /kem/v1/manifests/space:{id}`): a\ndevice writes it right after its items, and the others are told of both. Null for a space\nwithout a list.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "member": {
             "$ref": "#/components/schemas/MemberDto"
           },

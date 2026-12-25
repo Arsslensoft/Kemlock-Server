@@ -598,6 +598,10 @@ pub(crate) struct SpaceSummaryDto {
     /// The last record of the space's chain, as the chain's own route gives it: a device that sees
     /// another one than at its last sync reads the space again. Null for a space without a chain.
     chain_head: Option<HeadDto>,
+    /// The counter of the space's signed list of items (`GET /kem/v1/manifests/space:{id}`): a
+    /// device writes it right after its items, and the others are told of both. Null for a space
+    /// without a list.
+    manifest_counter: Option<u64>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -1022,6 +1026,7 @@ where
                 member: MemberDto::of(&s.member),
                 inviter_email: s.inviter_email.clone(),
                 chain_head: s.chain_head.as_ref().map(HeadDto::of),
+                manifest_counter: s.manifest_counter,
             })
             .collect(),
     ))
