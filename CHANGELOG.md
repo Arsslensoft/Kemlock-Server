@@ -45,6 +45,8 @@ merged changes by their commit titles. This file keeps the summary that people r
   as they are when the item is edited, and doesn't let the item be copied, sent, merged or moved out of
   the space. As the page that gives access says, this guards against a look over the shoulder and
   careless copying: the person's devices still hold the key.
+- **A tab left open while the server was updated opens its pages.** It said "Unable to preload CSS", and
+  "Try again" said it again. The page loads itself anew once, and stays signed in.
 - **A change to who may open what in a space shows at once**, and so do an accepted invitation and a
   removal. An open page went by the old permission for up to a minute, and the phone until its next
   sync.

@@ -8,13 +8,13 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
-  lazyRouteComponent,
   redirect,
 } from '@tanstack/react-router';
 import { z } from 'zod';
 import type { ConfigResponse } from '@/api/types';
 import { KIND_ORDER, type KnownKind } from '@/features/vault/kinds';
 import { safeNext } from '@/lib/safe-next';
+import { lazyPage } from './lazyPage';
 import { configQuery } from './services';
 import type { Session } from './session';
 import { NotFound, PendingScreen, RouteError } from './states';
@@ -122,7 +122,7 @@ const indexRoute = createRoute({
 const about = createRoute({
   getParentRoute: () => rootRoute,
   path: '/about',
-  component: lazyRouteComponent(() => import('@/features/about/About')),
+  component: lazyPage(() => import('@/features/about/About')),
 });
 
 /** Where the link mailed to a new address lands: the token in it is the proof, so no sign-in is asked. */
@@ -130,7 +130,7 @@ const confirmEmail = createRoute({
   getParentRoute: () => rootRoute,
   path: '/confirm-email',
   validateSearch: (search): TokenSearch => tokenSearch.parse(search),
-  component: lazyRouteComponent(() => import('@/features/account/ConfirmEmail')),
+  component: lazyPage(() => import('@/features/account/ConfirmEmail')),
 });
 
 /**
@@ -140,7 +140,7 @@ const confirmEmail = createRoute({
 const invite = createRoute({
   getParentRoute: () => rootRoute,
   path: '/invite',
-  component: lazyRouteComponent(() => import('@/features/invite/Invite')),
+  component: lazyPage(() => import('@/features/invite/Invite')),
 });
 
 /** An account with no invitation, only while the server takes sign-ups. */
@@ -152,7 +152,7 @@ const signUp = createRoute({
       throw redirect({ to: '/sign-in' });
     }
   },
-  component: lazyRouteComponent(() => import('@/features/invite/Invite'), 'SignUp'),
+  component: lazyPage(() => import('@/features/invite/Invite'), 'SignUp'),
 });
 
 // ---- First-run setup ----------------------------------------------------------------------
@@ -167,29 +167,29 @@ function needsAdminSession({ context, location }: { context: RouterContext; loca
 const setupCode = createRoute({
   getParentRoute: () => rootRoute,
   path: '/setup',
-  component: lazyRouteComponent(() => import('@/features/setup/SetupCode')),
+  component: lazyPage(() => import('@/features/setup/SetupCode')),
 });
 const setupAdmin = createRoute({
   getParentRoute: () => rootRoute,
   path: '/setup/admin',
-  component: lazyRouteComponent(() => import('@/features/setup/SetupAdmin')),
+  component: lazyPage(() => import('@/features/setup/SetupAdmin')),
 });
 const setupTwoStep = createRoute({
   getParentRoute: () => rootRoute,
   path: '/setup/two-step',
   beforeLoad: needsAdminSession,
-  component: lazyRouteComponent(() => import('@/features/setup/SetupTwoStep')),
+  component: lazyPage(() => import('@/features/setup/SetupTwoStep')),
 });
 const setupServer = createRoute({
   getParentRoute: () => rootRoute,
   path: '/setup/server',
   beforeLoad: needsAdminSession,
-  component: lazyRouteComponent(() => import('@/features/setup/SetupServer')),
+  component: lazyPage(() => import('@/features/setup/SetupServer')),
 });
 const setupDone = createRoute({
   getParentRoute: () => rootRoute,
   path: '/setup/done',
-  component: lazyRouteComponent(() => import('@/features/setup/SetupDone')),
+  component: lazyPage(() => import('@/features/setup/SetupDone')),
 });
 
 // ---- Signing in ---------------------------------------------------------------------------
@@ -216,7 +216,7 @@ const signIn = createRoute({
       throw redirect({ to: '/unlock', search: { next: args.search.next } });
     }
   },
-  component: lazyRouteComponent(() => import('@/features/auth/SignInScreen')),
+  component: lazyPage(() => import('@/features/auth/SignInScreen')),
 });
 const password = createRoute({
   getParentRoute: () => rootRoute,
@@ -226,7 +226,7 @@ const password = createRoute({
     leaveWhenUnlocked(args);
     if (!args.search.email) throw redirect({ to: '/sign-in', search: { next: args.search.next } });
   },
-  component: lazyRouteComponent(() => import('@/features/auth/Password')),
+  component: lazyPage(() => import('@/features/auth/Password')),
 });
 const deviceApproval = createRoute({
   getParentRoute: () => rootRoute,
@@ -236,7 +236,7 @@ const deviceApproval = createRoute({
     leaveWhenUnlocked(args);
     if (!args.search.email) throw redirect({ to: '/sign-in', search: { next: args.search.next } });
   },
-  component: lazyRouteComponent(() => import('@/features/auth/DeviceApproval')),
+  component: lazyPage(() => import('@/features/auth/DeviceApproval')),
 });
 const ssoReturn = createRoute({
   getParentRoute: () => rootRoute,
@@ -246,7 +246,7 @@ const ssoReturn = createRoute({
   beforeLoad: ({ context }) => {
     if (context.session.getState().status === 'unlocked') throw redirect({ to: '/vault' });
   },
-  component: lazyRouteComponent(() => import('@/features/auth/SsoReturn')),
+  component: lazyPage(() => import('@/features/auth/SsoReturn')),
 });
 const unlock = createRoute({
   getParentRoute: () => rootRoute,
@@ -257,7 +257,7 @@ const unlock = createRoute({
     if (status === 'signed-out') throw redirect({ to: '/sign-in' });
     leaveWhenUnlocked({ context, search });
   },
-  component: lazyRouteComponent(() => import('@/features/auth/Unlock')),
+  component: lazyPage(() => import('@/features/auth/Unlock')),
 });
 
 // ---- The vault ----------------------------------------------------------------------------
@@ -272,50 +272,50 @@ const vaultLayout = createRoute({
       throw redirect({ to: '/sign-in', search: { next: location.href } });
     }
   },
-  component: lazyRouteComponent(() => import('./shells'), 'VaultShell'),
+  component: lazyPage(() => import('./shells'), 'VaultShell'),
 });
 
 const main = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/vault',
   validateSearch: (search): VaultSearch => vaultSearch.parse(search),
-  component: lazyRouteComponent(() => import('@/features/vault/Main')),
+  component: lazyPage(() => import('@/features/vault/Main')),
 });
 const newItem = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/vault/new',
   validateSearch: (search): NewItemSearch => newItemSearch.parse(search),
-  component: lazyRouteComponent(() => import('@/features/vault/NewItem')),
+  component: lazyPage(() => import('@/features/vault/NewItem')),
 });
 const item = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/vault/$itemId',
-  component: lazyRouteComponent(() => import('@/features/vault/Item')),
+  component: lazyPage(() => import('@/features/vault/Item')),
 });
 const editItem = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/vault/$itemId/edit',
-  component: lazyRouteComponent(() => import('@/features/vault/NewItem')),
+  component: lazyPage(() => import('@/features/vault/NewItem')),
 });
 const trash = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/trash',
-  component: lazyRouteComponent(() => import('@/features/vault/Trash')),
+  component: lazyPage(() => import('@/features/vault/Trash')),
 });
 const devices = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/devices',
-  component: lazyRouteComponent(() => import('@/features/account/Devices')),
+  component: lazyPage(() => import('@/features/account/Devices')),
 });
 const security = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/security',
-  component: lazyRouteComponent(() => import('@/features/account/Security')),
+  component: lazyPage(() => import('@/features/account/Security')),
 });
 const profile = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/profile',
-  component: lazyRouteComponent(() => import('@/features/account/Profile')),
+  component: lazyPage(() => import('@/features/account/Profile')),
 });
 
 // Screens added after the first slice. Their components read params with `useParams({ strict: false })`,
@@ -323,47 +323,47 @@ const profile = createRoute({
 const spaces = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/spaces',
-  component: lazyRouteComponent(() => import('@/features/spaces/SpaceList')),
+  component: lazyPage(() => import('@/features/spaces/SpaceList')),
 });
 const space = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/spaces/$spaceId',
-  component: lazyRouteComponent(() => import('@/features/spaces/SpaceDetail')),
+  component: lazyPage(() => import('@/features/spaces/SpaceDetail')),
 });
 const spaceReport = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/spaces/$spaceId/report',
-  component: lazyRouteComponent(() => import('@/features/reports/SpaceReport')),
+  component: lazyPage(() => import('@/features/reports/SpaceReport')),
 });
 const send = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/send',
-  component: lazyRouteComponent(() => import('@/features/send/Send')),
+  component: lazyPage(() => import('@/features/send/Send')),
 });
 const importExport = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/import-export',
-  component: lazyRouteComponent(() => import('@/features/import/ImportExport')),
+  component: lazyPage(() => import('@/features/import/ImportExport')),
 });
 const duplicates = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/duplicates',
-  component: lazyRouteComponent(() => import('@/features/duplicates/Duplicates')),
+  component: lazyPage(() => import('@/features/duplicates/Duplicates')),
 });
 const duplicateMerge = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/duplicates/$groupId',
-  component: lazyRouteComponent(() => import('@/features/duplicates/DuplicateMerge')),
+  component: lazyPage(() => import('@/features/duplicates/DuplicateMerge')),
 });
 const itemWebsites = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/vault/$itemId/websites',
-  component: lazyRouteComponent(() => import('@/features/vault/ItemWebsites')),
+  component: lazyPage(() => import('@/features/vault/ItemWebsites')),
 });
 const reports = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/reports',
-  component: lazyRouteComponent(() => import('@/features/reports/Security')),
+  component: lazyPage(() => import('@/features/reports/Security')),
 });
 // The reports page was called Health, at /health: old links and bookmarks still arrive.
 const health = createRoute({
@@ -376,7 +376,7 @@ const health = createRoute({
 const storage = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/storage',
-  component: lazyRouteComponent(() => import('@/features/failover/Storage')),
+  component: lazyPage(() => import('@/features/failover/Storage')),
 });
 
 // ---- Admin console ------------------------------------------------------------------------
@@ -392,64 +392,64 @@ const adminLayout = createRoute({
     }
     if (!state.admin) throw redirect({ to: '/vault' });
   },
-  component: lazyRouteComponent(() => import('./shells'), 'AdminShell'),
+  component: lazyPage(() => import('./shells'), 'AdminShell'),
 });
 const adminOverview = createRoute({
   getParentRoute: () => adminLayout,
   path: '/admin',
-  component: lazyRouteComponent(() => import('@/features/admin/Overview')),
+  component: lazyPage(() => import('@/features/admin/Overview')),
 });
 const adminUsers = createRoute({
   getParentRoute: () => adminLayout,
   path: '/admin/users',
-  component: lazyRouteComponent(() => import('@/features/admin/Users')),
+  component: lazyPage(() => import('@/features/admin/Users')),
 });
 const adminEvents = createRoute({
   getParentRoute: () => adminLayout,
   path: '/admin/events',
-  component: lazyRouteComponent(() => import('@/features/admin/Events')),
+  component: lazyPage(() => import('@/features/admin/Events')),
 });
 const adminAccountSecurity = createRoute({
   getParentRoute: () => adminLayout,
   path: '/admin/account-security',
-  component: lazyRouteComponent(() => import('@/features/admin/AccountReport')),
+  component: lazyPage(() => import('@/features/admin/AccountReport')),
 });
 const adminSettings = createRoute({
   getParentRoute: () => adminLayout,
   path: '/admin/settings',
-  component: lazyRouteComponent(() => import('@/features/admin/Settings')),
+  component: lazyPage(() => import('@/features/admin/Settings')),
 });
 
 const adminFields = createRoute({
   getParentRoute: () => adminLayout,
   path: '/admin/fields',
-  component: lazyRouteComponent(() => import('@/features/admin/Fields')),
+  component: lazyPage(() => import('@/features/admin/Fields')),
 });
 
 const adminSso = createRoute({
   getParentRoute: () => adminLayout,
   path: '/admin/sso',
-  component: lazyRouteComponent(() => import('@/features/admin/Sso')),
+  component: lazyPage(() => import('@/features/admin/Sso')),
 });
 const adminFederation = createRoute({
   getParentRoute: () => adminLayout,
   path: '/admin/federation',
-  component: lazyRouteComponent(() => import('@/features/admin/Federation')),
+  component: lazyPage(() => import('@/features/admin/Federation')),
 });
 const adminPair = createRoute({
   getParentRoute: () => adminLayout,
   path: '/admin/federation/pair',
-  component: lazyRouteComponent(() => import('@/features/admin/Pair')),
+  component: lazyPage(() => import('@/features/admin/Pair')),
 });
 const adminPeerSecurity = createRoute({
   getParentRoute: () => adminLayout,
   path: '/admin/federation/security',
-  component: lazyRouteComponent(() => import('@/features/admin/PeerSecurity')),
+  component: lazyPage(() => import('@/features/admin/PeerSecurity')),
 });
 const adminKeyMismatch = createRoute({
   getParentRoute: () => adminLayout,
   path: '/admin/federation/mismatch/$peerId',
-  component: lazyRouteComponent(() => import('@/features/admin/KeyMismatch')),
+  component: lazyPage(() => import('@/features/admin/KeyMismatch')),
 });
 
 const routeTree = rootRoute.addChildren([

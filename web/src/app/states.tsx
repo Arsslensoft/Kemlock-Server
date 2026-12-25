@@ -4,6 +4,7 @@ import { useT } from '@/i18n';
 import { AuthPage } from '@/ui/AuthPage';
 import { Button, buttonClass } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
+import { pageFileGone } from './lazyPage';
 
 export function PendingScreen() {
   const t = useT();
@@ -37,6 +38,11 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
         size="large"
         block
         onPress={() => {
+          // The router keeps the failure of a page's file: only a new document asks for it again.
+          if (pageFileGone(error)) {
+            window.location.reload();
+            return;
+          }
           reset();
           void router.invalidate();
         }}
