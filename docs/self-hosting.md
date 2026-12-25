@@ -36,7 +36,10 @@ container log (`docker compose logs kemlock`, `journalctl -u kemlock`, the app's
 TrueNAS).
 
 Set `KEMLOCK_DOMAIN` to the address clients use, for example `https://vault.example.com`. Sign-in proofs
-are checked against it. The settings read from the environment are `KEMLOCK_DOMAIN`, `KEMLOCK_DATABASE_URL`,
+are checked against it, and browsers tie every passkey and security key to it. **Before you move a server
+to another address, turn on an authenticator app and save a recovery code in every account:** keys made at
+the old address don't work at the new one, and an account whose only second step is such a key can't sign
+in any more. Devices sign in again after the move, and keys are added again. The settings read from the environment are `KEMLOCK_DOMAIN`, `KEMLOCK_DATABASE_URL`,
 `KEMLOCK_DATA_FOLDER`, `KEMLOCK_LOG_LEVEL`, `KEMLOCK_ADDRESS`, `KEMLOCK_PORT` and `KEMLOCK_IP_HEADER`, plus
 `KEMLOCK_TRUSTED_PROXIES` (addresses or blocks such as `10.0.0.0/8`), `KEMLOCK_LOG_FORMAT`, `KEMLOCK_BROWSER_EXTENSION_IDS` (see below) and
 `KEMLOCK_SERVER_KEY`, and the settings of the admin console, which all start with `KEMLOCK_`.
@@ -72,13 +75,16 @@ comma-separated ids of the extensions your people use, for example
 a Chrome, Edge or Opera extension's id, and for Firefox the hash its redirect address starts with. An
 install from Opera Add-ons has its own id, different from the Chrome Web Store's, so list both. An
 Opera user who installed from the Chrome Web Store has the Chrome id. It is empty by default, so no
-extension may until you set it. Letters and digits only; the server refuses to start on anything else.
+extension may until you set it. The published Klavidor extension's ids are
+`eieocdgmhbhleacehkcaabheebbppfke` in the Chrome Web Store and
+`830286ceedcd7c05f6a7bdb1d964658b3a4b882c` for Firefox, the same on every computer. Letters and digits only; the server refuses to start on anything else.
 
 An address is accepted only when it is exactly `https://<id>.chromiumapp.org/` or
 `https://<hash>.extensions.allizom.org/` with the path `/` or `/sso`, the id is on the list, and
 the sign-in began as a `kemlock-browser` device, which `finish` then requires too. The setting is
 read at start and is not in the admin console. Sign-in with a passkey or a security key from the
-extension runs on the server's own page, `/kem/v1/webauthn`, which needs no setting. The same page
+extension runs on the server's own page, `/kem/v1/webauthn`, which answers only the extensions on the same
+list: without the id it says it was opened without a valid way back. The same page
 also makes a security key or an account passkey for the extension (`mode=create` in the fragment
 beside `options`, `state` and `redirect`; `prf=0` for a security key): WebAuthn binds a new
 credential to the origin of the page that makes it, so an extension page could not make one for
