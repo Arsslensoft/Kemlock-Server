@@ -70,6 +70,23 @@ pub struct SiblingSet {
     pub siblings: Vec<Item>,
 }
 
+impl SiblingSet {
+    /// The sets of `versions`, which come with each item's together.
+    pub fn group(versions: Vec<Item>) -> Vec<SiblingSet> {
+        let mut sets: Vec<SiblingSet> = Vec::new();
+        for version in versions {
+            match sets.last_mut() {
+                Some(set) if set.item == version.id => set.siblings.push(version),
+                _ => sets.push(SiblingSet {
+                    item: version.id,
+                    siblings: vec![version],
+                }),
+            }
+        }
+        sets
+    }
+}
+
 /// One version of an item as a client names it: its revision and the SHA-256 of its ciphertext,
 /// 32 zeros for a tombstone, as a signed manifest does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

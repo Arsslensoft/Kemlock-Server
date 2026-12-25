@@ -5,11 +5,12 @@
 mod common;
 
 use common::{draft, memory, put, user_owner};
-use kemlock_app::federation_view::Resolution;
-use kemlock_app::ports::StoreError;
+use kemlock_app::federation_view::{Resolution, SiblingSet};
+use kemlock_app::ports::{ItemStore, StoreError};
 use kemlock_app::spaces::{EarlierPromotion, SpaceChainRepo};
 use kemlock_domain::{ChangeId, Hlc, ItemId, Owner, Revision, ServerId, SpaceId, VersionVector};
 use kemlock_federation::change::ChangeRecord;
+use kemlock_federation::extra::FedAdminRepo;
 use kemlock_federation::home::{HomeRecord, PromotionRecord, VaultFederation};
 use kemlock_federation::ports::{
     ApplyOutcome, HomeStatus, LogSwitches, Peer, PeerRepo, PeerState, ReplicaStore,
@@ -1280,5 +1281,58 @@ async fn a_moved_spaces_gate_lists_the_promotions_it_kept() {
             home: *other.as_bytes(),
             promotion: kemlock_crypto::hash::sha256(&there),
         }]
+    );
+}
+
+#[tokio::test]
+async fn the_siblings_of_several_owners_come_as_one_set_for_each_item() {
+    let here = memory().await;
+    let (sam, ana, zed) = (user_owner(), user_owner(), user_owner());
+    // Two writes of one item on two servers leave one version beside the head here.
+    let mut beside = Vec::new();
+    for (owner, fill) in [(sam, 1), (ana, 2), (zed, 3)] {
+        let id = ItemId::random();
+        let mut mine = draft(id, owner, None, 1);
+        mine.ciphertext = Some(vec![fill; 40]);
+        ItemStore::put(&here, mine).await.expect("written here");
+        for other in [fill + 10, fill + 20] {
+            let elsewhere = memory().await;
+            let mut theirs = draft(id, owner, None, 1);
+            theirs.ciphertext = Some(vec![other; 40]);
+            ItemStore::put(&elsewhere, theirs)
+                .await
+                .expect("written there");
+            let page = ReplicaStore::export_since(&elsewhere, owner, &VersionVector::new(), 10)
+                .await
+                .expect("export");
+            let entry = &page.entries[0];
+            let record = ChangeRecord::from_item(&entry.item, entry.lineage.clone());
+            ReplicaStore::apply(&here, &record, b"signature")
+                .await
+                .expect("applied");
+        }
+        beside.push((owner, id));
+    }
+
+    let versions = FedAdminRepo::siblings_of_owners(&here, &[sam, ana])
+        .await
+        .expect("read");
+    let sets = SiblingSet::group(versions);
+    let mut found: Vec<(Owner, ItemId, usize)> = sets
+        .iter()
+        .map(|set| (set.siblings[0].owner, set.item, set.siblings.len()))
+        .collect();
+    found.sort_by_key(|(_, id, _)| *id);
+    let mut wanted = vec![(sam, beside[0].1, 2), (ana, beside[1].1, 2)];
+    wanted.sort_by_key(|(_, id, _)| *id);
+    assert_eq!(found, wanted);
+    for set in &sets {
+        assert!(set.siblings.iter().all(|version| version.id == set.item));
+    }
+    assert!(
+        FedAdminRepo::siblings_of_owners(&here, &[])
+            .await
+            .expect("read")
+            .is_empty()
     );
 }

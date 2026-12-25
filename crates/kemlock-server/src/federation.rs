@@ -568,17 +568,8 @@ impl FederationView for View {
         owners: &'a [Owner],
     ) -> BoxFut<'a, Result<Vec<SiblingSet>, StoreError>> {
         Box::pin(async move {
-            let mut sets: Vec<SiblingSet> = Vec::new();
-            for sibling in FedAdminRepo::siblings_of_owners(self.replica.store(), owners).await? {
-                match sets.last_mut() {
-                    Some(set) if set.item == sibling.id => set.siblings.push(sibling),
-                    _ => sets.push(SiblingSet {
-                        item: sibling.id,
-                        siblings: vec![sibling],
-                    }),
-                }
-            }
-            Ok(sets)
+            let versions = FedAdminRepo::siblings_of_owners(self.replica.store(), owners).await?;
+            Ok(SiblingSet::group(versions))
         })
     }
 
