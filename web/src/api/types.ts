@@ -220,6 +220,11 @@ export interface SyncResponse {
   items: ItemDto[];
   cursor: string;
   more: boolean;
+  /**
+   * The versions two paired servers wrote apart, held beside an item's head, for the account's own
+   * vault and its spaces (absent from older servers).
+   */
+  siblings?: Array<{ itemId: string; versions: ItemDto[] }>;
 }
 
 /**

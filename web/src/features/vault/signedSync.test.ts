@@ -908,6 +908,131 @@ describe('what a space serves a browser that never saw it', () => {
     expect(run.store.items.get(A)?.data?.name).toBe('listed');
   });
 
+  /** A signed space, and `serve` for one answer: its head, and the versions held beside it. */
+  async function twoServers() {
+    const run = space('signed');
+    const listedCopy = await inSpace(A, 2, 'listed');
+    const other = await inSpace(A, 2, 'other');
+    run.listed.push({ id: A, revision: 2, hash: await hashOf(listedCopy), deleted: false });
+    /** By ciphertext, what the write checker says of a version that isn't simply signed. */
+    const verdicts = new Map<string, 'invalid' | 'former' | 'unsigned' | 'unknown'>();
+    run.deps.writes = {
+      beginSync: () => undefined,
+      verdict: async (dto) => verdicts.get(dto.ciphertext ?? '') ?? 'signed',
+    };
+    const serve = async (head: ItemDto | undefined, ...beside: ItemDto[]) => {
+      run.deps.api.sync = async () => ({
+        notModified: false,
+        page: {
+          items: head ? [head] : [],
+          cursor: 'c',
+          more: false,
+          siblings: beside.length > 0 ? [{ itemId: A, versions: beside }] : [],
+        },
+      });
+      await syncVault(run.deps, run.store);
+    };
+    const shown = () => run.store.items.get(A)?.data?.name;
+    return { ...run, listedCopy, other, verdicts, serve, shown };
+  }
+
+  it('takes the copy two servers put first when the listed one is served beside it', async () => {
+    const run = await twoServers();
+    await run.serve(run.other, run.listedCopy);
+    expect(run.shown()).toBe('other');
+    expect(run.store.held.has(A)).toBe(false);
+    expect(run.rejected).not.toHaveBeenCalled();
+    // Accepted once, it stays, whatever a later read leaves out.
+    run.store.items.delete(A);
+    await run.serve(run.other);
+    expect(run.shown()).toBe('other');
+  });
+
+  it.each([
+    ['the listed copy is not among the siblings', async () => [await inSpace(A, 2, 'third')]],
+    ['there is no sibling', async () => []],
+  ])('holds the other copy when %s', async (_why, beside) => {
+    const run = await twoServers();
+    await run.serve(run.other, ...(await beside()));
+    expect(run.shown()).toBeUndefined();
+    expect(run.store.held.get(A)?.verdict).toBe('sibling');
+  });
+
+  it.each(['invalid', 'former', 'unsigned', 'unknown'] as const)(
+    'holds the other copy when the listed one beside it is %s',
+    async (verdict) => {
+      const run = await twoServers();
+      run.verdicts.set(run.listedCopy.ciphertext ?? '', verdict);
+      await run.serve(run.other, run.listedCopy);
+      expect(run.shown()).toBeUndefined();
+      expect(run.store.held.get(A)?.verdict).toBe('sibling');
+    },
+  );
+
+  it.each(['invalid', 'former'] as const)('does not take a head that is %s for the listed copy beside it', async (verdict) => {
+    const run = await twoServers();
+    run.verdicts.set(run.other.ciphertext ?? '', verdict);
+    await run.serve(run.other, run.listedCopy);
+    expect(run.shown()).toBeUndefined();
+  });
+
+  it('holds the other copy when what is beside it is not the listed live copy', async () => {
+    const elsewhere = '55555555-5555-4555-8555-555555555555';
+    for (const change of [
+      { deleted: true },
+      { held: true },
+      { revision: 1 },
+      { collectionId: elsewhere },
+      { owner: OWN },
+      { id: B },
+    ]) {
+      const run = await twoServers();
+      await run.serve(run.other, { ...run.listedCopy, ...change });
+      expect(run.shown(), JSON.stringify(change)).toBeUndefined();
+    }
+  });
+
+  it('goes by the siblings of the answer at hand, not those of an earlier one', async () => {
+    const run = await twoServers();
+    await run.serve(undefined, run.listedCopy);
+    await run.serve(run.other);
+    expect(run.shown()).toBeUndefined();
+    // Nor does a held copy wait for a later answer that shows only it and nothing beside it.
+    await run.serve(undefined);
+    expect(run.shown()).toBeUndefined();
+    // The listed copy shown beside it lets it in.
+    await run.serve(undefined, run.listedCopy);
+    expect(run.shown()).toBe('other');
+  });
+
+  it('keeps what it shows when the server swaps head and sibling between two reads', async () => {
+    const run = await twoServers();
+    await run.serve(run.listedCopy, run.other);
+    expect(run.shown()).toBe('listed');
+    await run.serve(run.other, await inSpace(A, 2, 'third'));
+    expect(run.shown()).toBe('listed');
+    await run.serve(run.other, run.listedCopy);
+    expect(run.shown()).toBe('other');
+    await run.serve(run.listedCopy, run.other);
+    expect(run.shown()).toBe('listed');
+  });
+
+  it('does not let a copy that does not open take the place of the listed one', async () => {
+    const run = await twoServers();
+    await run.serve(run.listedCopy);
+    vi.spyOn(crypto, 'openSpaceItem').mockImplementationOnce(async () => {
+      throw new Error('the item does not open');
+    });
+    await run.serve(run.other, run.listedCopy);
+    expect(run.shown()).toBe('listed');
+    expect(run.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: A }), 'sibling');
+    // Nor is it remembered as accepted.
+    run.rejected.mockClear();
+    await run.serve(run.other);
+    expect(run.shown()).toBe('listed');
+    expect(run.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: A }), 'sibling');
+  });
+
   it('takes nothing while a removed member is back, and all of it afterwards', async () => {
     const run = space('signed');
     let back = true;

@@ -771,7 +771,15 @@ export function createManifestKeeper(deps: KeeperDeps) {
             );
           })
         : carriedEntries(checked).filter((entry) => !dropped.has(entry.id));
-      const entries = mergeEntries(base, ledger, deleted, skip, now(), over || checked.byFormer);
+      const entries = mergeEntries(
+        base,
+        ledger,
+        deleted,
+        skip,
+        now(),
+        over || checked.byFormer,
+        owner.startsWith('space:'),
+      );
       if (over) {
         const signing = new Set(entries.map((entry) => entry.id));
         const lost = new Set(

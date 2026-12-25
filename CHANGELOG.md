@@ -72,6 +72,10 @@ merged changes by their commit titles. This file keeps the summary that people r
   space's members, rights or keys could change: every attempt said "Something went wrong". The web
   vault of an owner now confirms the move as they open the space, once for each move it missed, and
   everyone else is told that an owner has to open it.
+- **Two people editing one item on two paired servers no longer hides it.** When both saved at the
+  same moment, clients said that what the server held did not match what the devices had signed, and
+  showed neither version. Spaces now get both versions, as your own vault does, and the web vault
+  shows the one the servers agreed on. The other stays on the server until an app merges the two.
 
 ## [0.5.1] - 2026-12-25
 
