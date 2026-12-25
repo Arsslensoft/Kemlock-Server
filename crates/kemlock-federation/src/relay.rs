@@ -345,8 +345,9 @@ impl<S: FedStore> Replica<S> {
     }
 
     /// The server a promotion made `vault`'s home, and its identity key when this server still
-    /// holds one that verifies the record: its own, a peer's (paired or not any more) or one it
-    /// learned for this vault. A client is given no other key to check the record with.
+    /// holds one that verifies the record: its own, a paired peer's or one it learned for this
+    /// vault. A revoked or contested peer's key checks nothing here, as it checks no change. A
+    /// client is given no other key to check the record with.
     pub async fn promotion_signer(
         &self,
         vault: Owner,
@@ -356,7 +357,7 @@ impl<S: FedStore> Replica<S> {
         let held = if new_home == self.server_id() {
             Some(self.identity().public.as_bytes().to_vec())
         } else if let Some(peer) = self.store.get_peer(new_home).await? {
-            Some(peer.identity_key)
+            (peer.state == PeerState::Paired).then_some(peer.identity_key)
         } else {
             self.store
                 .learned_keys()
@@ -499,11 +500,19 @@ mod tests {
         // A key that doesn't verify the record is not given for it.
         let forged = record.sign(&t.b.identity().signing).expect("sign").encode();
         assert_eq!(t.b.promotion_signer(t.vault, &forged).await, Ok((a, None)));
-        // A peer that is revoked keeps its row and key; one that is removed leaves neither.
+        // A peer that is revoked or contested keeps its row and key, which check nothing, as they
+        // check no change. Trusted again, the key is given again; a removed peer leaves neither.
+        for state in [PeerState::Revoked, PeerState::Contested] {
+            t.b.store.set_peer_state(a, state).await.expect("state");
+            assert_eq!(
+                t.b.promotion_signer(t.vault, &envelope).await,
+                Ok((a, None))
+            );
+        }
         t.b.store
-            .set_peer_state(a, PeerState::Revoked)
+            .set_peer_state(a, PeerState::Paired)
             .await
-            .expect("revoked");
+            .expect("paired");
         assert_eq!(
             t.b.promotion_signer(t.vault, &envelope).await,
             Ok((a, Some(key)))
