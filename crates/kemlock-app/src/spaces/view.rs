@@ -2,6 +2,7 @@
 //! members. Each reader sees what their role and grants allow, and nothing of a space they aren't
 //! in.
 
+use super::chain::ChainHead;
 use super::error::SpacesError;
 use super::ports::SpaceRepo;
 use super::support::load_state;
@@ -39,6 +40,9 @@ pub struct SpaceSummary {
     pub member: Member,
     /// Who invited the caller, by email, until they are confirmed.
     pub inviter_email: Option<String>,
+    /// The last record of the space's chain: another one than last time says that something of the
+    /// space changed. `None` for a space without a chain.
+    pub chain_head: Option<ChainHead>,
 }
 
 impl<R: SpaceRepo, U: UserRepo> ListSpaces<R, U> {
@@ -54,6 +58,7 @@ impl<R: SpaceRepo, U: UserRepo> ListSpaces<R, U> {
             .collect();
         let ids: Vec<SpaceId> = memberships.iter().map(|m| m.space).collect();
         let spaces = self.spaces.spaces(&ids).await?;
+        let heads = self.spaces.chain_heads(&ids).await?;
         let mut out: Vec<SpaceSummary> = Vec::with_capacity(memberships.len());
         for member in memberships {
             let Some(space) = spaces.iter().find(|s| s.id == member.space) else {
@@ -62,6 +67,10 @@ impl<R: SpaceRepo, U: UserRepo> ListSpaces<R, U> {
             out.push(SpaceSummary {
                 space: space.clone(),
                 inviter_email: inviter_email(&self.users, &member).await?,
+                chain_head: heads
+                    .iter()
+                    .find(|(id, _)| *id == space.id)
+                    .map(|(_, head)| *head),
                 member,
             });
         }

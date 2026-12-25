@@ -191,6 +191,27 @@ async fn an_append_stores_the_chain_and_derives_the_space_in_one_transaction() {
 }
 
 #[tokio::test]
+async fn the_heads_of_several_chains_are_read_at_once() {
+    let store = memory().await;
+    let (first, sam, before) = chained(&store).await;
+    let (second, _, other) = chained(&store).await;
+    let next = record(1, 5, sam);
+    store
+        .chain_append(first, append(Some(before), vec![next.clone()]))
+        .await
+        .expect("the append");
+    let unchained = SpaceId(Uuid::new_v4());
+
+    let mut heads = store
+        .chain_heads(&[second, unchained, first])
+        .await
+        .expect("the heads");
+    heads.sort_by_key(|(space, _)| *space != first);
+    assert_eq!(heads, [(first, head(&next)), (second, other)]);
+    assert!(store.chain_heads(&[]).await.expect("no heads").is_empty());
+}
+
+#[tokio::test]
 async fn an_append_that_doesnt_follow_the_head_is_stale_and_stores_nothing() {
     let store = memory().await;
     let (space, sam, first) = chained(&store).await;

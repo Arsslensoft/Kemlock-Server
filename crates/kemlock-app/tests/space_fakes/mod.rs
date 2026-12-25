@@ -274,6 +274,14 @@ impl<I> FakeSpaces<I> {
 }
 
 impl<I: ItemStore> SpaceRepo for FakeSpaces<I> {
+    async fn chain_heads(&self, ids: &[SpaceId]) -> Result<Vec<(SpaceId, ChainHead)>, StoreError> {
+        let mut heads = Vec::new();
+        for id in ids {
+            heads.extend(self.chain_head(*id).await?.map(|head| (*id, head)));
+        }
+        Ok(heads)
+    }
+
     async fn load(&self, id: SpaceId) -> Result<Option<SpaceState>, StoreError> {
         Ok(Self::state_of(&self.lock(), id))
     }

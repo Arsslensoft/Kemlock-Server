@@ -296,7 +296,7 @@ pub(crate) struct HeadDto {
 }
 
 impl HeadDto {
-    fn of(head: &ChainHead) -> Self {
+    pub(crate) fn of(head: &ChainHead) -> Self {
         HeadDto {
             link: b64url::encode(&head.link),
             seq: head.seq,

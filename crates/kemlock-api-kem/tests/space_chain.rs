@@ -229,6 +229,10 @@ async fn a_create_record_makes_the_space_and_the_chain_serves_it_back() {
     assert_eq!(view.json()["me"]["state"], "confirmed");
     assert_eq!(view.json()["collections"].as_array().map(Vec::len), Some(1));
 
+    // The list of spaces names the chain's last record, so a device sees that something changed.
+    let listed = sam.get("/kem/v1/spaces").await.json();
+    assert_eq!(listed[0]["chainHead"], head);
+
     // The chain comes back as the exact bytes.
     let chain_reply = sam.get(&uri(space)).await;
     assert_eq!(chain_reply.status, StatusCode::OK);

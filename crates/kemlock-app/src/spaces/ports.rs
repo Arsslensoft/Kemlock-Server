@@ -2,7 +2,7 @@
 //! in-memory fake. Like `crate::ports`, async methods return `impl Future + Send`, and every
 //! method is cancel-safe.
 
-use super::chain::{ExternalChangeMode, PendingExternal};
+use super::chain::{ChainHead, ExternalChangeMode, PendingExternal};
 use crate::ports::StoreError;
 use kemlock_domain::policies::{PoliciesBySpace, SpacePolicies};
 use kemlock_domain::spaces::{
@@ -160,6 +160,16 @@ pub trait SpaceRepo: Send + Sync {
         &self,
         ids: &[SpaceId],
     ) -> impl Future<Output = Result<Vec<Space>, StoreError>> + Send;
+
+    /// The head of the chain of each of these spaces that has one, in any order. The default is
+    /// none, for a store that keeps no chains.
+    fn chain_heads(
+        &self,
+        ids: &[SpaceId],
+    ) -> impl Future<Output = Result<Vec<(SpaceId, ChainHead)>, StoreError>> + Send {
+        let _ = ids;
+        async { Ok(Vec::new()) }
+    }
 
     /// The space that holds the collection with this id, if any does. Collection ids are chosen by
     /// clients and are unique across spaces, so creating one checks every space, not only the
