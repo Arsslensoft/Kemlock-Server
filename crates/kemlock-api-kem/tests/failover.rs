@@ -68,6 +68,14 @@ impl FederationView for FakeView {
         })
     }
 
+    fn promotion_key<'a>(
+        &'a self,
+        _vault: Owner,
+        record: &'a [u8],
+    ) -> BoxFut<'a, Result<Option<Vec<u8>>, StoreError>> {
+        Box::pin(async move { Ok((record == [7; 12]).then(|| vec![4; 8])) })
+    }
+
     fn siblings(&self, owner: Owner) -> BoxFut<'_, Result<Vec<SiblingSet>, StoreError>> {
         Box::pin(async move {
             Ok(self
@@ -301,6 +309,14 @@ async fn config_lists_the_earlier_promotions_of_a_space_only() {
     );
     for listed in [&json["vaults"][1], &json["vaults"][2]] {
         assert!(listed.get("earlierPromotions").is_none(), "{listed}");
+    }
+    // The key of the current record, for spaces.
+    for (listed, key) in [(0, true), (1, false), (2, true)] {
+        let expected = key.then(|| json!(b64url::encode(&[4; 8])));
+        assert_eq!(
+            json["vaults"][listed].get("promotionKey"),
+            expected.as_ref()
+        );
     }
 }
 

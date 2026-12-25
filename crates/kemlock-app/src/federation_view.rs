@@ -353,6 +353,16 @@ pub trait FederationView: Send + Sync {
         Box::pin(async { Ok(CancelOutcome::Unknown) })
     }
 
+    /// The identity key that verifies `record`, the vault's current promotion, when this server
+    /// holds one: the new home's, or one that home has rotated away from since it signed.
+    fn promotion_key<'a>(
+        &'a self,
+        _vault: Owner,
+        _record: &'a [u8],
+    ) -> BoxFut<'a, Result<Option<Vec<u8>>, StoreError>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The signed promotion records of `vault` before the one it holds now, oldest first, as far
     /// as this server kept them: what a space's chain that missed one names in its `fence`
     /// (docs/crypto.md, "`fence`").

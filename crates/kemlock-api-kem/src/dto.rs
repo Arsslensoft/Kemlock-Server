@@ -103,6 +103,10 @@ pub struct VaultServersDto {
     pub servers: Vec<ServerEntryDto>,
     /// The signed promotion record that made this epoch, base64url; `null` at epoch 1.
     pub promotion: Option<String>,
+    /// For a space: the identity key that verifies `promotion`, base64url. It is the home's, or
+    /// one the home has rotated away from since it signed. Left out when this server holds none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub promotion_key: Option<String>,
     /// For a space that moved more than once: the records before `promotion`, oldest first,
     /// which its chain's `fence`s name. Left out when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -125,6 +129,7 @@ impl VaultServersDto {
                 })
                 .collect(),
             promotion: servers.promotion.as_deref().map(b64url::encode),
+            promotion_key: None,
             earlier_promotions: Vec::new(),
         }
     }

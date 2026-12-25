@@ -74,6 +74,13 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
                 if let Some(servers) = known {
                     let mut listed = VaultServersDto::from_view(&servers);
                     if matches!(owner, Owner::Space(_)) {
+                        if let Some(record) = &servers.promotion {
+                            listed.promotion_key = view
+                                .promotion_key(owner, record)
+                                .await
+                                .map_err(|e| Problem::from(AppError::from(e)))?
+                                .map(|key| kemlock_app::b64url::encode(&key));
+                        }
                         listed.earlier_promotions = view
                             .earlier_promotions(owner)
                             .await

@@ -7378,6 +7378,13 @@
               "null"
             ]
           },
+          "promotionKey": {
+            "description": "For a space: the identity key that verifies `promotion`, base64url. It is the home's, or\none the home has rotated away from since it signed. Left out when this server holds none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "servers": {
             "items": {
               "$ref": "#/components/schemas/ServerEntryDto"

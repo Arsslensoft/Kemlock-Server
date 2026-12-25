@@ -563,6 +563,21 @@ impl FederationView for View {
         })
     }
 
+    fn promotion_key<'a>(
+        &'a self,
+        vault: Owner,
+        record: &'a [u8],
+    ) -> BoxFut<'a, Result<Option<Vec<u8>>, StoreError>> {
+        Box::pin(async move {
+            let (_, key) = self
+                .replica
+                .promotion_signer(vault, record)
+                .await
+                .map_err(|e| StoreError::Backend(e.to_string()))?;
+            Ok(key)
+        })
+    }
+
     fn siblings_of<'a>(
         &'a self,
         owners: &'a [Owner],

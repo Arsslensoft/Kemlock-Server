@@ -30,6 +30,7 @@
 //! in the vault's set is refused whatever key signed it.
 
 use crate::cbor::Value;
+use crate::descriptor::SKEW_SECS;
 use crate::error::{FedError, Result};
 use crate::home::{MAX_HOME_HISTORY, MAX_REPLICAS};
 use crate::message::{Request, Response};
@@ -344,34 +345,52 @@ impl<S: FedStore> Replica<S> {
         Ok(new)
     }
 
-    /// The server a promotion made `vault`'s home, and its identity key when this server still
-    /// holds one that verifies the record: its own, a paired peer's or one it learned for this
-    /// vault. A revoked or contested peer's key checks nothing here, as it checks no change. A
-    /// client is given no other key to check the record with.
+    /// The server a promotion made `vault`'s home, and the identity key that verifies the record
+    /// when this server holds one: the one in use (its own, a paired peer's, or one it learned for
+    /// this vault), or one replaced by a rotation on record here, for a record dated up to the
+    /// replacement plus the clock skew, as for changes. A key whose revocation is held is never
+    /// given, nor any key of a revoked or contested peer. A client is given no other key to check
+    /// the record with.
     pub async fn promotion_signer(
         &self,
         vault: Owner,
         record: &[u8],
     ) -> Result<(ServerId, Option<Vec<u8>>)> {
-        let new_home = crate::home::peek_promotion(record)?.new_home;
-        let held = if new_home == self.server_id() {
-            Some(self.identity().public.as_bytes().to_vec())
+        let promotion = crate::home::peek_promotion(record)?;
+        let new_home = promotion.new_home;
+        // The keys that may have signed it, each with when it was replaced: `None` for one in use.
+        let mut held: Vec<(Vec<u8>, Option<u64>)> = Vec::new();
+        if new_home == self.server_id() {
+            held.push((self.identity().public.as_bytes().to_vec(), None));
+            let rotated = self.rotated_own_keys().await?;
+            held.extend(rotated.into_iter().map(|(key, at)| (key, Some(at))));
         } else if let Some(peer) = self.store.get_peer(new_home).await? {
-            (peer.state == PeerState::Paired).then_some(peer.identity_key)
+            if peer.state == PeerState::Paired {
+                held.push((peer.identity_key, None));
+                let past = self.store.past_keys(new_home).await?;
+                held.extend(past.into_iter().map(|p| (p.key, Some(p.replaced_at))));
+            }
         } else {
-            self.store
-                .learned_keys()
-                .await?
-                .into_iter()
-                .find(|learned| learned.vault == vault && learned.server == new_home)
-                .map(|learned| learned.key)
-        };
-        let verified = held.filter(|bytes| {
+            let learned = self.store.learned_keys().await?;
+            held.extend(
+                learned
+                    .into_iter()
+                    .filter(|l| l.vault == vault && l.server == new_home)
+                    .map(|l| (l.key, None)),
+            );
+        }
+        let revoked = self.revoked_keys(new_home).await?;
+        let verifies = |bytes: &[u8]| {
             SigPublicKey::from_any_bytes(bytes).is_ok_and(|key| {
                 crate::home::open_promotion(record, &HashMap::from([(new_home, key)])).is_ok()
             })
+        };
+        let verified = held.into_iter().find(|(key, replaced_at)| {
+            replaced_at.is_none_or(|at| promotion.issued_at <= at.saturating_add(SKEW_SECS))
+                && !revoked.contains(key)
+                && verifies(key)
         });
-        Ok((new_home, verified))
+        Ok((new_home, verified.map(|(key, _)| key)))
     }
 
     /// The keys that may sign the changes this server accepts for `vault`: those of the peers it is
