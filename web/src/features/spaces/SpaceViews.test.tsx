@@ -259,7 +259,9 @@ describe('SpaceDetailView', () => {
   });
 
   it('says what a revoked or removed member could open and that keys wait', () => {
+    const base = detail();
     view({
+      detail: detail({ view: { ...base.view, space: { ...base.view.space, keysPendingSince: 1_700_000_500 } } }),
       offboarded: {
         name: 'Lee Wong',
         outcome: { exposed: [{ collection: 'c1', liveItems: 12 }], keysPending: true },
@@ -267,7 +269,18 @@ describe('SpaceDetailView', () => {
     });
     expect(screen.getByText('Lee Wong no longer has access')).toBeInTheDocument();
     expect(screen.getByText(/12 items in 1 collection/)).toBeInTheDocument();
-    expect(screen.getByText(/waits for its keys to be replaced/)).toBeInTheDocument();
+    expect(screen.getByText(/now waits for its keys to be replaced/)).toBeInTheDocument();
+  });
+
+  it('says no longer that keys wait once they are replaced', () => {
+    view({
+      offboarded: {
+        name: 'Lee Wong',
+        outcome: { exposed: [{ collection: 'c1', liveItems: 12 }], keysPending: true },
+      },
+    });
+    expect(screen.getByText(/12 items in 1 collection/)).toBeInTheDocument();
+    expect(screen.queryByText(/waits for its keys to be replaced/)).not.toBeInTheDocument();
   });
 
   it('shows the paused-writes banner while keys wait', () => {

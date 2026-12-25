@@ -59,7 +59,8 @@ merged changes by their commit titles. This file keeps the summary that people r
 - The web vault no longer lists the items of a space's collections that aren't shared with you, as locked
   rows without a name. Someone taken out of a space sees that at once on its open page.
 - After you take someone out of a space, the web vault says how many items they could open. It said there
-  were none in a space whose changes are signed. In such a space "Revoke" is gone: it did the same as
+  were none in a space whose changes are signed. Once the keys are replaced it no longer
+  says that the space waits for that. In such a space "Revoke" is gone: it did the same as
   "Remove".
 - A member of a space whose custom role lets them manage its groups sees the groups they aren't in.
 - While a space's keys wait to be replaced, a change it can't make yet is refused with that reason, not

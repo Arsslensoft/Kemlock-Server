@@ -788,7 +788,9 @@ export function SpaceDetailView({
                   items: exposed.reduce((sum, e) => sum + e.liveItems, 0),
                 })}
           </p>
-          {offboarded.outcome.keysPending ? <p>{t('space.offboarded.keys')}</p> : null}
+          {offboarded.outcome.keysPending && !replaced && (pendingKeys || keysAwaitReplacement(detail)) ? (
+            <p>{t('space.offboarded.keys')}</p>
+          ) : null}
         </Notice>
       ) : null}
 
