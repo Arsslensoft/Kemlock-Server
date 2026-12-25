@@ -1,3 +1,4 @@
+import '@/lib/zodSetup';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -7,6 +8,7 @@ import { restoreSession } from '@/app/persistence';
 import { createAppRouter } from '@/app/router';
 import { forgetEndedSession, lockVault, signOut } from '@/app/actions';
 import { startAutoLock } from '@/app/autoLock';
+import { startLive } from '@/app/live';
 import { startSessionCheck } from '@/app/sessionCheck';
 import { startOtherSessionsCleanup } from '@/app/otherSessionsCleanup';
 import { createDevicesApi } from '@/api/devices';
@@ -111,6 +113,16 @@ void restored.then(() =>
 
 // A session ended from elsewhere takes what is on screen with it, in every tab.
 startSessionCheck({ open: () => session.getState().status === 'unlocked', ping: () => api.accountKeys() });
+
+// What another device changes shows here at once: the vault, and the lists a sign-in request, a
+// space or an emergency contact changes. Only what is on screen is read again.
+const LIVE = /^(vault|devices|spaces|security,emergency)(,|$)/;
+startLive({
+  open: () => session.getState().status === 'unlocked',
+  subscribe: (listener) => session.subscribe(listener),
+  connect: () => api.live(),
+  sync: () => queryClient.invalidateQueries({ predicate: ({ queryKey }) => LIVE.test(queryKey.join()) }),
+});
 
 createRoot(root).render(
   <StrictMode>

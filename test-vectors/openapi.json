@@ -17678,7 +17678,7 @@
         "operationId": "doc_live",
         "responses": {
           "101": {
-            "description": "A WebSocket that sends {\"type\":\"sync\"} when the account's items change"
+            "description": "A WebSocket that sends {\"type\":\"sync\"} when the account's items change. A web page, which can't set headers on a WebSocket, offers the subprotocols `kemlock-live`, `kemlock-access.` followed by its access token, and `kemlock-proof.` followed by its DPoP proof"
           },
           "401": {
             "content": {

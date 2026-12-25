@@ -21,12 +21,11 @@ describe('SetupServerForm', () => {
 });
 
 describe('basicsBody', () => {
-  it('sends push, backups and the address along with who may join and the mail', () => {
+  it('sends backups and the address along with who may join and the mail', () => {
     const values = {
       ...defaultBasics('https://vault.example.co'),
       join: 'domains' as const,
       joinDomains: 'example.co',
-      push: true,
       backups: true,
       backupEvery: 'six-hours' as const,
       backupKeep: '14' as const,
@@ -42,7 +41,6 @@ describe('basicsBody', () => {
       mailFrom: '',
       mailUser: '',
       address: 'https://vault.example.co',
-      push: true,
       backups: true,
       backupEvery: 'six-hours',
       backupKeep: '14',

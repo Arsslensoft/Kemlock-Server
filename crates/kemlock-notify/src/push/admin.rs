@@ -1,4 +1,4 @@
-//! [`PushRelayAdmin`]: Klavidor's optional push relay as the admin console turns it on and off, and
+//! [`PushRelayAdmin`]: the optional push relay as the admin console turns it on and off, and
 //! where the server's own pushes stand ([`BuiltInPush`]).
 //!
 //! Turning it on is [`enable_relay`] (register with the relay, seal the key, store both) and
@@ -71,11 +71,14 @@ impl<R: PushRepo, S: SecretSeal> PushRelayAdmin<R, S> {
     }
 
     async fn current(&self) -> Result<RelayStatus, AdminError> {
+        let relay_url = self.client.address();
+        // With no address there is no relay to be registered with.
         let installation = self.repo.installation().await?;
+        let installation = installation.filter(|_| relay_url.is_some());
         Ok(RelayStatus {
             enabled: installation.is_some(),
             installation_id: installation.map(|i| i.id),
-            relay_url: self.client.base(),
+            relay_url,
             apns_configured: self.built_in.apns,
             apns_sandbox: self.built_in.apns_sandbox,
         })
@@ -93,8 +96,14 @@ where
 
     fn enable(&self) -> BoxFuture<'_, Result<RelayStatus, AdminError>> {
         Box::pin(async move {
-            if self.current().await?.enabled {
-                return self.current().await;
+            let status = self.current().await?;
+            if status.relay_url.is_none() {
+                return Err(AdminError::NotConfigured(
+                    "set KEMLOCK_PUSH_RELAY_URL first",
+                ));
+            }
+            if status.enabled {
+                return Ok(status);
             }
             match enable_relay(&self.repo, &self.seal, &self.client).await {
                 Ok(id) => tracing::info!(installation = %id, "registered with the push relay"),
@@ -112,7 +121,8 @@ where
 
     fn disable(&self) -> BoxFuture<'_, Result<RelayStatus, AdminError>> {
         Box::pin(async move {
-            if !self.current().await?.enabled {
+            // The store, not the status: what is left of a registration goes even with no address.
+            if self.repo.installation().await?.is_none() {
                 return self.current().await;
             }
             match disable_relay(&self.repo, &self.seal, &self.client).await {
@@ -137,6 +147,7 @@ mod tests {
     use axum::http::StatusCode;
     use axum::routing::{delete, post};
     use axum::{Json, Router};
+    use kemlock_app::push::{PURPOSE_PUSH_INSTALLATION_KEY, PushInstallation};
     use serde_json::json;
     use std::sync::{Arc, Mutex};
 
@@ -188,7 +199,39 @@ mod tests {
         let status = admin.status().await.expect("reads");
         assert!(!status.enabled);
         assert_eq!(status.installation_id, None);
-        assert!(status.relay_url.starts_with("http://127.0.0.1"));
+        let url = status.relay_url.expect("an address");
+        assert!(url.starts_with("http://127.0.0.1"));
+    }
+
+    #[tokio::test]
+    async fn with_no_address_it_cannot_be_turned_on_and_is_still_forgotten() {
+        for url in ["", "https://push.kemlock.app/"] {
+            let repo = MemoryPush::default();
+            let admin = PushRelayAdmin::new(
+                repo.clone(),
+                TaggedSeal,
+                RelayClient::new(url).expect("client"),
+                url,
+                BuiltInPush::default(),
+            );
+            assert!(matches!(
+                admin.enable().await,
+                Err(AdminError::NotConfigured(why)) if why.contains("KEMLOCK_PUSH_RELAY_URL")
+            ));
+            assert!(repo.installation.lock().expect("lock").is_none());
+
+            // What an earlier release left behind shows as off, and goes when turned off.
+            *repo.installation.lock().expect("lock") = Some(PushInstallation {
+                id: "inst-1".to_owned(),
+                sealed_key: TaggedSeal.seal(PURPOSE_PUSH_INSTALLATION_KEY, b"key-1"),
+            });
+            let status = admin.status().await.expect("reads");
+            assert!(!status.enabled);
+            assert_eq!(status.installation_id, None);
+            assert_eq!(status.relay_url, None);
+            admin.disable().await.expect("forgets");
+            assert!(repo.installation.lock().expect("lock").is_none());
+        }
     }
 
     #[tokio::test]

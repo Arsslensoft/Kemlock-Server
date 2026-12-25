@@ -1,12 +1,13 @@
-# The Klavidor push relay: HTTP contract
+# The push relay: HTTP contract
 
 The relay is **optional**, and off unless the operator turns it on. `kemlock-server` sends pushes
 itself: to iPhones through Apple with the operator's own key (`KEMLOCK_APNS_*`), and to Android
-phones through UnifiedPush, with no relay (see `docs/self-hosting.md`). Klavidor runs a small hosted
-relay only as a fallback for iPhones on a server that has no Apple key: the Apple key in Klavidor's
-app belongs to Klavidor, so a server without its own can't push to the app without it. A server that
-holds an Apple key never uses the relay. The relay is a separate service; this page is the contract
-between it and `kemlock-server` (`crates/kemlock-notify/src/push`).
+phones through UnifiedPush, with no relay (see `docs/self-hosting.md`). A relay is only a fallback
+for iPhones on a server that has no Apple key, and a server that holds one never uses it.
+
+There is no public relay, and no default address. Whoever wants one runs their own: a separate service
+that holds an Apple key for the app its users run, and speaks the contract on this page to
+`kemlock-server` (`crates/kemlock-notify/src/push`).
 
 ## What the relay learns
 
@@ -22,24 +23,29 @@ the app is open with the vault unlocked. The relay receives:
 
 It never receives an email, an account id, a device name, a space or an item. It can't tell which
 tokens belong to one person, and the server can't read what the push services do with a token.
-Klavidor is the operator's processor of the device tokens only, under the DPA and privacy notice
-Klavidor publishes for the relay. An operator who wants no relay leaves it off, and sets an Apple key
-instead for iPhones: the apps otherwise sync when opened and over `/kem/v1/live`.
+Whoever runs the relay is the operator's processor of the device tokens only, when it isn't the
+operator. An operator who wants no relay sets none, and sets an Apple key instead for iPhones: the
+apps otherwise sync when opened and over `/kem/v1/live`.
 
 The relay keeps, per installation: its id, a hash of its key, the time it was made and the time of
 its last send. It keeps no token after the send that carried it, and it logs no token.
 
 ## Opting in and out
 
-Nothing is typed. In the admin console an operator turns the relay on, and the server calls
+The operator first sets the relay's address, in `KEMLOCK_PUSH_RELAY_URL` or the setting of the same
+name in the admin console. Then, in the admin console, they turn the relay on, and the server calls
 `POST /v1/installations`, stores the id, and stores the key sealed under `server.key`. Turning it off
 calls `DELETE /v1/installations/{id}` and forgets both. The server forgets them even when the
-relay can't be reached, so an operator is never stuck opted in. `KEMLOCK_PUSH_RELAY_URL` points the
-server at another relay; the default is `https://push.kemlock.app`. The URL must be https (plain
+relay can't be reached, so an operator is never stuck opted in. With no address set the server
+contacts no relay, and turning one on is refused. The URL must be https (plain
 http is accepted only for a loopback address), because the key travels with every send, and the
 server never follows a redirect. The relay's name must resolve to public addresses only: the server
 looks it up before each request, refuses a private or loopback answer, and connects to the addresses it
 checked.
+
+Earlier releases defaulted to `https://push.kemlock.app`, a name that was never registered. The
+server treats it as no address: a registration made with it is forgotten at start, and nothing is sent
+there.
 
 Restoring a database without `server.key` loses the key: the server then logs that the installation
 key can't be opened, sends no push, and the operator turns the relay off and on again.

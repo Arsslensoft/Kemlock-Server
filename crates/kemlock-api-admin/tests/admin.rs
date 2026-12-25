@@ -2887,7 +2887,7 @@ async fn an_admin_cancels_the_pending_deletion_of_an_account() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Klavidor's push relay
+// The push relay
 
 /// A relay the console turns on and off, with no network. `unreachable` makes turning it on fail
 /// the way an unreachable relay does.
@@ -2903,7 +2903,7 @@ impl FakeRelay {
         kemlock_app::admin::RelayStatus {
             enabled: installation.is_some(),
             installation_id: installation,
-            relay_url: "https://push.kemlock.test".to_owned(),
+            relay_url: Some("https://push.kemlock.test".to_owned()),
             apns_configured: true,
             apns_sandbox: false,
         }
@@ -3038,6 +3038,7 @@ async fn a_server_with_no_relay_to_control_says_so() {
     let read = root.get("/admin/v1/push-relay").await;
     assert_eq!(read.status, StatusCode::OK);
     assert_eq!(read.json()["enabled"], false);
+    assert_eq!(read.json()["relayUrl"], Value::Null);
     assert_eq!(read.json()["apnsConfigured"], false);
     assert_eq!(read.json()["unifiedPush"], true);
     for action in ["enable", "disable"] {

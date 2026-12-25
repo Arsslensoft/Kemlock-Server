@@ -280,9 +280,9 @@ pub struct Snapshot {
     /// make a valid one: then `smtp_error` says why and the sender in use stays as it was.
     pub smtp: Option<SmtpConfig>,
     pub smtp_error: Option<String>,
-    /// `KEMLOCK_PUSH_RELAY`: register with Klavidor's relay when the server hasn't.
+    /// `KEMLOCK_PUSH_RELAY`: register with the push relay when the server hasn't.
     pub kemlock_relay: bool,
-    /// Klavidor's relay address; empty means the default.
+    /// The push relay's address; empty means no relay.
     pub kemlock_relay_url: String,
     /// The backup settings (`KEMLOCK_BACKUP_*`), as text. The folder is relative to the data
     /// folder when `backup_destination_saved`, and as the environment wrote it otherwise.

@@ -68,7 +68,6 @@ export const serverBasicsSchema = z.object({
   mailSecurity: z.enum(['starttls', 'tls']),
   mailFrom: z.string().trim().max(254, 'error.tooLong'),
   mailUser: z.string().trim().max(254, 'error.tooLong'),
-  push: z.boolean(),
   files: z.enum(['local', 's3']),
   folder: z.string().trim().max(500, 'error.tooLong'),
   backups: z.boolean(),

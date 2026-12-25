@@ -7,7 +7,12 @@
 //! [`LiveHub::nudge`] on each replica to reach that replica's sockets. The hub also carries the
 //! [`Notices`] the API's use cases email through.
 
+use axum::extract::Request;
 use axum::extract::ws::{Message, WebSocket};
+use axum::http::header::{AUTHORIZATION, SEC_WEBSOCKET_PROTOCOL};
+use axum::http::{HeaderMap, HeaderValue};
+use axum::middleware::Next;
+use axum::response::Response;
 use kemlock_app::notices::Notices;
 use kemlock_app::ports::Notifier;
 use kemlock_app::push::Nudge;
@@ -22,6 +27,48 @@ use uuid::Uuid;
 
 /// The text frame sent for a nudge.
 pub const SYNC_FRAME: &str = r#"{"type":"sync"}"#;
+
+/// The subprotocol a web page opens the socket with, and the one the server answers.
+pub const PAGE_PROTOCOL: &str = "kemlock-live";
+
+/// What a page puts before its access token and its DPoP proof, each offered as a subprotocol.
+const PAGE_ACCESS: &str = "kemlock-access.";
+const PAGE_PROOF: &str = "kemlock-proof.";
+
+/// The credentials a page offered among its subprotocols, as the headers every other client sends.
+fn page_headers(headers: &HeaderMap) -> Option<(HeaderValue, HeaderValue)> {
+    let mut access = None;
+    let mut proof = None;
+    for value in headers.get_all(SEC_WEBSOCKET_PROTOCOL) {
+        for offered in value.to_str().ok()?.split(',').map(str::trim) {
+            if let Some(token) = offered.strip_prefix(PAGE_ACCESS) {
+                access = Some(HeaderValue::from_str(&format!("DPoP {token}")).ok()?);
+            } else if let Some(token) = offered.strip_prefix(PAGE_PROOF) {
+                proof = Some(HeaderValue::from_str(token).ok()?);
+            }
+        }
+    }
+    let (mut access, mut proof) = (access?, proof?);
+    access.set_sensitive(true);
+    proof.set_sensitive(true);
+    Some((access, proof))
+}
+
+/// Lets a web page authenticate its socket. A page can't set a header on a WebSocket, only the
+/// subprotocols it offers, so it offers its access token and DPoP proof there. They become the
+/// headers the request is then checked by, like any other. A request that has either header
+/// already is left as it came.
+pub(crate) async fn page_credentials(mut request: Request, next: Next) -> Response {
+    let headers = request.headers_mut();
+    if !headers.contains_key(AUTHORIZATION)
+        && !headers.contains_key("dpop")
+        && let Some((access, proof)) = page_headers(headers)
+    {
+        headers.insert(AUTHORIZATION, access);
+        headers.insert("dpop", proof);
+    }
+    next.run(request).await
+}
 
 /// The owner a nudge names when every socket should sync (a replica lost its link to the others
 /// and can't know what it missed). It is the nil account, which no one has.
@@ -286,6 +333,25 @@ pub async fn serve_socket<F, Fut, G, Own>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_offers_its_credentials_as_subprotocols() {
+        let offered = |value: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(value));
+            page_headers(&headers)
+        };
+        let (access, proof) =
+            offered("kemlock-live, kemlock-access.a.b-c_d, kemlock-proof.x.y.z").expect("both");
+        assert_eq!(access, "DPoP a.b-c_d");
+        assert_eq!(proof, "x.y.z");
+        assert!(access.is_sensitive() && proof.is_sensitive());
+        // One without the other is no credential.
+        assert!(offered("kemlock-live, kemlock-access.a").is_none());
+        assert!(offered("kemlock-live, kemlock-proof.x").is_none());
+        assert!(offered("kemlock-live").is_none());
+        assert!(page_headers(&HeaderMap::new()).is_none());
+    }
     use kemlock_domain::{Hlc, ServerId, UserId};
 
     fn change() -> ChangeId {

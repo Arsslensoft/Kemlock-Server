@@ -2661,6 +2661,36 @@ async fn live_needs_authentication_and_an_upgrade() {
 }
 
 #[tokio::test]
+async fn a_page_may_authenticate_its_live_socket_with_subprotocols() {
+    let (_app, client, session) = signed_in().await;
+    // Any call, so the proofs below carry the server's nonce.
+    client
+        .get_authed("/kem/v1/live", &session.access_token)
+        .await;
+    let proof = client.proof_for("GET", "/kem/v1/live", Some(&session.access_token));
+    let offer = |proof: &str| Req {
+        no_proof: true,
+        headers: vec![(
+            "sec-websocket-protocol",
+            format!(
+                "kemlock-live, kemlock-access.{}, kemlock-proof.{proof}",
+                session.access_token
+            ),
+        )],
+        ..Req::default()
+    };
+    // Past the sign-in check: what is refused is a request that is no upgrade.
+    let page = client.once("GET", "/kem/v1/live", &offer(&proof)).await;
+    assert!(page.status.is_client_error(), "{}", page.status);
+    assert_ne!(page.status, StatusCode::UNAUTHORIZED);
+    // A proof is good once, and the token needs a real one.
+    for bad in [proof.as_str(), "x.y.z"] {
+        let refused = client.once("GET", "/kem/v1/live", &offer(bad)).await;
+        assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{bad}");
+    }
+}
+
+#[tokio::test]
 async fn a_live_session_ends_with_a_stamp_change_a_removed_device_or_a_reuse() {
     let (app, client, session) = signed_in().await;
     let user = kemlock_domain::UserId(uuid::Uuid::parse_str(&session.user_id).expect("a uuid"));

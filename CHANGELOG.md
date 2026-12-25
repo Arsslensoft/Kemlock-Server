@@ -10,8 +10,28 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+### Added
+
+- **The web vault follows the other devices at once.** While it is open it holds a live connection,
+  as the phone app and the browser extension do: a login added on the phone shows within a second or
+  so, not at the next read half a minute later. Behind a proxy that lets no WebSocket through, the
+  read every 30 seconds goes on as before.
+
+### Changed
+
+- **There is no default push relay any more.** The old default, `push.kemlock.app`, was never
+  registered. The Push card shows a relay only when you set `KEMLOCK_PUSH_RELAY_URL` to one of your
+  own, and a server registered with the old default forgets that registration.
+
+### Removed
+
+- The switch "Let the server match new items" on the Duplicates page, which could not be turned on.
+
 ### Fixed
 
+- A new request to be someone's emergency contact shows on Account security as soon as the page
+  opens, and its mail no longer says "1 days".
+- The web vault no longer logs a blocked script in the browser's console at every load.
 - **Single sign-on works from the Firefox extension.** Firefox never opened the provider's page, and the
   extension said the sign-in was cancelled. Nothing to set or update in the extension.
 

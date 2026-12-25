@@ -47,7 +47,6 @@ export interface SetupBasicsBody {
   mailFrom: string;
   mailUser: string;
   address: string;
-  push: boolean;
   backups: boolean;
   backupEvery: 'night' | 'six-hours';
   backupKeep: '7' | '14' | '30';
@@ -315,7 +314,26 @@ export function createApi(deps: ApiDeps) {
       body: { email },
     });
 
+  /**
+   * Opens the socket that says when something changed. A page can't set headers on a WebSocket, so
+   * the token and its proof go as subprotocols, which the server reads as those headers.
+   */
+  async function live(): Promise<WebSocket> {
+    const held = deps.tokens.get();
+    if (held && held.accessExpiresAt - now() < 15_000) await refresh();
+    const tokens = deps.tokens.get();
+    if (!tokens) throw new ApiError(401, undefined, 'Not signed in');
+    const url = `${deps.origin}${BASE}/live`;
+    const proof = await deps.dpop('GET', url, nonce, tokens.access);
+    return new WebSocket(url.replace(/^http/, 'ws'), [
+      'kemlock-live',
+      `kemlock-access.${tokens.access}`,
+      `kemlock-proof.${proof}`,
+    ]);
+  }
+
   return {
+    live,
     /**
      * The generic calls the feature modules (spaces, devices, Send, the admin console) build their
      * own clients on: `request` reads a JSON answer, `send` ignores the body (a 204), `raw` hands

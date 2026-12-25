@@ -168,11 +168,6 @@
 .switch-row .hint {
   margin: 4px 0 0;
 }
-/* The switch before its words stays beside them, however wide the card is. */
-.switch-row.sw-first {
-  justify-content: flex-start;
-  padding-bottom: 0;
-}
 
 /* A native checkbox drawn as a switch: role="switch" gives it the right name to a screen reader. */
 .sw {

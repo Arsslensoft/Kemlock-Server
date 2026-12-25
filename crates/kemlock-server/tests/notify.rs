@@ -159,7 +159,7 @@ async fn a_registered_server_starts_with_the_relay_that_issued_its_key() {
 
     // An address saved that is no relay's is passed over, not a reason to stay down.
     save("http://relay.example.org").await.expect("saved");
-    assert_eq!(relay(&store).await, kemlock_notify::push::DEFAULT_RELAY_URL);
+    assert_eq!(relay(&store).await, None);
 
     // Registered before the address was recorded, with another one saved: which relay issued the
     // key can't be told, so the key goes nowhere.
@@ -168,7 +168,10 @@ async fn a_registered_server_starts_with_the_relay_that_issued_its_key() {
         .set_installation(&registered)
         .await
         .expect("registered");
-    assert_eq!(relay(&store).await, "https://own.example.org");
+    assert_eq!(
+        relay(&store).await.as_deref(),
+        Some("https://own.example.org")
+    );
     assert_eq!(store.installation().await.expect("read"), None);
 
     // With the relay recorded, that one, whatever is saved.
@@ -181,11 +184,58 @@ async fn a_registered_server_starts_with_the_relay_that_issued_its_key() {
         .await
         .expect("recorded");
     save("https://other.example.org").await.expect("changed");
-    assert_eq!(relay(&store).await, "https://own.example.org");
+    assert_eq!(
+        relay(&store).await.as_deref(),
+        Some("https://own.example.org")
+    );
     assert_eq!(
         store.installation().await.expect("read"),
         Some(registered.clone())
     );
+}
+
+#[tokio::test]
+async fn a_registration_with_the_old_default_relay_is_not_configured() {
+    use kemlock_app::admin::AdminError;
+    use kemlock_app::push::{PushInstallation, PushRepo};
+    const OLD: &str = "https://push.kemlock.app";
+    let dir = TempDir::new("relay-retired");
+    // Recorded as the old default, set to it by hand, or from before addresses were recorded.
+    for (recorded, set) in [(Some(OLD), ""), (Some(OLD), OLD), (None, ""), (None, OLD)] {
+        let store = memory_store().await;
+        store
+            .set_installation(&PushInstallation {
+                id: "inst-1".to_owned(),
+                sealed_key: vec![1, 2, 3],
+            })
+            .await
+            .expect("registered");
+        if let Some(url) = recorded {
+            store.set_installation_relay(url).await.expect("recorded");
+        }
+        let started = notify::start(
+            &config(&dir.0),
+            &env(&[
+                ("KEMLOCK_PUSH_RELAY", "true"),
+                ("KEMLOCK_PUSH_RELAY_URL", set),
+            ]),
+            &store,
+            &crypto(),
+        )
+        .await
+        .expect("starts");
+        let status = started.push_relay.status().await.expect("reads");
+        assert!(!status.enabled, "{recorded:?} {set}");
+        assert_eq!(status.installation_id, None);
+        assert_eq!(status.relay_url, None);
+        assert_eq!(store.installation().await.expect("read"), None);
+        assert_eq!(store.installation_relay().await.expect("read"), None);
+        assert!(matches!(
+            started.push_relay.enable().await,
+            Err(AdminError::NotConfigured(_))
+        ));
+        assert!(!started.push_relay.disable().await.expect("off").enabled);
+    }
 }
 
 #[tokio::test]
@@ -322,15 +372,19 @@ async fn the_admin_console_can_see_and_turn_the_push_relay_of_the_server() {
     let status = started.push_relay.status().await.expect("reads");
     assert!(!status.enabled, "off until the server registers");
     assert_eq!(status.installation_id, None);
-    assert_eq!(status.relay_url, "https://push.example.org");
+    assert_eq!(
+        status.relay_url.as_deref(),
+        Some("https://push.example.org")
+    );
 
-    let dir = TempDir::new("admin-relay-default");
+    // No default: with no address set there is no relay.
+    let dir = TempDir::new("admin-relay-none");
     let started = notify::start(&config(&dir.0), &env(&[]), &memory_store().await, &crypto())
         .await
         .expect("starts");
     assert_eq!(
         started.push_relay.status().await.expect("reads").relay_url,
-        "https://push.kemlock.app"
+        None
     );
 }
 

@@ -149,8 +149,6 @@
   "dup.how.title": "Found in this browser, from values that never left it",
   "dup.how.body": "This browser compared normalised values of the items it has opened, and checked that each group really matches. The server learned nothing.",
   "dup.how.checked": "Checked {count, plural, one {# item} other {# items}}.",
-  "dup.server.label": "Let the server match new items",
-  "dup.server.hint": "This server can't do that yet. Matching stays in this browser.",
   "dup.filter.label": "Kind of duplicate",
   "dup.filter.all": "All",
   "dup.filter.places": "In two places",

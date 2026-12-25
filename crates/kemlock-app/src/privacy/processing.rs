@@ -52,7 +52,7 @@ fn recipients(inputs: &ProcessingInputs) -> Vec<Recipient> {
     }
     if inputs.push_relay {
         out.push(Recipient {
-            name: "Klavidor push relay".to_owned(),
+            name: "Push relay".to_owned(),
             role: "processor, under a DPA",
             data: "device push tokens, the server's installation id, the server's IP address and times; no email, account id or item",
         });

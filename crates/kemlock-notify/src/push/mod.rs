@@ -7,9 +7,9 @@
 //!   ([`UnifiedPushSender`]). The type travels only inside an encrypted body (RFC 8291), the same
 //!   length for both.
 //!
-//! Klavidor's hosted relay ([`RelayClient`]; see `docs/push-relay.md` for its small HTTP contract)
-//! is an optional fallback for iPhones on a server that has no Apple key. An operator who opts in
-//! registers the server once and gets an installation id and key; from then on the server sends
+//! A push relay ([`RelayClient`]; see `docs/push-relay.md` for its small HTTP contract) is an
+//! optional fallback for iPhones on a server that has no Apple key. There is none unless the
+//! operator gives an address. An operator who opts in registers the server once and gets an installation id and key; from then on the server sends
 //! the relay "sync now" for the tokens of those iPhones. The relay sees only those tokens, the
 //! installation id and the nudge: no email, account id or item. It is off unless the operator
 //! turns it on.
@@ -56,14 +56,14 @@ pub(crate) fn failure_text(error: reqwest::Error) -> String {
     text
 }
 
-/// Where Klavidor runs the relay unless `KEMLOCK_PUSH_RELAY_URL` says otherwise.
-pub const DEFAULT_RELAY_URL: &str = "https://push.kemlock.app";
-
 /// The most tokens one send carries; more go in further sends.
 pub const MAX_TOKENS_PER_SEND: usize = 500;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RelayError {
+    /// No relay address is set.
+    #[error("no push relay address is set")]
+    NotConfigured,
     /// The URL is not one the server may send credentials to.
     #[error("the relay URL must be https (or loopback http)")]
     BadUrl,
@@ -158,19 +158,34 @@ pub struct RelayClient {
     base: std::sync::Arc<std::sync::RwLock<String>>,
 }
 
-fn allowed_url(url: &str) -> bool {
-    kemlock_app::push::is_relay_url(url)
+/// Whether `url` names `push.kemlock.app`, the address earlier releases defaulted to. The name was
+/// never registered, so it is no relay: whoever registers it must get nothing.
+pub fn is_retired_relay_url(url: &str) -> bool {
+    url::Url::parse(url.trim()).is_ok_and(|url| {
+        url.host_str()
+            .is_some_and(|host| host.trim_end_matches('.') == "push.kemlock.app")
+    })
+}
+
+/// `url` tidied, empty for no relay. The retired default counts as none.
+fn relay_base(url: &str) -> Result<String, RelayError> {
+    let base = url.trim().trim_end_matches('/');
+    if base.is_empty() || is_retired_relay_url(base) {
+        return Ok(String::new());
+    }
+    if !kemlock_app::push::is_relay_url(base) {
+        return Err(RelayError::BadUrl);
+    }
+    Ok(base.to_owned())
 }
 
 impl RelayClient {
     /// A client for the relay at `base_url`. The installation key travels with every send, so
     /// the URL must be https; plain http is accepted only for the loopback address, for tests
-    /// and for a relay behind a local proxy.
+    /// and for a relay behind a local proxy. An empty address is no relay: every request is
+    /// refused before it is made.
     pub fn new(base_url: &str) -> Result<Self, RelayError> {
-        let base = base_url.trim().trim_end_matches('/').to_owned();
-        if !allowed_url(&base) {
-            return Err(RelayError::BadUrl);
-        }
+        let base = relay_base(base_url)?;
         let http = Self::builder()
             .build()
             .map_err(|e| RelayError::Transport(failure_text(e)))?;
@@ -199,7 +214,8 @@ impl RelayClient {
     /// network. The loopback relay (plain `http`, for tests and a relay behind a local proxy) is
     /// the operator's own and is not held to it.
     async fn client(&self) -> Result<reqwest::Client, RelayError> {
-        let url = url::Url::parse(&self.base()).map_err(|_| RelayError::BadUrl)?;
+        let base = self.address().ok_or(RelayError::NotConfigured)?;
+        let url = url::Url::parse(&base).map_err(|_| RelayError::BadUrl)?;
         if url.scheme() != "https" {
             return Ok(self.http.clone());
         }
@@ -239,7 +255,12 @@ impl RelayClient {
             .map_err(|e| RelayError::Transport(failure_text(e)))
     }
 
-    /// The relay's address now.
+    /// The relay's address now, or none when no relay is set.
+    pub fn address(&self) -> Option<String> {
+        Some(self.base()).filter(|base| !base.is_empty())
+    }
+
+    /// The relay's address now; empty when no relay is set.
     pub fn base(&self) -> String {
         self.base
             .read()
@@ -250,10 +271,7 @@ impl RelayClient {
     /// Talks to the relay at `base_url` from now on, in every clone. The same checks as
     /// [`RelayClient::new`]; a bad address leaves the client as it was.
     pub fn set_base(&self, base_url: &str) -> Result<(), RelayError> {
-        let base = base_url.trim().trim_end_matches('/').to_owned();
-        if !allowed_url(&base) {
-            return Err(RelayError::BadUrl);
-        }
+        let base = relay_base(base_url)?;
         *self
             .base
             .write()

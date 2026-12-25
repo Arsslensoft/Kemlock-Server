@@ -792,8 +792,8 @@ pub struct UpdateRequestRequest {
 
 // ---- push relay ----
 
-/// Where push stands: the Apple push and UnifiedPush the server sends itself, and Klavidor's
-/// optional relay.
+/// Where push stands: the Apple push and UnifiedPush the server sends itself, and the optional push
+/// relay.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PushRelayDto {
@@ -802,8 +802,8 @@ pub struct PushRelayDto {
     pub enabled: bool,
     /// The relay's id for this server. The key it holds is never shown.
     pub installation_id: Option<String>,
-    /// The relay the server talks to.
-    pub relay_url: String,
+    /// The relay the server talks to, or null when no relay address is set.
+    pub relay_url: Option<String>,
     /// Whether the server holds an Apple push key and sends to iPhones itself, with no relay.
     pub apns_configured: bool,
     /// Whether that Apple key pushes through Apple's sandbox, for development builds of the app.

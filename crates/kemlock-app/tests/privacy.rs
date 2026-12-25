@@ -799,7 +799,7 @@ async fn the_processing_summary_follows_the_settings() {
         .collect();
     assert_eq!(names.len(), 3);
     assert!(names.iter().any(|n| n.contains("smtp.example.org")));
-    assert!(names.iter().any(|n| n.contains("push relay")));
+    assert!(names.iter().any(|n| n.contains("Push relay")));
     assert!(names.iter().any(|n| n.contains("s3.example.org")));
     let row = summary.json["retention"]
         .as_array()

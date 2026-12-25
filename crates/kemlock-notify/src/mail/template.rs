@@ -210,7 +210,7 @@ fn emergency(notice: &EmergencyNotice, brand: &Branding) -> Rendered {
             "You were named an emergency contact",
             format!(
                 "Someone named you as an emergency contact for their vault, with {access} after \
-                 a waiting time of {days} days. Open {} to accept or decline.",
+                 a waiting time of {span}. Open {} to accept or decline.",
                 brand.app_name
             ),
         ),
@@ -224,7 +224,7 @@ fn emergency(notice: &EmergencyNotice, brand: &Branding) -> Rendered {
             "You are now an emergency contact",
             format!(
                 "You were confirmed as an emergency contact, with {access}. You can ask for \
-                 access from the app; the owner then has {days} days to refuse."
+                 access from the app; the owner then has {span} to refuse."
             ),
         ),
         EmergencyEvent::RecoveryInitiated => (
@@ -237,7 +237,7 @@ fn emergency(notice: &EmergencyNotice, brand: &Branding) -> Rendered {
         ),
         EmergencyEvent::Approved => (
             "Emergency access was granted",
-            format!("The waiting time of {days} days is over and {access} is granted."),
+            format!("The waiting time of {span} is over and {access} is granted."),
         ),
         EmergencyEvent::Rejected => (
             "Emergency access was refused",
@@ -758,6 +758,24 @@ mod tests {
         );
         assert!(r.text.contains("7 days"));
         assert!(r.text.contains("view access"));
+    }
+
+    #[test]
+    fn a_wait_of_one_day_is_not_one_days() {
+        for event in [
+            EmergencyEvent::Invited,
+            EmergencyEvent::Confirmed,
+            EmergencyEvent::RecoveryInitiated,
+            EmergencyEvent::Approved,
+        ] {
+            let Notice::Emergency(mut notice) = emergency_notice(event, EmergencyKind::View) else {
+                unreachable!("an emergency notice");
+            };
+            notice.wait_days = 1;
+            let r = render(&Notice::Emergency(notice), &brand());
+            assert!(r.text.contains("1 day"));
+            assert!(!r.text.contains("1 days"));
+        }
     }
 
     #[test]

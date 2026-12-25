@@ -1,8 +1,8 @@
 // The push panel (`/admin/v1/push-relay`): the pushes the server sends itself (Apple, when it holds
-// an APNs key, and UnifiedPush, always), and under them Klavidor's hosted relay, an optional fallback
-// for iPhones on a server with no Apple key. Turning the relay on registers the server; turning it
-// off erases the installation at the relay and here. Both are writes, so both ask for a step-up
-// check.
+// an APNs key, and UnifiedPush, always), and under them the push relay, an optional fallback for
+// iPhones on a server with no Apple key, shown only when the server has a relay address. Turning the
+// relay on registers the server; turning it off erases the installation at the relay and here. Both
+// are writes, so both ask for a step-up check.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { PushRelay } from '@/api/admin';
@@ -62,32 +62,34 @@ export function PushRelayCard({
             <div className="grow">{t('admin.push.android')}</div>
             <span className="tag ok">{t('admin.push.android.on')}</span>
           </div>
-          <div className="row" role="group" aria-labelledby="h-push-relay">
-            <div className="grow">
-              <h3 id="h-push-relay" className="row-title">{t('admin.push.relay.title')}</h3>
-              <div className="hint">{relay.enabled ? t('admin.push.onBody') : t('admin.push.relay.lede')}</div>
-              <div className="hint">
-                {t('admin.push.relay')} <span className="mono">{relay.relayUrl}</span>
-              </div>
-              {relay.enabled ? (
+          {relay.relayUrl ? (
+            <div className="row" role="group" aria-labelledby="h-push-relay">
+              <div className="grow">
+                <h3 id="h-push-relay" className="row-title">{t('admin.push.relay.title')}</h3>
+                <div className="hint">{relay.enabled ? t('admin.push.onBody') : t('admin.push.relay.lede')}</div>
                 <div className="hint">
-                  {t('admin.push.installation')} <span className="mono">{relay.installationId ?? '—'}</span>
+                  {t('admin.push.relay')} <span className="mono">{relay.relayUrl}</span>
                 </div>
-              ) : null}
+                {relay.enabled ? (
+                  <div className="hint">
+                    {t('admin.push.installation')} <span className="mono">{relay.installationId ?? '—'}</span>
+                  </div>
+                ) : null}
+              </div>
+              <span className={relay.enabled ? 'tag ok' : 'tag mute'}>
+                {relay.enabled ? t('admin.push.on') : t('admin.push.off')}
+              </span>
+              {relay.enabled ? (
+                <Button variant="danger" size="small" isDisabled={busy} onPress={() => setConfirm(true)}>
+                  {t('admin.push.disable')}
+                </Button>
+              ) : (
+                <Button size="small" isDisabled={busy} onPress={onEnable}>
+                  {t('admin.push.enable')}
+                </Button>
+              )}
             </div>
-            <span className={relay.enabled ? 'tag ok' : 'tag mute'}>
-              {relay.enabled ? t('admin.push.on') : t('admin.push.off')}
-            </span>
-            {relay.enabled ? (
-              <Button variant="danger" size="small" isDisabled={busy} onPress={() => setConfirm(true)}>
-                {t('admin.push.disable')}
-              </Button>
-            ) : (
-              <Button size="small" isDisabled={busy} onPress={onEnable}>
-                {t('admin.push.enable')}
-              </Button>
-            )}
-          </div>
+          ) : null}
         </>
       ) : error ? null : (
         <p className="row" role="status">

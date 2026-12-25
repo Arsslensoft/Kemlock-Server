@@ -8,9 +8,10 @@
 //! The server pushes to iPhones itself with an Apple key,
 //! `KEMLOCK_APNS_KEY_FILE`, `KEMLOCK_APNS_KEY_ID` and `KEMLOCK_APNS_TEAM_ID` (all three or none),
 //! `KEMLOCK_APNS_TOPIC` (default `com.arsslensoft.kemlock`) and `KEMLOCK_APNS_SANDBOX` (default false); to
-//! Android phones through UnifiedPush with no setting. The hosted relay is an optional fallback for
-//! iPhones, off unless turned on: `KEMLOCK_PUSH_RELAY` (`true` registers this server with the relay
-//! at start when it hasn't yet) and `KEMLOCK_PUSH_RELAY_URL` (another relay than Klavidor's).
+//! Android phones through UnifiedPush with no setting. A push relay is an optional fallback for
+//! iPhones, off unless turned on: `KEMLOCK_PUSH_RELAY_URL` (the relay's address; there is no
+//! default) and `KEMLOCK_PUSH_RELAY` (`true` registers this server with it at start when it hasn't
+//! yet).
 
 use crate::adapters::ServerCrypto;
 use crate::app::RunError;
@@ -30,8 +31,8 @@ use kemlock_notify::mail::{
     AdminMail, Branding, LogMailer, MailOutbox, Mailer, SmtpConfig, SmtpMailer,
 };
 use kemlock_notify::push::{
-    ApnsConfig, ApnsSender, BuiltInPush, DEFAULT_RELAY_URL, DirectSenders, PushDispatcher,
-    PushRelayAdmin, RelayClient, UnifiedPushSender, enable_relay,
+    ApnsConfig, ApnsSender, BuiltInPush, DirectSenders, PushDispatcher, PushRelayAdmin,
+    RelayClient, UnifiedPushSender, enable_relay, is_retired_relay_url,
 };
 use kemlock_store_sql::SqlStore;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -49,7 +50,7 @@ pub struct Notifications {
     /// The same SMTP server for the admin console's alerts and invitations to the server; says no
     /// mail is set up without `KEMLOCK_SMTP_HOST`.
     pub admin_mail: AdminMail,
-    /// Shows push for the admin console and turns Klavidor's optional relay on and off
+    /// Shows push for the admin console and turns the optional relay on and off
     /// (`/admin/v1/push-relay`).
     pub push_relay: Arc<dyn PushRelayControl>,
     /// Applies the saved push settings to the running relays.
@@ -153,7 +154,7 @@ pub async fn start(
         unified_push: UnifiedPushSender::from_lookup(env).map_err(RunError::Config)?,
     };
 
-    // Klavidor's optional push relay. It does nothing until the server has registered with it.
+    // The optional push relay. It does nothing until the server has registered with it.
     let (relay_url, register_again) = relay_at_start(config, env, store).await?;
     let client = RelayClient::new(&relay_url)
         .map_err(|e| RunError::Config(format!("KEMLOCK_PUSH_RELAY_URL: {e}")))?;
@@ -194,15 +195,17 @@ pub async fn start(
     })
 }
 
-/// The relay to talk to from the start, before anything is sent, and whether to register with
-/// it anew. A server that is registered talks to the relay that issued its installation, whatever
-/// is set now: the key never goes to another. Otherwise the address that is set counts: the
-/// environment, the config file, then what the console saved.
+/// The relay to talk to from the start (empty for none), before anything is sent, and whether to
+/// register with it anew. A server that is registered talks to the relay that issued its
+/// installation, whatever is set now: the key never goes to another. Otherwise the address that is
+/// set counts: the environment, the config file, then what the console saved. There is no default.
 ///
-/// An installation made by an earlier release has no relay recorded. Such a release started with
-/// the environment's address or Klavidor's, and took the file's or the console's only while it was
-/// not registered. So when one of those names another relay there is no telling which issued the
-/// key: it is dropped, and the server registers again with the relay that is set.
+/// An installation made by an earlier release may have no relay recorded. Such a release started
+/// with the environment's address or its default, and took the file's or the console's only while
+/// it was not registered. So when one of those names a relay there is no telling which issued the
+/// key: it is dropped, and the server registers again with the relay that is set. A registration
+/// with the old default, or one of no known relay with none set, is forgotten here and nothing is
+/// sent anywhere.
 async fn relay_at_start(
     config: &Config,
     env: &dyn Fn(&str) -> Option<String>,
@@ -220,7 +223,7 @@ async fn relay_at_start(
         .map(|(_, value)| value);
     let tidy = |url: String| {
         let url = url.trim().trim_end_matches('/').to_owned();
-        (!url.is_empty()).then_some(url)
+        (!url.is_empty() && !is_retired_relay_url(&url)).then_some(url)
     };
     let from_environment = env("KEMLOCK_PUSH_RELAY_URL").and_then(tidy);
     // An address of the file or the console that is no relay's is passed over, as it was: only
@@ -238,44 +241,54 @@ async fn relay_at_start(
             }
             usable
         });
-    let default = DEFAULT_RELAY_URL.trim_end_matches('/');
-    let set = from_environment
-        .clone()
-        .or(from_settings)
-        .unwrap_or_else(|| default.to_owned());
+    let set = from_environment.clone().or(from_settings);
     if store.installation().await.map_err(failed)?.is_none() {
-        return Ok((set, false));
+        return Ok((set.unwrap_or_default(), false));
     }
-    if let Some(issued_by) = store.installation_relay().await.map_err(failed)? {
-        if issued_by != set {
-            tracing::warn!(
-                relay = %issued_by,
-                "the server is registered with this push relay, so it stays; turn the relay off before changing its address"
-            );
+    match store.installation_relay().await.map_err(failed)? {
+        Some(issued_by) if !is_retired_relay_url(&issued_by) => {
+            if set.as_ref() != Some(&issued_by) {
+                tracing::warn!(
+                    relay = %issued_by,
+                    "the server is registered with this push relay, so it stays; turn the relay off before changing its address"
+                );
+            }
+            return Ok((issued_by, false));
         }
-        return Ok((issued_by, false));
-    }
-    if from_environment.is_some() || set == default {
-        store.set_installation_relay(&set).await.map_err(failed)?;
-        return Ok((set, false));
+        None => {
+            if let Some(set) = &set {
+                if from_environment.is_some() {
+                    store.set_installation_relay(set).await.map_err(failed)?;
+                    return Ok((set.clone(), false));
+                }
+                tracing::warn!(
+                    relay = %set,
+                    "which relay issued this server's push key was not recorded: registering again with the one that is set"
+                );
+                store.clear_installation().await.map_err(failed)?;
+                return Ok((set.clone(), true));
+            }
+        }
+        Some(_) => {}
     }
     tracing::warn!(
-        relay = %set,
-        "which relay issued this server's push key was not recorded: registering again with the one that is set"
+        "the server was registered with a push relay that is no longer a default: that registration is forgotten and nothing is sent there"
     );
     store.clear_installation().await.map_err(failed)?;
-    Ok((set, true))
+    Ok((set.unwrap_or_default(), false))
 }
 
 /// What the push relay last followed, so a snapshot that changed something else leaves it be.
 #[derive(Default)]
 struct Followed {
     registered: bool,
+    /// Whether the warning for a relay turned on with no address was given.
+    unaddressed: bool,
 }
 
-/// Makes the push relay follow the saved settings while the server runs: Klavidor's client is
-/// pointed at the relay address now set, and the server registers with Klavidor's relay the first
-/// time `KEMLOCK_PUSH_RELAY` turns on.
+/// Makes the push relay follow the saved settings while the server runs: the relay's client is
+/// pointed at the relay address now set, and the server registers with that relay the first time
+/// `KEMLOCK_PUSH_RELAY` is on with an address.
 #[derive(Clone)]
 pub struct PushFollower {
     client: RelayClient,
@@ -303,15 +316,24 @@ impl PushFollower {
     /// Applies `snapshot`. Call it from a Tokio runtime: registering is a background task.
     pub fn follow(&self, snapshot: &Snapshot) {
         let mut followed = self.followed.lock().unwrap_or_else(PoisonError::into_inner);
-        let url = if snapshot.kemlock_relay_url.trim().is_empty() {
-            DEFAULT_RELAY_URL.to_owned()
+        // Empty for no relay; the retired default counts as none.
+        let url = snapshot.kemlock_relay_url.trim().trim_end_matches('/');
+        let url = if is_retired_relay_url(url) {
+            String::new()
         } else {
-            snapshot.kemlock_relay_url.trim().to_owned()
+            url.to_owned()
         };
-        let url = url.trim_end_matches('/').to_owned();
+        let unaddressed = snapshot.kemlock_relay && url.is_empty();
+        if unaddressed && !followed.unaddressed {
+            tracing::warn!(
+                "KEMLOCK_PUSH_RELAY is on but no relay address is set, so it does nothing: set KEMLOCK_PUSH_RELAY_URL"
+            );
+        }
+        followed.unaddressed = unaddressed;
+        let wanted = snapshot.kemlock_relay && !url.is_empty();
+        let register = wanted && !followed.registered;
+        followed.registered = wanted;
         let move_to = (url != self.client.base()).then_some(url);
-        let register = snapshot.kemlock_relay && !followed.registered;
-        followed.registered = snapshot.kemlock_relay;
         drop(followed);
         if move_to.is_none() && !register {
             return;
@@ -327,7 +349,7 @@ impl PushFollower {
                 match store.installation().await {
                     Ok(None) => {
                         if let Err(error) = client.set_base(&url) {
-                            tracing::warn!(%error, "the Klavidor push relay address is unusable; the old one stays");
+                            tracing::warn!(%error, "the push relay address is unusable; the old one stays");
                             return;
                         }
                     }

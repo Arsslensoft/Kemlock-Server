@@ -59,11 +59,10 @@ describe('DuplicatesView', () => {
     expect(screen.getByText('Same note text')).toBeInTheDocument();
   });
 
-  it('says the server is not involved, and the switch to let it match is off and disabled', async () => {
+  it('says the server is not involved, and offers no switch to let it match', async () => {
     await renderInRouter(<Harness />);
-    const toggle = screen.getByRole('switch', { name: 'Let the server match new items' });
-    expect(toggle).toBeDisabled();
-    expect(toggle).not.toBeChecked();
+    expect(screen.getByText('Found in this browser, from values that never left it')).toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   });
 
   it('narrows by kind and to groups in two places', async () => {

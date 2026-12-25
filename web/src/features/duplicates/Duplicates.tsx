@@ -420,13 +420,6 @@ export function DuplicatesView({
             <h2 id="h-how">{t('dup.how.title')}</h2>
             <p>{t('dup.how.body')}</p>
             <p className="hint">{t('dup.how.checked', { count: total })}</p>
-            <div className="switch-row sw-first">
-              <input id="dup-server" className="sw" type="checkbox" role="switch" checked={false} disabled readOnly />
-              <div>
-                <label htmlFor="dup-server">{t('dup.server.label')}</label>
-                <div className="hint">{t('dup.server.hint')}</div>
-              </div>
-            </div>
           </div>
         </div>
       </section>

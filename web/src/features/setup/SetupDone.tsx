@@ -65,7 +65,6 @@ export default function SetupDone() {
             <Row term={t('setup.done.email')}>
               {basics.mailHost ? basics.mailHost : overview.data?.mailConfigured ? t('setup.done.on') : t('setup.done.off')}
             </Row>
-            <Row term={t('setup.done.push')}>{basics.push ? t('setup.done.on') : t('setup.done.off')}</Row>
             <Row term={t('setup.done.files')}>
               {basics.files === 'local' ? (
                 <>

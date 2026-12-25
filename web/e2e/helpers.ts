@@ -81,7 +81,7 @@ export function watchForCspProblems(page: Page): string[] {
   const problems: string[] = [];
   page.on('console', (message) => {
     const text = message.text();
-    if (/content security policy|trusted type/i.test(text)) problems.push(text);
+    if (/content security policy|trusted ?(type|script|html)/i.test(text)) problems.push(text);
   });
   page.on('pageerror', (error) => problems.push(error.message));
   return problems;
