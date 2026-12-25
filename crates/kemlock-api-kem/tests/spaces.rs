@@ -1770,7 +1770,12 @@ impl FederationView for HomeElsewhere {
     fn siblings(&self, _owner: Owner) -> Seen<'_, Vec<SiblingSet>> {
         Box::pin(async { Ok(Vec::new()) })
     }
-    fn resolve_siblings(&self, _owner: Owner, _item: ItemId) -> Seen<'_, u64> {
+    fn resolve_siblings(
+        &self,
+        _owner: Owner,
+        _item: ItemId,
+        _resolution: Resolution,
+    ) -> Seen<'_, u64> {
         Box::pin(async { Ok(0) })
     }
     fn is_replica_account(&self, _user: UserId) -> Seen<'_, bool> {
