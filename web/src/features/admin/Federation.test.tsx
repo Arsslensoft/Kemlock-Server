@@ -404,6 +404,7 @@ describe('FederationView', () => {
       />,
     );
     expect(screen.getByText('Home server asks to become the home')).toBeInTheDocument();
+    expect(screen.getByText(/^Hand over home: Home server becomes the server where/)).toBeInTheDocument();
     expect(onAcceptDemotion).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Hand over the home of Side projects to Home server' }));
     expect(onAcceptDemotion).toHaveBeenCalledWith(expect.objectContaining({ id: 'v2' }), 'a'.repeat(32));

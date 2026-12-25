@@ -585,6 +585,9 @@ export function FederationView({
                             <div className="adm-cell-sub">
                               {t('admin.fed.demotion.sub')} · {relative(promotion.at, now)}
                             </div>
+                            {homeHere ? (
+                              <div className="adm-cell-sub">{t('admin.fed.demotion.explain', { peer: nameOf(promotion.newHomeId) })}</div>
+                            ) : null}
                           </div>
                         ),
                       )}

@@ -538,6 +538,7 @@
   "admin.fed.demotion.asks": "{peer} asks to become the home",
   "admin.fed.demotion.sub": "Not synced until you decide",
   "admin.fed.demotion.accept": "Hand over home",
+  "admin.fed.demotion.explain": "Hand over home: {peer} becomes the server where members and rights are changed, and this server keeps a copy.",
   "admin.fed.demotion.accept.of": "Hand over the home of {name} to {peer}",
   "admin.fed.promotion.accept": "Accept new home",
   "admin.fed.promotion.accept.of": "Accept {peer} as the home of {name}",

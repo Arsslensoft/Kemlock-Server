@@ -123,6 +123,13 @@ export function describeError(error: unknown): Described {
         return { id: 'error.stale' };
       case 'forbidden':
         return { id: 'error.forbidden' };
+      // A replica of the vault: members, rights and keys are changed at its home server.
+      case 'home-only': {
+        const home = error.problem?.['home'] as { address?: unknown } | undefined;
+        return typeof home?.address === 'string'
+          ? { id: 'error.homeOnlyAt', values: { address: home.address } }
+          : { id: 'error.homeOnly' };
+      }
       // "Require single sign-on" of a space: the password or passkey was not what was wrong.
       case 'sso-required':
         return { id: 'error.ssoRequired' };
