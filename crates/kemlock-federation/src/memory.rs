@@ -20,6 +20,7 @@ use crate::sendsync::{SendApply, SendSync};
 use crate::spaces::{SpaceMirror, SpaceRecord, SpaceSnapshot};
 use crate::tagsync::{ItemTags, TagSync};
 use crate::wire::ChangeKey;
+use kemlock_app::federation_view::Resolution;
 use kemlock_app::ports::StoreError;
 use kemlock_domain::BlobId;
 use kemlock_domain::sends::{SendId, SendRecord};
@@ -976,7 +977,12 @@ impl ReplicaStore for MemoryStore {
             .unwrap_or_default())
     }
 
-    async fn resolve_siblings(&self, owner: Owner, item: ItemId) -> Result<u64, StoreError> {
+    async fn resolve_siblings(
+        &self,
+        owner: Owner,
+        item: ItemId,
+        resolution: &Resolution,
+    ) -> Result<u64, StoreError> {
         let mut st = self.lock();
         let Some(head) = st.heads.get(&item).cloned() else {
             return Ok(0);
@@ -984,9 +990,17 @@ impl ReplicaStore for MemoryStore {
         if head.owner != owner {
             return Ok(0);
         }
-        let Some(siblings) = st.siblings.get(&item).cloned() else {
+        // This store keeps no space members, so there is no one to check the actor against.
+        let (siblings, kept): (Vec<Item>, Vec<Item>) = st
+            .siblings
+            .get(&item)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .partition(|sibling| resolution.drops(sibling, head.revision));
+        if siblings.is_empty() {
             return Ok(0);
-        };
+        }
         st.ensure_meta(&head);
         let head_key = ChangeKey::of(&head.change);
         let signed = st
@@ -1008,7 +1022,11 @@ impl ReplicaStore for MemoryStore {
             }
             meta.lineage.truncate(MAX_LINEAGE);
         }
-        st.siblings.remove(&item);
+        if kept.is_empty() {
+            st.siblings.remove(&item);
+        } else {
+            st.siblings.insert(item, kept);
+        }
         Ok(siblings.len() as u64)
     }
 }
@@ -1037,6 +1055,19 @@ impl MemoryStore {
 }
 
 impl crate::extra::FedAdminRepo for MemoryStore {
+    async fn siblings_of_owners(&self, owners: &[Owner]) -> Result<Vec<Item>, StoreError> {
+        let mut found: Vec<Item> = self
+            .lock()
+            .siblings
+            .values()
+            .flatten()
+            .filter(|i| owners.contains(&i.owner))
+            .cloned()
+            .collect();
+        found.sort_by_key(|i| (i.id, i.change.origin, i.change.seq));
+        Ok(found)
+    }
+
     async fn put_offer(&self, offer: &crate::extra::StoredOffer) -> Result<(), StoreError> {
         self.extras().offers.insert(offer.vault, offer.clone());
         Ok(())

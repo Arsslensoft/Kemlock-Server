@@ -16,7 +16,9 @@ use axum::http::StatusCode;
 use common::{App, Client, Reply, Req, Session, b64, register_and_sign_in_with};
 use kemlock_api_kem::spaces_router;
 use kemlock_api_kem::testing::DpopSigner;
-use kemlock_app::federation_view::{BoxFut, FederationView, SharedView, SiblingSet, VaultServers};
+use kemlock_app::federation_view::{
+    BoxFut, FederationView, MergedVersion, Resolution, SharedView, SiblingSet, VaultServers,
+};
 use kemlock_app::notices::{BoxFuture, InvitationNotice, Notice, Outbox, SignInHint};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{
@@ -2422,7 +2424,7 @@ async fn inviting_by_email_is_limited_per_caller_apart_from_lookups() {
 #[derive(Default)]
 struct Beside {
     sets: std::sync::Mutex<Vec<(Owner, SiblingSet)>>,
-    resolved: std::sync::Mutex<Vec<(Owner, ItemId)>>,
+    resolved: std::sync::Mutex<Vec<(Owner, ItemId, Resolution)>>,
 }
 
 impl FederationView for Beside {
@@ -2441,9 +2443,17 @@ impl FederationView for Beside {
         })
     }
 
-    fn resolve_siblings(&self, owner: Owner, item: ItemId) -> BoxFut<'_, Result<u64, StoreError>> {
+    fn resolve_siblings(
+        &self,
+        owner: Owner,
+        item: ItemId,
+        resolution: Resolution,
+    ) -> BoxFut<'_, Result<u64, StoreError>> {
         Box::pin(async move {
-            self.resolved.lock().expect("lock").push((owner, item));
+            self.resolved
+                .lock()
+                .expect("lock")
+                .push((owner, item, resolution));
             Ok(1)
         })
     }
@@ -2599,11 +2609,46 @@ async fn a_spaces_siblings_go_to_those_who_get_the_item_and_only_an_editor_drops
     }
     assert!(view.resolved.lock().expect("lock").is_empty());
 
-    let reply = ana.post(&resolve(shared_item), json!({})).await;
+    // The versions are listed once, on the last page.
+    let first = sam.get("/kem/v1/sync?limit=1").await.json();
+    assert_eq!(first["more"], true);
+    assert_eq!(first["siblings"], json!([]));
+    let since = first["cursor"].as_str().expect("a cursor");
+    let last = sam
+        .get(&format!("/kem/v1/sync?limit=1&since={since}"))
+        .await
+        .json();
+    assert_eq!(last["more"], false);
+    assert_eq!(last["siblings"].as_array().map(Vec::len), Some(2));
+
+    let short = json!({"merged": [{"revision": 1, "hash": b64(&[1; 31])}]});
+    let reply = ana.post(&resolve(shared_item), short).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.json());
+
+    let named = json!({"merged": [{"revision": 1, "hash": b64(&[7; 32])}]});
+    let reply = ana.post(&resolve(shared_item), named).await;
     assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
     assert_eq!(reply.json()["resolved"], 1);
+    let reply = ana.post(&resolve(shared_item), json!({})).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    let asked = |merged| {
+        (
+            Owner::Space(SpaceId(space)),
+            ItemId(shared_item),
+            Resolution {
+                actor: ana.id,
+                merged,
+            },
+        )
+    };
     assert_eq!(
         *view.resolved.lock().expect("lock"),
-        vec![(Owner::Space(SpaceId(space)), ItemId(shared_item))]
+        vec![
+            asked(Some(vec![MergedVersion {
+                revision: Revision(1),
+                hash: [7; 32],
+            }])),
+            asked(None),
+        ]
     );
 }

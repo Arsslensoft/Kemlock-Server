@@ -10,6 +10,7 @@ use crate::error::{FedError, Result};
 use crate::hashtree::Leaf;
 use crate::home::{HomeRecord, VaultFederation};
 use crate::wire::ChangeKey;
+use kemlock_app::federation_view::Resolution;
 use kemlock_app::ports::StoreError;
 use kemlock_crypto::sig::SigPublicKey;
 use kemlock_domain::{Hlc, Item, ItemId, Owner, ServerId, VersionVector};
@@ -481,12 +482,15 @@ pub trait ReplicaStore: Send + Sync {
         item: ItemId,
     ) -> impl Future<Output = std::result::Result<Vec<Item>, StoreError>> + Send;
 
-    /// Marks every sibling of the item as replaced by its head, deleting them. For the sync API
-    /// to call after a device merged the siblings and wrote the result. Returns how many went.
+    /// Marks the siblings `resolution` drops ([`Resolution::drops`]) as replaced by the item's
+    /// head, deleting them, under the lock item writes take. A store that holds spaces checks
+    /// there that the actor may still write a space's item. For the sync API to call after a
+    /// device merged the siblings and wrote the result. Returns how many went.
     fn resolve_siblings(
         &self,
         owner: Owner,
         item: ItemId,
+        resolution: &Resolution,
     ) -> impl Future<Output = std::result::Result<u64, StoreError>> + Send;
 }
 

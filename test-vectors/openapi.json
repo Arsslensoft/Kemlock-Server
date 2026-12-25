@@ -3460,6 +3460,26 @@
           }
         ]
       },
+      "MergedVersionDto": {
+        "additionalProperties": false,
+        "description": "One version of an item, as a client that merged it names it.",
+        "properties": {
+          "hash": {
+            "description": "SHA-256 of the version's ciphertext, base64url; 32 zero bytes for a tombstone.",
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "hash"
+        ],
+        "type": "object"
+      },
       "MethodsResponse": {
         "properties": {
           "methods": {
@@ -5798,6 +5818,23 @@
         ],
         "type": "object"
       },
+      "ResolveRequest": {
+        "additionalProperties": false,
+        "description": "The optional body of a resolve.",
+        "properties": {
+          "merged": {
+            "description": "The versions held beside the head that the device merged: only these are dropped. Left\nout, those of a revision below the head's are.",
+            "items": {
+              "$ref": "#/components/schemas/MergedVersionDto"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ResolveResponse": {
         "description": "What resolving an item's siblings did.",
         "properties": {
@@ -6938,7 +6975,7 @@
             "type": "boolean"
           },
           "siblings": {
-            "description": "Items that two servers wrote apart: the versions held beside the item `items` lists (the\nhead). Merge them with the item and write the result, then post to\n`/items/{id}/siblings/resolve`. Always present; empty on a server with no federation.",
+            "description": "Items that two servers wrote apart: the versions held beside the item `items` lists (the\nhead). Merge them with the item and write the result, then post to\n`/items/{id}/siblings/resolve`. Always present; listed on the last page (`more` false) and\nempty on the ones before and on a server with no federation.",
             "items": {
               "$ref": "#/components/schemas/SiblingSetDto"
             },
@@ -17391,6 +17428,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ResolveRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "description": "The versions the device merged; without a body, the siblings below the head's revision go"
+        },
         "responses": {
           "200": {
             "content": {
@@ -17401,6 +17455,16 @@
               }
             },
             "description": "The siblings the item's head replaced"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "A body that isn't the one described"
           },
           "401": {
             "content": {

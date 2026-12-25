@@ -2,7 +2,7 @@
 //! bodies refuse unknown fields.
 
 use crate::problem::Problem;
-use kemlock_app::federation_view::{EarlierRecord, SiblingSet, VaultServers};
+use kemlock_app::federation_view::{EarlierRecord, MergedVersion, SiblingSet, VaultServers};
 use kemlock_app::{AppError, DeviceInfo, JoinPolicy, ServerBasics, b64url};
 use kemlock_domain::spaces::CollectionId;
 use kemlock_domain::{
@@ -1012,7 +1012,8 @@ pub struct SyncResponse {
     pub more: bool,
     /// Items that two servers wrote apart: the versions held beside the item `items` lists (the
     /// head). Merge them with the item and write the result, then post to
-    /// `/items/{id}/siblings/resolve`. Always present; empty on a server with no federation.
+    /// `/items/{id}/siblings/resolve`. Always present; listed on the last page (`more` false) and
+    /// empty on the ones before and on a server with no federation.
     pub siblings: Vec<SiblingSetDto>,
 }
 
@@ -1042,6 +1043,44 @@ impl SiblingSetDto {
             .map(|version| version.in_collection(collection))
             .collect();
         self
+    }
+}
+
+/// One version of an item, as a client that merged it names it.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MergedVersionDto {
+    pub revision: u64,
+    /// SHA-256 of the version's ciphertext, base64url; 32 zero bytes for a tombstone.
+    pub hash: String,
+}
+
+/// The optional body of a resolve.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResolveRequest {
+    /// The versions held beside the head that the device merged: only these are dropped. Left
+    /// out, those of a revision below the head's are.
+    pub merged: Option<Vec<MergedVersionDto>>,
+}
+
+impl ResolveRequest {
+    pub fn merged(self) -> Result<Option<Vec<MergedVersion>>, Problem> {
+        let Some(named) = self.merged else {
+            return Ok(None);
+        };
+        named
+            .into_iter()
+            .map(|version| {
+                let hash = <[u8; 32]>::try_from(decode("hash", &version.hash)?)
+                    .map_err(|_| Problem::bad_request("hash must be 32 bytes"))?;
+                Ok(MergedVersion {
+                    revision: Revision(version.revision),
+                    hash,
+                })
+            })
+            .collect::<Result<_, _>>()
+            .map(Some)
     }
 }
 

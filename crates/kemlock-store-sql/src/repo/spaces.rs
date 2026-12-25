@@ -637,6 +637,30 @@ async fn authorize_space_write(
     Ok(())
 }
 
+/// Refuses (`StoreError::Space`) unless `actor` may still write the space's item `item`, as the
+/// space stands in this transaction: what dropping a version held beside it takes. The caller
+/// holds the `server_meta` lock.
+pub(super) async fn authorize_resolve(
+    txn: &DatabaseTransaction,
+    actor: UserId,
+    space: SpaceId,
+    item: ItemId,
+) -> Result<(), StoreError> {
+    let (held_in, collection) = collections_holding(txn, &[item.0])
+        .await?
+        .remove(&item.0)
+        .ok_or(StoreError::NotFound)?;
+    if held_in != space.0 {
+        return Err(StoreError::NotFound);
+    }
+    load_in(txn, space)
+        .await?
+        .ok_or(StoreError::NotFound)?
+        .authorize_item_write(actor, CollectionId(collection), None)
+        .map(|_| ())
+        .map_err(StoreError::Space)
+}
+
 /// Refuses (`COLLECTION_HOLDS_ITEMS`) when one of `collections` of `space` still holds a live item:
 /// deleting it would leave the item in no collection, which nobody can read or move. The caller
 /// holds the `server_meta` lock. A replica applying its home's records doesn't ask: it takes the

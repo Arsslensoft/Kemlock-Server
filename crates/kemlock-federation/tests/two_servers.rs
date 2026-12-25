@@ -2,6 +2,7 @@
 //! replicate a federated vault's items both ways, make a conflict that produces siblings and
 //! resolve it, and see a replayed frame and a tampered frame refused.
 
+use kemlock_app::federation_view::Resolution;
 use kemlock_domain::{ItemId, Owner, Revision, UserId};
 use kemlock_federation::memory::MemoryStore;
 use kemlock_federation::message::{Request, Response};
@@ -267,7 +268,14 @@ async fn a_conflict_makes_siblings_on_both_servers_and_a_merge_resolves_it() {
         .expect("the merged write");
     let resolved = b
         .store()
-        .resolve_siblings(vault, item)
+        .resolve_siblings(
+            vault,
+            item,
+            &Resolution {
+                actor: UserId::random(),
+                merged: None,
+            },
+        )
         .await
         .expect("resolve");
     assert_eq!(resolved, 1);

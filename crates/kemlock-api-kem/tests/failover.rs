@@ -10,7 +10,7 @@ use common::*;
 use kemlock_api_kem::testing::DpopSigner;
 use kemlock_app::b64url;
 use kemlock_app::federation_view::{
-    BoxFut, CancelOutcome, EarlierRecord, FederationView, PeerHealthView, PeerStatus,
+    BoxFut, CancelOutcome, EarlierRecord, FederationView, PeerHealthView, PeerStatus, Resolution,
     ResumeOutcome, ServerEntry, ServerRole, SharedView, SiblingSet, VaultServers, WaitingChanges,
 };
 use kemlock_app::ports::StoreError;
@@ -80,7 +80,12 @@ impl FederationView for FakeView {
         })
     }
 
-    fn resolve_siblings(&self, owner: Owner, item: ItemId) -> BoxFut<'_, Result<u64, StoreError>> {
+    fn resolve_siblings(
+        &self,
+        owner: Owner,
+        item: ItemId,
+        _resolution: Resolution,
+    ) -> BoxFut<'_, Result<u64, StoreError>> {
         Box::pin(async move {
             if self.refuse_resolve {
                 return Err(StoreError::Backend(

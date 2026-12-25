@@ -24,7 +24,7 @@ use kemlock_api_kem::extract::Authed;
 use kemlock_api_kem::{Api, JwsTokenSigner, Problem};
 use kemlock_app::admin::StepUp;
 use kemlock_app::federation_view::{
-    BoxFut, CancelOutcome, EarlierRecord, FederationView, PeerHealthView, PeerStatus,
+    BoxFut, CancelOutcome, EarlierRecord, FederationView, PeerHealthView, PeerStatus, Resolution,
     ResumeOutcome, ServerEntry, ServerRole, SharedView, SiblingSet, VaultServers, WaitingChanges,
 };
 use kemlock_app::notices::SignInHint;
@@ -563,6 +563,25 @@ impl FederationView for View {
         })
     }
 
+    fn siblings_of<'a>(
+        &'a self,
+        owners: &'a [Owner],
+    ) -> BoxFut<'a, Result<Vec<SiblingSet>, StoreError>> {
+        Box::pin(async move {
+            let mut sets: Vec<SiblingSet> = Vec::new();
+            for sibling in FedAdminRepo::siblings_of_owners(self.replica.store(), owners).await? {
+                match sets.last_mut() {
+                    Some(set) if set.item == sibling.id => set.siblings.push(sibling),
+                    _ => sets.push(SiblingSet {
+                        item: sibling.id,
+                        siblings: vec![sibling],
+                    }),
+                }
+            }
+            Ok(sets)
+        })
+    }
+
     fn siblings(&self, owner: Owner) -> BoxFut<'_, Result<Vec<SiblingSet>, StoreError>> {
         Box::pin(async move {
             let store = self.replica.store();
@@ -577,10 +596,15 @@ impl FederationView for View {
         })
     }
 
-    fn resolve_siblings(&self, owner: Owner, item: ItemId) -> BoxFut<'_, Result<u64, StoreError>> {
-        Box::pin(
-            async move { ReplicaStore::resolve_siblings(self.replica.store(), owner, item).await },
-        )
+    fn resolve_siblings(
+        &self,
+        owner: Owner,
+        item: ItemId,
+        resolution: Resolution,
+    ) -> BoxFut<'_, Result<u64, StoreError>> {
+        Box::pin(async move {
+            ReplicaStore::resolve_siblings(self.replica.store(), owner, item, &resolution).await
+        })
     }
 
     fn is_replica_account(&self, user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {

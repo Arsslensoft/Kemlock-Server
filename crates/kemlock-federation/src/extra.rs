@@ -14,7 +14,8 @@ use crate::ports::Peer;
 use kemlock_app::ports::StoreError;
 use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::{
-    Attachment, AttachmentId, BlobId, DeviceId, ItemId, Owner, ServerId, UserId, VersionVector,
+    Attachment, AttachmentId, BlobId, DeviceId, Item, ItemId, Owner, ServerId, UserId,
+    VersionVector,
 };
 use std::collections::HashMap;
 use std::future::{Future, ready};
@@ -199,6 +200,12 @@ pub trait FedAdminRepo: Send + Sync {
     /// here and wasn't copied from another server.
     fn owns_vault(&self, _vault: Owner) -> impl Future<Output = R<bool>> + Send {
         ready(Ok(true))
+    }
+
+    /// Every version held beside the head of an item of any of these owners, by item, then origin
+    /// and sequence number.
+    fn siblings_of_owners(&self, _owners: &[Owner]) -> impl Future<Output = R<Vec<Item>>> + Send {
+        ready(Ok(Vec::new()))
     }
 
     /// The items of `owner` that have versions held beside their head.

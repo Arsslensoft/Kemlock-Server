@@ -15,7 +15,9 @@ use common::{
 };
 use kemlock_api_kem::testing::DpopSigner;
 use kemlock_api_kem::{ProfileApiDoc, profile_router};
-use kemlock_app::federation_view::{BoxFut, FederationView, SharedView, SiblingSet, VaultServers};
+use kemlock_app::federation_view::{
+    BoxFut, FederationView, Resolution, SharedView, SiblingSet, VaultServers,
+};
 use kemlock_app::notices::{BoxFuture, Notice, Outbox};
 use kemlock_app::ports::{StoreError, UserRepo};
 use kemlock_app::profile::ProfileRepo;
@@ -1370,6 +1372,7 @@ impl FederationView for Adopted {
         &self,
         _owner: Owner,
         _item: ItemId,
+        _resolution: Resolution,
     ) -> BoxFut<'_, Result<u64, StoreError>> {
         Box::pin(async { Ok(0) })
     }
@@ -1487,6 +1490,7 @@ impl FederationView for Returned {
         &self,
         _owner: Owner,
         _item: ItemId,
+        _resolution: Resolution,
     ) -> BoxFut<'_, Result<u64, StoreError>> {
         Box::pin(async { Ok(0) })
     }

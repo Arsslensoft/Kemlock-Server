@@ -5,6 +5,7 @@
 mod common;
 
 use common::{draft, memory, put, user_owner};
+use kemlock_app::federation_view::Resolution;
 use kemlock_app::ports::StoreError;
 use kemlock_app::spaces::{EarlierPromotion, SpaceChainRepo};
 use kemlock_domain::{ChangeId, Hlc, ItemId, Owner, Revision, ServerId, SpaceId, VersionVector};
@@ -389,9 +390,17 @@ async fn replicated_versions_apply_once_conflict_into_siblings_and_resolve() {
     merged.updated_at += Duration::seconds(10);
     put(&b, merged).await;
     assert_eq!(
-        ReplicaStore::resolve_siblings(&b, owner, id)
-            .await
-            .expect("resolve"),
+        ReplicaStore::resolve_siblings(
+            &b,
+            owner,
+            id,
+            &Resolution {
+                actor: kemlock_domain::UserId::random(),
+                merged: None,
+            },
+        )
+        .await
+        .expect("resolve"),
         1
     );
     assert!(

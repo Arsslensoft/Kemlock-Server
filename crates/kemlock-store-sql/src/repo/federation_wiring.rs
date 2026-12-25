@@ -29,8 +29,8 @@ use kemlock_app::sso::{SignInMethods, SsoSettingsRepo};
 use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::spaces::MemberState;
 use kemlock_domain::{
-    Attachment, AttachmentId, BlobId, Device, DeviceId, Email, ItemId, Owner, Role, ServerId, User,
-    UserId, VersionVector,
+    Attachment, AttachmentId, BlobId, Device, DeviceId, Email, Item, ItemId, Owner, Role, ServerId,
+    User, UserId, VersionVector,
 };
 use kemlock_federation::extra::{
     AccountStanding, Acknowledgement, BlobSync, ErasureOutbox, FedAdminRepo, Leases, MemberApply,
@@ -43,7 +43,7 @@ use kemlock_federation::ports::{Peer, ReplicaStore, VaultRepo};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     TransactionTrait,
 };
 use std::collections::{HashMap, HashSet};
@@ -544,6 +544,32 @@ impl FedAdminRepo for SqlStore {
             }
             Owner::Space(space) => Ok(SpaceRepo::load(self, space).await?.is_some()),
         }
+    }
+
+    async fn siblings_of_owners(&self, owners: &[Owner]) -> Result<Vec<Item>, StoreError> {
+        if owners.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut any = Condition::any();
+        for owner in owners {
+            let (owner_type, owner_id) = owner_parts(*owner);
+            any = any.add(
+                Condition::all()
+                    .add(item_siblings::Column::OwnerType.eq(owner_type))
+                    .add(item_siblings::Column::OwnerId.eq(owner_id)),
+            );
+        }
+        item_siblings::Entity::find()
+            .filter(any)
+            .order_by_asc(item_siblings::Column::ItemId)
+            .order_by_asc(item_siblings::Column::Origin)
+            .order_by_asc(item_siblings::Column::Seq)
+            .all(self.reader())
+            .await
+            .store()?
+            .into_iter()
+            .map(item_siblings::Model::into_item)
+            .collect()
     }
 
     async fn items_with_siblings(&self, owner: Owner) -> Result<Vec<ItemId>, StoreError> {

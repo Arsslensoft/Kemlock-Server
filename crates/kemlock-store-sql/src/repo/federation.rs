@@ -27,6 +27,7 @@ use crate::tables::federation_wiring::{
 use crate::tables::items::{self, owner_parts};
 use crate::tables::space_tables::item_collections;
 use crate::tables::{auth_requests, changes, devices, email_changes, refresh_tokens, server_meta};
+use kemlock_app::federation_view::Resolution;
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{Item, ItemId, Owner, Revision, ServerId, UserId, VersionVector};
 use kemlock_federation::FedError;
@@ -881,16 +882,28 @@ async fn resolve_in(
     server: ServerId,
     owner: Owner,
     id: ItemId,
+    resolution: &Resolution,
 ) -> Result<u64, StoreError> {
     lock_meta(txn).await?;
+    if let Owner::Space(space) = owner {
+        super::spaces::authorize_resolve(txn, resolution.actor, space, id).await?;
+    }
     let (head, siblings) = held_versions(txn, id).await?;
     let Some(head) = head else {
         return Ok(0);
     };
-    if head.owner != owner || siblings.is_empty() {
+    if head.owner != owner {
         return Ok(0);
     }
+    // A version that stays is no part of what the head replaced.
     let sibling_keys = keys_of(&siblings);
+    let dropped: Vec<Item> = siblings
+        .into_iter()
+        .filter(|sibling| resolution.drops(sibling, head.revision))
+        .collect();
+    if dropped.is_empty() {
+        return Ok(0);
+    }
     let (lineage, signature) = ensure_meta(txn, server, &head, &sibling_keys).await?;
     if signature.is_some() {
         return Err(StoreError::Backend(
@@ -898,8 +911,8 @@ async fn resolve_in(
                 .to_owned(),
         ));
     }
-    // The siblings go to the front of the lineage, latest first.
-    let mut ordered = siblings.clone();
+    // The siblings dropped go to the front of the lineage, latest first.
+    let mut ordered = dropped.clone();
     ordered.sort_by_key(|i| std::cmp::Reverse((i.change.hlc, ChangeKey::of(&i.change))));
     let mut combined: Vec<ChangeKey> = ordered.iter().map(|i| ChangeKey::of(&i.change)).collect();
     for key in lineage {
@@ -919,12 +932,22 @@ async fn resolve_in(
         .exec(txn)
         .await
         .store()?;
+    let mut gone = Condition::any();
+    for sibling in &dropped {
+        let key = ChangeKey::of(&sibling.change);
+        gone = gone.add(
+            Condition::all()
+                .add(item_siblings::Column::Origin.eq(key.origin.0))
+                .add(item_siblings::Column::Seq.eq(to_i64(key.seq, "sequence number")?)),
+        );
+    }
     item_siblings::Entity::delete_many()
         .filter(item_siblings::Column::ItemId.eq(id.0))
+        .filter(gone)
         .exec(txn)
         .await
         .store()?;
-    Ok(siblings.len() as u64)
+    Ok(dropped.len() as u64)
 }
 
 impl ReplicaStore for SqlStore {
@@ -1250,9 +1273,14 @@ impl ReplicaStore for SqlStore {
             .collect()
     }
 
-    async fn resolve_siblings(&self, owner: Owner, item: ItemId) -> Result<u64, StoreError> {
+    async fn resolve_siblings(
+        &self,
+        owner: Owner,
+        item: ItemId,
+        resolution: &Resolution,
+    ) -> Result<u64, StoreError> {
         let txn = self.writer().begin().await.store()?;
-        let result = resolve_in(&txn, self.origin(), owner, item).await;
+        let result = resolve_in(&txn, self.origin(), owner, item, resolution).await;
         finish(txn, result).await
     }
 }

@@ -2,8 +2,8 @@
 
 use super::view::MaybeView;
 use crate::dto::{
-    BatchResponse, ClearSignedWritesRequest, ItemDto, ResolveResponse, SiblingSetDto,
-    SignedWritesDto, SyncBody, SyncQuery, SyncResponse,
+    BatchResponse, ClearSignedWritesRequest, ItemDto, ResolveRequest, ResolveResponse,
+    SiblingSetDto, SignedWritesDto, SyncBody, SyncQuery, SyncResponse,
 };
 use crate::extract::{Authed, BatchBody, Body};
 use crate::problem::{Problem, rate_limited};
@@ -18,7 +18,7 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use kemlock_app::federation_view::FederationView;
+use kemlock_app::federation_view::{FederationView, Resolution};
 use kemlock_app::ports::{ItemStore, StoreError, TokenSigner, UserRepo};
 use kemlock_app::signed_writes::SetSignedWrites;
 use kemlock_app::spaces::sync_owners::owners_of;
@@ -467,11 +467,11 @@ where
                     .into_iter()
                     .collect()
             };
-            // Listed on every page that isn't a 304, so a device that has just synced a head sees
-            // what sits beside it.
+            // Listed on the last page, once, so a device that has just synced a head sees what
+            // sits beside it.
             let siblings = match view {
-                Some(view) => siblings_for(env, &*view, caller.actor().user).await?,
-                None => Vec::new(),
+                Some(view) if !more => siblings_for(env, &*view, caller.actor().user).await?,
+                _ => Vec::new(),
             };
             let mut response = Json(SyncResponse {
                 items: page
@@ -510,18 +510,16 @@ where
     K: TokenSigner + Clone + 'static,
     R: SpaceRepo + Clone + 'static,
 {
-    let mut shared = Vec::new();
-    let mut sets = Vec::new();
-    for owner in owners_of(&env.spaces, user).await? {
-        let found = view
-            .siblings(owner)
-            .await
-            .map_err(|e| Problem::from(AppError::from(e)))?;
-        if matches!(owner, Owner::Space(_)) {
-            shared.extend(found.iter().map(|set| set.item));
-        }
-        sets.extend(found);
-    }
+    let owners = owners_of(&env.spaces, user).await?;
+    let sets = view
+        .siblings_of(&owners)
+        .await
+        .map_err(|e| Problem::from(AppError::from(e)))?;
+    let shared: Vec<ItemId> = sets
+        .iter()
+        .filter(|set| matches!(set.siblings.first(), Some(i) if matches!(i.owner, Owner::Space(_))))
+        .map(|set| set.item)
+        .collect();
     let collections: BTreeMap<ItemId, CollectionId> = if shared.is_empty() {
         BTreeMap::new()
     } else {
@@ -555,8 +553,8 @@ fn resolve_problem(e: StoreError) -> Problem {
 }
 
 /// `POST /kem/v1/items/{id}/siblings/resolve`: the device merged the item's siblings and wrote
-/// the result as a new revision; this drops the siblings and names them in that revision's
-/// lineage. For an item of the caller's own vault, or of a space by a member who may edit its
+/// the result as a new revision; this drops the siblings it names (with none named, those of a
+/// revision below the head's) and names them in that revision's lineage. For an item of the caller's own vault, or of a space by a member who may edit its
 /// collection (403 otherwise); 404 for an item the caller doesn't sync, and when the server has no
 /// federation; 409 when the revision was already sent to a peer.
 async fn resolve_siblings<S, P, K, R>(
@@ -564,6 +562,7 @@ async fn resolve_siblings<S, P, K, R>(
     caller: Caller,
     MaybeView(view): MaybeView,
     Path(id): Path<String>,
+    body: Body,
 ) -> Result<Json<ResolveResponse>, Problem>
 where
     S: Store,
@@ -574,6 +573,11 @@ where
     let id: ItemId = id
         .parse()
         .map_err(|_| Problem::bad_request("the item id isn't a UUID"))?;
+    let merged = if body.is_empty() {
+        None
+    } else {
+        body.json::<ResolveRequest>()?.merged()?
+    };
     let view = view.ok_or_else(Problem::not_found)?;
     let user = caller.actor().user;
     let owner = ItemStore::get(&env.api.store, id)
@@ -598,7 +602,14 @@ where
         SpaceAccess::load_and_authorize(&env.spaces, user, space, collection, None).await?;
     }
     let resolved = view
-        .resolve_siblings(owner, id)
+        .resolve_siblings(
+            owner,
+            id,
+            Resolution {
+                actor: user,
+                merged,
+            },
+        )
         .await
         .map_err(resolve_problem)?;
     Ok(Json(ResolveResponse { resolved }))

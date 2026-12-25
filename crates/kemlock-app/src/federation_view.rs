@@ -13,7 +13,7 @@
 use crate::notices::SignInHint;
 use crate::ports::StoreError;
 use kemlock_domain::sends::SendId;
-use kemlock_domain::{DeviceId, Item, ItemId, Owner, ServerId, UserId};
+use kemlock_domain::{DeviceId, Item, ItemId, Owner, Revision, ServerId, UserId};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -68,6 +68,41 @@ pub struct SiblingSet {
     pub item: ItemId,
     /// The siblings only; the head is what sync lists as the item.
     pub siblings: Vec<Item>,
+}
+
+/// One version of an item as a client names it: its revision and the SHA-256 of its ciphertext,
+/// 32 zeros for a tombstone, as a signed manifest does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MergedVersion {
+    pub revision: Revision,
+    pub hash: [u8; 32],
+}
+
+/// Who resolves an item's siblings, and which of them go.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolution {
+    /// The account that asks, whose right to write the item the store checks again as it drops.
+    pub actor: UserId,
+    /// The versions the device merged. `None` for a request that names none.
+    pub merged: Option<Vec<MergedVersion>>,
+}
+
+impl Resolution {
+    /// Whether `sibling` of an item whose head is at `head` goes: it is one the device named, or,
+    /// with none named, it is at a revision below the head's. A version the device may not have
+    /// seen is never dropped by name.
+    pub fn drops(&self, sibling: &Item, head: Revision) -> bool {
+        let Some(merged) = &self.merged else {
+            return sibling.revision < head;
+        };
+        let hash = match (&sibling.deleted_at, &sibling.ciphertext) {
+            (None, Some(ciphertext)) => kemlock_crypto::hash::sha256(ciphertext),
+            _ => [0; 32],
+        };
+        merged
+            .iter()
+            .any(|named| named.revision == sibling.revision && named.hash == hash)
+    }
 }
 
 /// A promotion before the one a vault holds now.
@@ -181,9 +216,29 @@ pub trait FederationView: Send + Sync {
     /// The items of `owner` that have siblings, with the siblings.
     fn siblings(&self, owner: Owner) -> BoxFut<'_, Result<Vec<SiblingSet>, StoreError>>;
 
-    /// Marks every sibling of the item as replaced by its head, deleting them. Returns how many
-    /// went. A device calls it after it wrote the version that merged them.
-    fn resolve_siblings(&self, owner: Owner, item: ItemId) -> BoxFut<'_, Result<u64, StoreError>>;
+    /// The sibling sets of all these owners. The default asks for each owner in turn.
+    fn siblings_of<'a>(
+        &'a self,
+        owners: &'a [Owner],
+    ) -> BoxFut<'a, Result<Vec<SiblingSet>, StoreError>> {
+        Box::pin(async move {
+            let mut sets = Vec::new();
+            for owner in owners {
+                sets.extend(self.siblings(*owner).await?);
+            }
+            Ok(sets)
+        })
+    }
+
+    /// Marks the siblings `resolution` drops as replaced by the item's head, deleting them.
+    /// Returns how many went. A device calls it after it wrote the version that merged them. The
+    /// store refuses (`StoreError::Space`) an actor who may no longer write a space's item.
+    fn resolve_siblings(
+        &self,
+        owner: Owner,
+        item: ItemId,
+        resolution: Resolution,
+    ) -> BoxFut<'_, Result<u64, StoreError>>;
 
     /// Whether `user`'s account on this server was copied from its home (a federated vault's
     /// member), so that it has no OPAQUE record here and signs in with its device key.
