@@ -25,7 +25,6 @@ main 7777 250 20 s08-settings
 main 7777 250 20 s08-limits
 main 7777 200 20 s06-users
 main 7777 150 10 s07-events
-main 7777 200 20 s12-passkey
 main 7777 200 20 s12-security-key
 main 7777 200 20 s04-mailed-code
 main 7777 200 20 s03-address

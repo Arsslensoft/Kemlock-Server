@@ -1,6 +1,6 @@
 // S-04: a code by mail as the second step, and as the proof that it is you. A used code and one that a newer code replaced are refused. Leaves the mailed codes on: s03-address.js goes on from here.
-// `nell` has a master password and no other second step; an address that is new to the server has to be signed up first.
-const who = globalThis.mailWho ?? 'nell', me = (st.people[who] ??= { email: who + '@example.co', name: 'Nell Ford', password: 'a long pass phrase for ' + who }); save();
+// Nell is new on each run.
+const who = 'nell'; await newcomer(who, 'Nell Ford'); const me = st.people[who];
 const flat = async (l) => (await l.innerText()).replace(/\s*\n+\s*/g, ' | ');
 const mine = () => mails().filter((x) => x.to.includes(me.email) && /code/i.test(x.subject)), digits = (m) => m.body.match(/code is (\d+)/)[1];
 /** Runs `f`, waits for the mail with a code it sends, and gives the code. */

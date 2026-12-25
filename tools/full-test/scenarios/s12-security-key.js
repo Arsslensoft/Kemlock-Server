@@ -1,6 +1,6 @@
 // S-12: a passkey that opens the vault with no password, and a security key as the second step, each with a virtual authenticator. Takes both away again at the end.
-// `kit` has a master password and no second step; an address that is new to the server is signed up first (the server must take sign-ups).
-const who = globalThis.keyWho ?? 'kit', me = (st.people[who] ??= { email: who + '@example.dev', name: 'Kit Lowe', password: 'a long pass phrase for ' + who }); save();
+// Kit is new on each run.
+const who = 'kit'; await newcomer(who, 'Kit Lowe'); const me = st.people[who];
 const p = await person(who, { fresh: true }), m = p.locator('main'), cdp = await p.context().newCDPSession(p); await cdp.send('WebAuthn.enable');
 const device = async (o) => (await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true, ...o } })).authenticatorId;
 const unplug = (authenticatorId) => cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId });
