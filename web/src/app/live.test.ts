@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GATHER_MS, retryDelay, spaced, startLive } from './live';
+import { GATHER_MS, GIVEN_UP_MS, retryDelay, spaced, startLive } from './live';
 
 class FakeSocket {
   onopen?: () => void;
@@ -92,6 +92,20 @@ describe('startLive', () => {
     finish();
     await vi.advanceTimersByTimeAsync(GATHER_MS);
     expect(sync).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads the next change though an earlier read never ends', async () => {
+    const { sockets, sync } = rig();
+    await settle();
+    sync.mockImplementationOnce(() => new Promise<void>(() => {}));
+    sockets[0]!.onmessage!();
+    sockets[0]!.onmessage!();
+    await vi.advanceTimersByTimeAsync(GIVEN_UP_MS);
+    expect(sync).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(GATHER_MS);
+    sockets[0]!.onmessage!();
+    await settle();
+    expect(sync).toHaveBeenCalledTimes(3);
   });
 
   it('opens again after the socket ends, waiting longer each time', async () => {

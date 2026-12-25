@@ -1332,6 +1332,10 @@ html[style*='scrollbar-gutter']:has(.overlay) {
   gap: 16px;
   outline: none;
 }
+.dialog-text > * + * {
+  margin-top: 10px;
+}
+
 .dialog h2 {
   font-size: 18px;
   font-weight: 600;

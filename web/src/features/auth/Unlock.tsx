@@ -68,7 +68,10 @@ export default function Unlock() {
   const navigate = useNavigate();
   const { next, kit } = route.useSearch();
   const state = useSessionState(session);
-  const email = state.email ?? '';
+  // A sign-in that fails after the password was right ends the session, and the session forgets whose
+  // it was. This page goes on with the same account: asked with no address, the right password is wrong.
+  const [email, setEmail] = useState(state.email ?? '');
+  if (state.email && state.email !== email) setEmail(state.email);
   // The kit opens one account's vault: wait until the session knows which, never ask with ''.
   const kitUser = kitAccount(state.userId);
   const signIn = useMemo(
@@ -79,7 +82,7 @@ export default function Unlock() {
         crypto: vaultCrypto,
         session,
         // The tab knows which account it holds, whatever address it was reached by.
-        device: () => thisDevice({ userId: session.getState().userId }),
+        device: (known) => thisDevice({ ...known, userId: session.getState().userId }),
       }),
     [],
   );

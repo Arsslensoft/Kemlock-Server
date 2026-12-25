@@ -42,7 +42,7 @@ export function ConfirmDialog({
           {({ close }) => (
             <>
               <Heading slot="title">{title}</Heading>
-              <div className="muted">{children}</div>
+              <div className="muted dialog-text">{children}</div>
               {error ? (
                 <Notice tone="error" live>
                   <p>{error}</p>

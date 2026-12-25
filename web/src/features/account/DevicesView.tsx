@@ -11,7 +11,7 @@ import { RowMenu, type RowMenuItem } from '@/ui/RowMenu';
 import '@/styles/account.css';
 import { timeAgo } from '../vault/kinds';
 import { FingerprintCard } from './FingerprintCard';
-import { type ApprovalRow, deviceKindLabelId, deviceMenu, isKemlockApp } from './devicesModel';
+import { type ApprovalRow, deviceKindLabelId, deviceMenu, isKemlockApp, keepsItems } from './devicesModel';
 import type { Described } from './errors';
 
 export interface DevicesViewProps {
@@ -383,7 +383,8 @@ export function DevicesView({
                   };
                 case 'sign-out':
                   return signOutItem(t('action.signOut'), () =>
-                    elsewhere ? setSigningOut(device) : onSignOut(device),
+                    // Asked where there is something to say: what a sign-out doesn't take away.
+                    elsewhere || keepsItems(device.kind) ? setSigningOut(device) : onSignOut(device),
                   );
               }
             });
@@ -425,6 +426,7 @@ export function DevicesView({
         }}
       >
         <p>{t('devices.signOutOthers.body', { n: others?.length ?? 0 })}</p>
+        {others?.some((device) => keepsItems(device.kind)) ? <p>{t('devices.signOutOthers.keeps')}</p> : null}
         {elsewhere ? <p>{t('devices.signOutOthers.otherServers')}</p> : null}
       </ConfirmDialog>
 
@@ -441,7 +443,8 @@ export function DevicesView({
           if (device) onSignOut(device);
         }}
       >
-        <p>{t('devices.signOutOthers.otherServers')}</p>
+        {signingOut && keepsItems(signingOut.kind) ? <p>{t('devices.signOut.keeps')}</p> : null}
+        {elsewhere ? <p>{t('devices.signOutOthers.otherServers')}</p> : null}
       </ConfirmDialog>
 
       {/* Another device can't make its copy again from here, so taking it off is asked first. */}
