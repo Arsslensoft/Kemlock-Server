@@ -316,6 +316,7 @@ async fn a_space_is_made_listed_and_viewed() {
     assert_eq!(list[0]["space"]["id"], space.to_string());
     assert_eq!(list[0]["member"]["role"], "owner");
     assert_eq!(list[0]["member"]["state"], "confirmed");
+    assert_eq!(list[0]["chainHead"], Value::Null, "it has no chain");
 
     let view = sam.get(&format!("/kem/v1/spaces/{space}")).await;
     assert_eq!(view.status, StatusCode::OK);

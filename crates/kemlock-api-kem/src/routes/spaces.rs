@@ -14,6 +14,7 @@
 use crate::dto::{BatchResponse, ItemDto, decode};
 use crate::extract::{Authed, BatchBody, Body, DPOP_NONCE};
 use crate::problem::{Problem, rate_limited};
+use crate::routes::space_chain::HeadDto;
 use crate::routes::{guard, guard_flat};
 use crate::state::{Api, Crypto, RESEND_WINDOW_SECS, Store};
 use axum::extract::rejection::QueryRejection;
@@ -594,6 +595,9 @@ pub(crate) struct SpaceSummaryDto {
     /// fingerprint to compare is the chain's to say. Null once confirmed (the member list has it),
     /// for an invitation nobody sent (a single sign-on group rule) and for an account since erased.
     inviter_email: Option<String>,
+    /// The last record of the space's chain, as the chain's own route gives it: a device that sees
+    /// another one than at its last sync reads the space again. Null for a space without a chain.
+    chain_head: Option<HeadDto>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -1017,6 +1021,7 @@ where
                 space: SpaceDto::of(&s.space),
                 member: MemberDto::of(&s.member),
                 inviter_email: s.inviter_email.clone(),
+                chain_head: s.chain_head.as_ref().map(HeadDto::of),
             })
             .collect(),
     ))

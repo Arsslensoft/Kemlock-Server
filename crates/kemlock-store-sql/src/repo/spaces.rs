@@ -7,6 +7,7 @@
 //! ordinary item's, and its collection is recorded in the same transaction.
 
 use super::items::{lock_meta, release_written, write_in};
+use super::space_chain::heads_in;
 use crate::convert::{from_i64, from_i64_u32};
 use crate::error::StoreResult;
 use crate::store::SqlStore;
@@ -20,8 +21,8 @@ use crate::tables::space_tables::{
 };
 use kemlock_app::ports::StoreError;
 use kemlock_app::spaces::{
-    COLLECTION_HOLDS_ITEMS, ExternalChangeMode, KeyReplacement, MEMBER_CHANGED, OWNER_REQUIRED,
-    PendingExternal, SPACE_CHANGED, SpaceChanges, SpaceItemInfo, SpaceRepo,
+    COLLECTION_HOLDS_ITEMS, ChainHead, ExternalChangeMode, KeyReplacement, MEMBER_CHANGED,
+    OWNER_REQUIRED, PendingExternal, SPACE_CHANGED, SpaceChanges, SpaceItemInfo, SpaceRepo,
 };
 use kemlock_domain::spaces::{
     Collection, CollectionGrant, CollectionId, Grantee, Group, GroupId, KeyCopy, Member,
@@ -41,6 +42,10 @@ use uuid::Uuid;
 impl SpaceRepo for SqlStore {
     async fn load(&self, id: SpaceId) -> Result<Option<SpaceState>, StoreError> {
         load_in(self.reader(), id).await
+    }
+
+    async fn chain_heads(&self, ids: &[SpaceId]) -> Result<Vec<(SpaceId, ChainHead)>, StoreError> {
+        heads_in(self.reader(), ids).await
     }
 
     async fn spaces_binding_here(&self, ids: &[SpaceId]) -> Result<Vec<SpaceId>, StoreError> {

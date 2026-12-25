@@ -27,7 +27,7 @@ use kemlock_federation::chain::{ChainWire, WireName, WireSeal};
 use kemlock_federation::home::Policy;
 use kemlock_federation::ports::{ReplicaStore, VaultRepo};
 use sea_orm::ActiveValue::Set;
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Alias, Expr, Query, SelectStatement};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
     QuerySelect, TransactionTrait,
@@ -50,12 +50,16 @@ fn to_i64(value: u64, what: &str) -> Result<i64, StoreError> {
     i64::try_from(value).map_err(|_| bad(what))
 }
 
-fn head_of(row: &records::Model) -> Result<ChainHead, StoreError> {
+fn head_from(seq: i64, link: &[u8], epoch: i64) -> Result<ChainHead, StoreError> {
     Ok(ChainHead {
-        seq: u64::try_from(row.seq).map_err(|_| bad("seq"))?,
-        link: <[u8; 32]>::try_from(row.link.as_slice()).map_err(|_| bad("link"))?,
-        epoch: u32::try_from(row.epoch).map_err(|_| bad("epoch"))?,
+        seq: u64::try_from(seq).map_err(|_| bad("seq"))?,
+        link: <[u8; 32]>::try_from(link).map_err(|_| bad("link"))?,
+        epoch: u32::try_from(epoch).map_err(|_| bad("epoch"))?,
     })
+}
+
+fn head_of(row: &records::Model) -> Result<ChainHead, StoreError> {
+    head_from(row.seq, &row.link, row.epoch)
 }
 
 fn record_of(row: records::Model) -> Result<StoredRecord, StoreError> {
@@ -95,6 +99,48 @@ async fn head_in<C: ConnectionTrait>(
         .store()?
         .map(|row| head_of(&row))
         .transpose()
+}
+
+/// The last `seq` of the chain the row of the outer query belongs to.
+fn last_seq() -> SelectStatement {
+    // Only here: with `ExprTrait` in scope, `Column::eq` would be ambiguous.
+    use sea_orm::sea_query::ExprTrait;
+    let other = Alias::new("other");
+    Query::select()
+        .expr(Expr::col((other.clone(), records::Column::Seq)).max())
+        .from_as(records::Entity, other.clone())
+        .and_where(
+            Expr::col((other, records::Column::SpaceId))
+                .equals((records::Entity, records::Column::SpaceId)),
+        )
+        .to_owned()
+}
+
+/// The head of the chain of each of `spaces` that has one. The records themselves are not read: an
+/// entry may be long, and this is asked for each time a device lists its spaces.
+pub(super) async fn heads_in<C: ConnectionTrait>(
+    db: &C,
+    spaces: &[SpaceId],
+) -> Result<Vec<(SpaceId, ChainHead)>, StoreError> {
+    if spaces.is_empty() {
+        return Ok(Vec::new());
+    }
+    let last = last_seq();
+    records::Entity::find()
+        .select_only()
+        .column(records::Column::SpaceId)
+        .column(records::Column::Seq)
+        .column(records::Column::Link)
+        .column(records::Column::Epoch)
+        .filter(records::Column::SpaceId.is_in(spaces.iter().map(|s| s.0)))
+        .filter(records::Column::Seq.in_subquery(last))
+        .into_tuple::<(Uuid, i64, Vec<u8>, i64)>()
+        .all(db)
+        .await
+        .store()?
+        .into_iter()
+        .map(|(space, seq, link, epoch)| Ok((SpaceId(space), head_from(seq, &link, epoch)?)))
+        .collect()
 }
 
 /// The most spaces whose chain state is kept: past it the one used longest ago makes room, which

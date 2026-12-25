@@ -6523,6 +6523,17 @@
       },
       "SpaceSummaryDto": {
         "properties": {
+          "chainHead": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HeadDto",
+                "description": "The last record of the space's chain, as the chain's own route gives it: a device that sees\nanother one than at its last sync reads the space again. Null for a space without a chain."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "inviterEmail": {
             "description": "The email of `member.invitedBy`, until the caller is confirmed. The server's word: whose\nfingerprint to compare is the chain's to say. Null once confirmed (the member list has it),\nfor an invitation nobody sent (a single sign-on group rule) and for an account since erased.",
             "type": [
