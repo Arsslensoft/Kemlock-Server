@@ -22,6 +22,7 @@
   "field.email": "Email",
   "field.masterPassword": "Master password",
 
+  "admin.reauth.wrong": "That code didn't match. Wait for the next one and try again.",
   "error.ageRecipient": "That isn't an age key backups can use: age1 and 58 more characters. If yours starts with age1pq1, make another with age-keygen -pq=false.",
   "error.code": "Type the 6 digits from your authenticator app.",
   "error.credentials": "The email or password is wrong, or the code has expired.",

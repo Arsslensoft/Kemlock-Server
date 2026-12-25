@@ -46,7 +46,6 @@
   "admin.reauth.body": "Every change here asks again, even though you're signed in. Type the 6-digit code from your authenticator app, or use a passkey.",
   "admin.reauth.code": "Code from your authenticator app",
   "admin.reauth.confirm": "Confirm",
-  "admin.reauth.wrong": "That code didn't match. Wait for the next one and try again.",
   "admin.reauth.bodyCode": "Every change here asks again, even though you're signed in. Type the 6-digit code from your authenticator app.",
   "admin.reauth.bodyPasskey": "Every change here asks again, even though you're signed in. Your browser asks for your passkey or security key.",
   "admin.reauth.bodyPassword": "Every change here asks again, even though you're signed in. Type your master password. A code sent by email isn't accepted here, because your mail is often open on the same computer.",

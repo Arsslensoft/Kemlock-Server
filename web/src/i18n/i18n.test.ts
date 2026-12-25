@@ -1,7 +1,9 @@
 import { IntlMessageFormat } from 'intl-messageformat';
 import { describe, expect, it } from 'vitest';
 import { catalogues, messages } from './index';
+import adminWords from './en.admin.json';
 import en from './en.json';
+import './admin';
 
 // The sources are read through Vite, not the file system, so the test does not depend on where the
 // checkout is mounted or on what `import.meta.url` looks like in the test runner.
@@ -35,9 +37,17 @@ describe('messages', () => {
     expect(missing).toEqual([]);
   });
 
+  it('of the admin console are used by the console alone, which is what loads them', () => {
+    const early = Object.keys(adminWords);
+    const elsewhere = Object.entries(sources)
+      .filter(([file]) => !file.includes('/features/admin/') && !file.endsWith('/app/shells.tsx'))
+      .flatMap(([file, code]) => early.filter((id) => code.includes(`'${id}'`)).map((id) => `${file}: ${id}`));
+    expect(elsewhere).toEqual([]);
+  });
+
   it('are each defined in one catalogue only', () => {
     const seen = new Map<string, string>();
-    for (const [name, catalogue] of Object.entries(catalogues)) {
+    for (const [name, catalogue] of Object.entries({ ...catalogues, admin: adminWords })) {
       for (const id of Object.keys(catalogue)) {
         expect(seen.get(id), `${id} is in ${seen.get(id)} and ${name}`).toBeUndefined();
         seen.set(id, name);
