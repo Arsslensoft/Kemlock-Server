@@ -28,7 +28,7 @@
   "send.viewsOf": "{count} of {max} views",
   "send.deletes": "deletes {when}",
   "send.spent": "no longer opens",
-  "send.policy": "A policy of one of your spaces forbids making this Send.",
+  "send.policy": "A rule of one of your spaces doesn’t allow this Send.",
   "send.expired": "Expired",
   "send.copyLink": "Copy link",
   "send.copyLinkFor": "Copy the link of {name}",

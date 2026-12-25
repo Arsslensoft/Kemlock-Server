@@ -180,8 +180,8 @@ describe('in the page', () => {
       if (policy instanceof Error) throw policy;
       return { ...NO_POLICIES, ...policy };
     });
-    const stop = startAutoLock({ session, policies: { mine }, expire });
-    return { session, expire, mine, stop };
+    const { stop, reread } = startAutoLock({ session, policies: { mine }, expire });
+    return { session, expire, mine, stop, reread };
   }
 
   function open(session: ReturnType<typeof createSession>) {
@@ -253,6 +253,23 @@ describe('in the page', () => {
     stop();
   });
 
+  it('follows a timeout set while the vault is open, and keeps it when the policy can’t be read again', async () => {
+    const { session, expire, mine, reread, stop } = setup();
+    await reread();
+    expect(mine).not.toHaveBeenCalled();
+    open(session);
+    await vi.advanceTimersByTimeAsync(1 * MIN);
+    mine.mockResolvedValueOnce({ ...NO_POLICIES, sessionTimeoutMinutes: 2, sessionTimeoutAction: 'logOut' });
+    await reread();
+    mine.mockRejectedValueOnce(new Error('offline'));
+    await reread();
+    expect(expire).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1 * MIN);
+    expect(expire).toHaveBeenCalledTimes(1);
+    expect(expire).toHaveBeenCalledWith('logOut');
+    stop();
+  });
+
   it('stops with the vault: a lock by hand leaves nothing to fire, and the next unlock starts afresh', async () => {
     const { session, expire, mine, stop } = setup();
     open(session);
@@ -271,7 +288,7 @@ describe('in the page', () => {
     const session = createSession();
     open(session);
     const expire = vi.fn();
-    const stop = startAutoLock({ session, policies: { mine: async () => NO_POLICIES }, expire });
+    const { stop } = startAutoLock({ session, policies: { mine: async () => NO_POLICIES }, expire });
     await vi.advanceTimersByTimeAsync(15 * MIN);
     expect(expire).toHaveBeenCalledTimes(1);
     stop();
