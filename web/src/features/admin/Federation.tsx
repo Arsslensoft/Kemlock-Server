@@ -317,7 +317,7 @@ export function FederationView({
         <p className="hint adm-pad">{t('admin.fed.peersHint')}</p>
         {/* It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1). */}
         <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.fed.peers') })} tabIndex={0}>
-          <table className="tbl">
+          <table className="tbl folds adm-pinned">
             <thead>
               <tr>
                 <th scope="col">{t('admin.fed.col.server')}</th>
@@ -344,16 +344,16 @@ export function FederationView({
                   </div>
                   <div className="adm-cell-sub">{t('admin.fed.runByYou')}</div>
                 </td>
-                <td>
+                <td data-label={t('admin.fed.col.state')}>
                   <span className={stateTag(self.state)}>{t(STATE[self.state])}</span>
                 </td>
-                <td>{t('admin.fed.lag.none')}</td>
-                <td>{t('admin.fed.now')}</td>
-                <td>
+                <td data-label={t('admin.fed.col.lag')}>{t('admin.fed.lag.none')}</td>
+                <td data-label={t('admin.fed.col.last')}>{t('admin.fed.now')}</td>
+                <td data-label={t('admin.fed.col.key')}>
                   <KeyBadge identityKey={self.identityKey} labelsOf={labelsOf} />
                   <div className="adm-cell-sub">{t('admin.fed.itsOwn')}</div>
                 </td>
-                <td className="adm-cell-sub">{t('admin.fed.logs.perPeer')}</td>
+                <td data-label={t('admin.fed.col.logs')} className="adm-cell-sub">{t('admin.fed.logs.perPeer')}</td>
                 <td>
                   <div className="adm-row-actions">
                     <Button size="small" onPress={() => onNavigate({ to: 'peer' })}>
@@ -375,7 +375,7 @@ export function FederationView({
                       {t(...runBy(peer))}
                     </div>
                   </td>
-                  <td>
+                  <td data-label={t('admin.fed.col.state')}>
                     {waits(peer) ? (
                       <span className="tag warn">{t('admin.fed.state.allow')}</span>
                     ) : (
@@ -409,24 +409,24 @@ export function FederationView({
                       </div>
                     ) : null}
                   </td>
-                  <td>
+                  <td data-label={t('admin.fed.col.lag')}>
                     {peer.lagSeconds === null
                       ? t('admin.fed.lag.none')
                       : peer.lagChanges
                         ? t('admin.fed.lag.changes', { span: span(peer.lagSeconds), changes: peer.lagChanges })
                         : span(peer.lagSeconds)}
                   </td>
-                  <td>
+                  <td data-label={t('admin.fed.col.last')}>
                     {peer.lastChangeAt === null ? '—' : relative(peer.lastChangeAt, now)}
                     {peer.lastChangeVault ? <div className="adm-cell-sub">{nameOfVault(peer.lastChangeVault)}</div> : null}
                   </td>
-                  <td>
+                  <td data-label={t('admin.fed.col.key')}>
                     <KeyBadge identityKey={peer.identityKey} labelsOf={labelsOf} />
                     <div className="adm-cell-sub">
                       {t('admin.fed.pinned', { date: dateTime(peer.pinnedAt) })}
                     </div>
                   </td>
-                  <td>
+                  <td data-label={t('admin.fed.col.logs')}>
                     <div className="stack">
                       <Toggle
                         label={t('admin.fed.logs.send')}
@@ -501,7 +501,7 @@ export function FederationView({
           <p className="empty">{t('admin.fed.vaultsNone')}</p>
         ) : (
         <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.fed.vaults') })} tabIndex={0}>
-          <table className="tbl">
+          <table className="tbl folds adm-pinned">
             <thead>
               <tr>
                 <th scope="col">{t('admin.fed.col.vault')}</th>
@@ -523,7 +523,7 @@ export function FederationView({
                 return (
                   <tr key={vault.id}>
                     <td>{name}</td>
-                    <td>
+                    <td data-label={t('admin.fed.col.owner')}>
                       <div>
                         {vault.kind === 'personal'
                           ? t('admin.fed.personal')
@@ -539,18 +539,18 @@ export function FederationView({
                             : ''}
                       </div>
                     </td>
-                    <td>
+                    <td data-label={t('admin.fed.col.policy')}>
                       <span className={vault.federated ? 'tag ok' : 'tag'}>
                         {vault.federated ? t('admin.fed.federated') : t('admin.fed.local')}
                       </span>
                     </td>
-                    <td>
+                    <td data-label={t('admin.fed.col.home')}>
                       <div>{nameOf(vault.homeId)}</div>
                       <div className="adm-cell-sub">
                         {homeHere ? t('admin.fed.thisServer') : t(STATE[stateOf(vault.homeId)])}
                       </div>
                     </td>
-                    <td>
+                    <td data-label={t('admin.fed.col.replicas')}>
                       {vault.replicas.length === 0
                         ? t('admin.fed.none')
                         : vault.replicas.map((id, index) => (
@@ -571,8 +571,8 @@ export function FederationView({
                           </div>
                         ))}
                     </td>
-                    <td className="mono">{vault.sizeBytes === null ? '—' : bytes(vault.sizeBytes)}</td>
-                    <td>
+                    <td data-label={t('admin.fed.col.size')} className="mono">{vault.sizeBytes === null ? '—' : bytes(vault.sizeBytes)}</td>
+                    <td data-label={t('admin.fed.col.requests')}>
                       {held(vault).map((promotion) =>
                         isSplit(vault, promotion) ? (
                           <div key={promotion.newHomeId}>

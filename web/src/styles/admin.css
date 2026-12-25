@@ -176,6 +176,38 @@
     font-size: 13px;
   }
 }
+/*
+ * A table with buttons at the end of its rows: the buttons stay in view while the rest scrolls
+ * sideways, one under the other so the column stays narrow.
+ */
+.tbl.adm-pinned th:last-child,
+.tbl.adm-pinned td:last-child {
+  position: sticky;
+  right: 0;
+  background: var(--surface);
+}
+.tbl.adm-pinned .adm-row-actions {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-end;
+}
+.tbl.adm-pinned .adm-row-actions > .adm-banner {
+  max-width: 260px;
+}
+/* On a phone a row of a folding table is a block, with its buttons side by side under it. */
+@media (max-width: 640px) {
+  .tbl.folds.adm-pinned td:last-child {
+    position: static;
+  }
+  .tbl.folds.adm-pinned .adm-row-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .tbl.folds.adm-pinned .adm-row-actions > .adm-banner {
+    max-width: none;
+  }
+}
 .adm-switchrow {
   display: flex;
   align-items: center;

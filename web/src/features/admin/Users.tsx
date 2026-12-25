@@ -371,7 +371,7 @@ export function UsersView(props: UsersViewProps) {
         ) : (
           // It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1).
           <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.users.spaces') })} tabIndex={0}>
-            <table className="tbl">
+            <table className="tbl adm-pinned">
               <thead>
                 <tr>
                   <th scope="col">{t('admin.users.col.space')}</th>

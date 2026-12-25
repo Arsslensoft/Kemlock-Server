@@ -169,7 +169,7 @@ export function FieldsView({ definitions, onSave, onDelete, onAllowOwn, onReset,
       <section className="card" aria-label={t('admin.fields')}>
         {/* It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1). */}
         <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.fields') })} tabIndex={0}>
-          <table className="tbl">
+          <table className="tbl adm-pinned">
             <thead>
               <tr>
                 <th scope="col">{t('admin.fields.col.field')}</th>

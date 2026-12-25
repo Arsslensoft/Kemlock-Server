@@ -98,6 +98,8 @@ the phone and the browser extension at the same time.
 - On a replica, a change only the home can make (such as a grant) says so and names the home, not
   "Something went wrong".
 - The console says what "Hand over home" does.
+- The buttons of the console's tables stay on screen on a phone and on a laptop, and the storage
+  page's states line up on the right.
 - "Cipher suites" of a paired server lists cipher suites only, not `sig1`, `sig2` and `x-kemlock-...`.
 - **"Passwords hidden" hides them in the web vault too.** Someone given a collection of a space with that
   permission saw and copied its passwords there with one click; the extension and the phone app always

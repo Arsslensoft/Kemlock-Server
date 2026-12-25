@@ -352,6 +352,20 @@ describe('FederationView', () => {
     expect(screen.getByText('Not accepted there yet')).toBeInTheDocument();
   });
 
+  // The layout itself is CSS: a row folds into a block on a phone, and the buttons' column stays at
+  // the edge of a table that scrolls sideways.
+  it('keeps the tables\' buttons in view, and names each cell of a folded row', () => {
+    view({ ...OVERVIEW, peers: [peer()] });
+    const tables = [...document.querySelectorAll('table.adm-pinned.folds')];
+    expect(tables).toHaveLength(2);
+    for (const table of tables) {
+      const titles = [...table.querySelectorAll('thead th')].slice(1, -1).map((th) => th.textContent);
+      for (const row of table.querySelectorAll('tbody tr')) {
+        expect([...row.children].slice(1, -1).map((td) => td.getAttribute('data-label'))).toEqual(titles);
+      }
+    }
+  });
+
   it('says who runs a peer, and that one with no name has none', () => {
     view({ ...OVERVIEW, peers: [peer({ operator: 'other', operatorName: 'Example Co' })] });
     expect(screen.getByText('Run by Example Co, another organization')).toBeInTheDocument();
