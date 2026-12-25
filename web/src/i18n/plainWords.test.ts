@@ -20,4 +20,10 @@ describe('plain words', () => {
       .map(([id]) => id);
     expect(named).toEqual([]);
   });
+
+  it('call a space whose name is closed the same everywhere', () => {
+    expect([all['space.list.locked'], all['space.detail.locked'], all['lists.vault.space']]).toEqual(
+      Array(3).fill('Name not readable yet'),
+    );
+  });
 });
