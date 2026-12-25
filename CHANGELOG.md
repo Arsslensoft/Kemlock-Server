@@ -22,6 +22,10 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ### Changed
 
+- **Single sign-on and passkeys work from the Klavidor browser extension with nothing to set.** The
+  server knows the ids of the extension in the Chrome Web Store and on Firefox Add-ons.
+  `KEMLOCK_BROWSER_EXTENSION_IDS` is only for an extension of another id: it replaces the list, and
+  `none` empties it. Servers that set it keep what they set.
 - **There is no default push relay any more.** The old default, `push.kemlock.app`, was never
   registered. The Push card shows a relay only when you set `KEMLOCK_PUSH_RELAY_URL` to one of your
   own, and a server registered with the old default forgets that registration.
