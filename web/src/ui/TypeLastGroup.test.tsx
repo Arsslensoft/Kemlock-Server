@@ -37,4 +37,18 @@ describe('typing the last group', () => {
     await userEvent.setup().type(box, '1');
     expect(onMatch).toHaveBeenLastCalledWith(false);
   });
+
+  it('says a whole group is wrong, and nothing while it is being typed', async () => {
+    render(
+      <I18nProvider>
+        <TypeLastGroup fingerprint={FINGERPRINT} onMatch={vi.fn()} />
+      </I18nProvider>,
+    );
+    const box = screen.getByLabelText(/Type the last group of digits/);
+    await userEvent.setup().type(box, '1234');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await userEvent.setup().type(box, '5');
+    expect(screen.getByRole('alert')).toHaveTextContent("isn't the last group");
+    expect(box).toHaveAccessibleDescription(/isn't the last group/);
+  });
 });

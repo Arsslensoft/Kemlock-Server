@@ -8,6 +8,7 @@ import { Notice } from '@/ui/Notice';
 import { PasswordInput } from '@/ui/PasswordInput';
 import '@/styles/profile.css';
 import type { Described } from './errors';
+import { useProofMail } from './proofMail';
 import { type KeyProof, ProofInput, type StepProof, proofBlank, proofValue } from './ProofInput';
 import { type PasswordProblem, isEmail, passwordProblem, sameEmail } from './profileModel';
 
@@ -69,12 +70,13 @@ function SecondStepProof({
   askProof: () => Promise<boolean>;
 }) {
   const t = useT();
+  const mail = useProofMail();
   return (
     <div className="stack">
-      <p className="hint">{t('profile.proof.hint')}</p>
+      <p className="hint">{t(mail ? 'profile.proof.hint' : 'profile.proof.hintNoMail')}</p>
       <ProofInput value={value} onChange={onChange} keyProof={keyProof} busy={busy} label={t('profile.proof.code')} />
-      {typeof value === 'string' ? (
-        <div className="actions">
+      {mail && typeof value === 'string' ? (
+        <div className="actions start">
           <Button size="small" isDisabled={busy} onPress={() => void askProof()}>
             {t('profile.proof.send')}
           </Button>
@@ -183,6 +185,7 @@ function IdentityCard({ profile, busy, identityNotice, identityError, identityKe
               readOnly={nameLocked}
               onChange={(event) => setName(event.target.value)}
               aria-describedby={`${ids.name}-hint`}
+              placeholder={t('ph.personName')}
             />
             <span className="hint" id={`${ids.name}-hint`}>
               {t(nameLocked ? 'profile.locked.sso' : 'profile.name.hint')}
@@ -199,6 +202,7 @@ function IdentityCard({ profile, busy, identityNotice, identityError, identityKe
               aria-invalid={emailInvalid || undefined}
               onChange={(event) => setEmail(event.target.value)}
               aria-describedby={`${ids.email}-hint`}
+              placeholder={t('ph.email')}
             />
             <span className="hint" id={`${ids.email}-hint`}>
               {emailInvalid ? (
@@ -221,6 +225,7 @@ function IdentityCard({ profile, busy, identityNotice, identityError, identityKe
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               aria-describedby={`${ids.password}-hint`}
+              placeholder={t('ph.masterPassword')}
             />
             <span className="hint" id={`${ids.password}-hint`}>
               {t('profile.email.password.hint')}
@@ -239,6 +244,7 @@ function IdentityCard({ profile, busy, identityNotice, identityError, identityKe
               value={secretKey}
               onChange={(event) => setSecretKey(event.target.value)}
               aria-describedby={`${ids.secretKey}-hint`}
+              placeholder={t('ph.secretKey')}
             />
             <span className="hint" id={`${ids.secretKey}-hint`}>
               {t('password.secretKeyHint')}
@@ -357,6 +363,7 @@ function PasswordCard({ profile, busy, passwordNotice, passwordError, passwordKe
               autoComplete="current-password"
               value={current}
               onChange={(event) => setCurrent(event.target.value)}
+              placeholder={t('ph.masterPassword')}
             />
           </div>
           {usesSecretKey ? (
@@ -371,6 +378,7 @@ function PasswordCard({ profile, busy, passwordNotice, passwordError, passwordKe
                 value={secretKey}
                 onChange={(event) => setSecretKey(event.target.value)}
                 aria-describedby={`${ids.secretKey}-hint`}
+                placeholder={t('ph.secretKey')}
               />
               <span className="hint" id={`${ids.secretKey}-hint`}>
                 {t('password.secretKeyHint')}
@@ -387,6 +395,7 @@ function PasswordCard({ profile, busy, passwordNotice, passwordError, passwordKe
                 aria-invalid={shown === 'short' || shown === 'same' || undefined}
                 aria-describedby={`${ids.next}-hint`}
                 onChange={(event) => setNext(event.target.value)}
+                placeholder={t('ph.newPassword')}
               />
               <span className="hint" id={`${ids.next}-hint`}>
                 {shown === 'short' || shown === 'same' ? (
@@ -407,6 +416,7 @@ function PasswordCard({ profile, busy, passwordNotice, passwordError, passwordKe
                 aria-invalid={shown === 'mismatch' || undefined}
                 aria-describedby={shown === 'mismatch' ? `${ids.again}-error` : undefined}
                 onChange={(event) => setAgain(event.target.value)}
+                placeholder={t('ph.again')}
               />
               {shown === 'mismatch' ? (
                 <span className="field-error" id={`${ids.again}-error`} role="alert">

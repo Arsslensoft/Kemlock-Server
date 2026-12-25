@@ -222,6 +222,8 @@ function answer(request: Request): Answer {
       return { body: pushRelay() };
     case 'GET /federation':
       return { body: federationOverview(now) };
+    case 'GET /federation/pairings':
+      return { body: [] };
     case 'POST /federation/pairing/code':
       return { body: { code: 'HXQ7-42MD-R9KT', expiresAt: now + 540 } };
     case 'POST /federation/pairing':
@@ -325,7 +327,7 @@ test('the admin console: users, events, SSO, settings and federation', async ({ 
   await page.getByRole('link', { name: 'Server settings' }).click();
   await expect(page.getByRole('heading', { name: 'Server settings', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Security', exact: true })).toBeVisible();
-  await expect(page.getByLabel(/Who to tell about a problem with this server/)).toBeVisible();
+  await expect(page.getByLabel(/Who to tell about a security problem/)).toBeVisible();
   await expectAccessible(page);
   await page.getByLabel('SMTP port', { exact: true }).fill('70000');
   await page.getByRole('button', { name: 'Save Email' }).click();

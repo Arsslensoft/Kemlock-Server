@@ -48,6 +48,7 @@ export function CodeForm({
         inputMode={text ? 'text' : 'numeric'}
         autoComplete={text ? 'off' : 'one-time-code'}
         autoFocus
+        placeholder={t(text ? 'ph.recoveryCode' : 'ph.code')}
       />
       {error ? (
         <Notice tone="error" live>

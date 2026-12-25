@@ -55,7 +55,7 @@
   "keys.certificate.error.key": "That is not a supported PKCS#8 private key.",
   "keys.warning.weakRsa": "Weak key ({detail}). RSA under 3,072 bits no longer meets modern security standards — generate a post-quantum key instead.",
   "keys.warning.legacyAlgorithm": "Weak algorithm ({detail}). Deprecated and unsafe — generate a post-quantum key instead.",
-  "keys.warning.notPostQuantum": "Not quantum-resistant ({detail}). Classical keys can be broken by future quantum computers.",
+  "keys.warning.notPostQuantum": "Not quantum-safe ({detail}). Safe today, but a future quantum computer could break it.",
   "keys.warning.pgpPartialPostQuantum": "Partly post-quantum: encryption is quantum-resistant, but signatures use classical {detail}.",
   "keys.warning.weakCipher": "Weak cipher ({detail}). Encrypted with an older or unauthenticated cipher.",
   "keys.warning.weakKdf": "Weak passphrase derivation ({detail}). Easier to brute-force if the exported file is stolen.",

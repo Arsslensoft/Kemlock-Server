@@ -169,7 +169,7 @@ export function PgpKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
     >
       <section className="card pad" aria-labelledby="h-pgp">
         <h2 id="h-pgp">{t('keys.pgp.details')}</h2>
-        <Field control={control} name="name" label={t('newItem.name')} autoFocus />
+        <Field control={control} name="name" label={t('newItem.name')} autoFocus placeholder={t('ph.pgpName')} />
         {editing ? (
           <p className="hint">{t('keys.halvesFixed')}</p>
         ) : (
@@ -239,7 +239,7 @@ export function PgpKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
         <h2 id="h-pgp-more" className="sr">
           {t('newItem.more')}
         </h2>
-        <Field control={control} name="note" label={t('item.notes')} multiline />
+        <Field control={control} name="note" label={t('item.notes')} multiline placeholder={t('ph.notes')} />
         <CheckField control={control} name="pinned">
           {t('newItem.favorite')}
         </CheckField>

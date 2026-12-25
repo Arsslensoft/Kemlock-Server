@@ -42,7 +42,10 @@ export default defineConfig(({ mode }) => ({
   },
   server: {
     headers: isolation,
-    proxy: { '/kem': { target: 'http://localhost:8000', changeOrigin: false, ws: true } },
+    proxy: {
+      '/kem': { target: 'http://localhost:8000', changeOrigin: false, ws: true },
+      '/admin/v1': { target: 'http://localhost:8000', changeOrigin: false },
+    },
   },
   preview: { headers: isolation },
   test: {

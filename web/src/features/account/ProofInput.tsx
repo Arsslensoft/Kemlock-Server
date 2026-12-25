@@ -155,6 +155,7 @@ export function ProofInput<V extends UiProof>(props: ProofInputProps<V>) {
             )
           }
           required={required}
+          placeholder={t('ph.masterPassword')}
         />
         {needsSecretKey ? (
           <TextInput
@@ -164,6 +165,7 @@ export function ProofInput<V extends UiProof>(props: ProofInputProps<V>) {
             onChange={(secretKey) => onChange({ masterPassword: value.masterPassword, secretKey })}
             mono
             required={required}
+            placeholder={t('ph.secretKey')}
           />
         ) : null}
         <div className="actions">
@@ -197,6 +199,7 @@ export function ProofInput<V extends UiProof>(props: ProofInputProps<V>) {
         onChange={(next) => onChange(next)}
         mono
         required={required}
+        placeholder={t('ph.code')}
       />
       {useKey || usePasswordButton ? (
         <div className="actions">

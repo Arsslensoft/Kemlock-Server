@@ -435,7 +435,7 @@
   var state = params.get('state') || '';
   var delivery = deliveryOf(params);
   if (!delivery || !STATE_PATTERN.test(state)) {
-    say('This page was opened without a valid way back to Klavidor (for the app, without its one-time key), so it does nothing.');
+    say('This page works only when the Klavidor app or browser extension opens it. Go back to Klavidor and try again. If you came from the extension and see this each time, the server does not know your extension yet: ask whoever runs it to add its id (KEMLOCK_BROWSER_EXTENSION_IDS).');
   } else {
     attempt(params, delivery, state);
   }

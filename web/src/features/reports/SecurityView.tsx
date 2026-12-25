@@ -316,6 +316,9 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
               <div className="card-head">
                 <h2 id="h-keys">{t('reports.keys.title', { count: security.keyIssues.length })}</h2>
               </div>
+              {security.keyIssues.some((issue) => issue.kind === 'notPostQuantum') ? (
+                <p className="hint">{t('reports.keys.quantumSafe')}</p>
+              ) : null}
               {security.keyIssues.map((issue) => {
                 const tag = KEY_TAGS[issue.kind];
                 const first = issue.itemIds[0];
@@ -399,6 +402,7 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
                 <p className="hint">{t('reports.old.hint')}</p>
               </div>
               <select
+                className="input fit"
                 id="sel-old"
                 value={security.oldPasswordDays}
                 disabled={busy}

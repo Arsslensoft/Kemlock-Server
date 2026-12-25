@@ -130,7 +130,8 @@ export default function Unlock() {
       const described = describeSignInError(caught);
       // A challenge that has expired or been used can't be retried: start again from the password.
       if (step === 'code' && secondStepIsOver(caught, described)) setStep('password');
-      setError(described);
+      // Only a password was asked here: no address and no code to be wrong about.
+      setError(step === 'password' && described.id === 'error.credentials' ? { id: 'unlock.wrong' } : described);
     } finally {
       setPending(false);
     }
@@ -155,8 +156,7 @@ export default function Unlock() {
       ) : noPassword ? (
         <PasswordlessUnlock email={noPassword.email} provider={noPassword.provider} next={next} />
       ) : step === 'password' ? (
-        <section className="stack" aria-labelledby="h-pw">
-          <h2 id="h-pw">{t('unlock.password')}</h2>
+        <section className="stack" aria-label={t('unlock.password')}>
           <PasswordForm
             submitLabel={t('unlock.submit')}
             pending={pending}

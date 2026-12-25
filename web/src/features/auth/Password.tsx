@@ -48,7 +48,7 @@ export default function Password() {
       const described = describeSignInError(caught);
       // A challenge that has expired or been used can't be retried: start again.
       if (step === 'code' && secondStepIsOver(caught, described)) setStep('password');
-      setError(described);
+      setError(step === 'password' && described.id === 'error.credentials' ? { id: 'password.wrong' } : described);
     } finally {
       setPending(false);
     }

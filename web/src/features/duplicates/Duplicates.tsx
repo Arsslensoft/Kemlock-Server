@@ -420,13 +420,13 @@ export function DuplicatesView({
             <h2 id="h-how">{t('dup.how.title')}</h2>
             <p>{t('dup.how.body')}</p>
             <p className="hint">{t('dup.how.checked', { count: total })}</p>
-          </div>
-        </div>
-        <div className="switch-row">
-          <input id="dup-server" className="sw" type="checkbox" role="switch" checked={false} disabled readOnly />
-          <div>
-            <label htmlFor="dup-server">{t('dup.server.label')}</label>
-            <div className="hint">{t('dup.server.hint')}</div>
+            <div className="switch-row sw-first">
+              <input id="dup-server" className="sw" type="checkbox" role="switch" checked={false} disabled readOnly />
+              <div>
+                <label htmlFor="dup-server">{t('dup.server.label')}</label>
+                <div className="hint">{t('dup.server.hint')}</div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -495,6 +495,8 @@ export function DuplicatesView({
             ))
           )}
         </div>
+        {/* With nothing found there is nothing to pick, so no preview to explain. */}
+        {groups.length === 0 ? null : (
         <section className="card pad" aria-labelledby="h-preview">
           <h2 id="h-preview">{t('dup.preview.title')}</h2>
           {selected ? (
@@ -511,6 +513,7 @@ export function DuplicatesView({
             <p>{t('dup.preview.none')}</p>
           )}
         </section>
+        )}
       </div>
     </>
   );

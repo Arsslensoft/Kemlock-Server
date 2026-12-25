@@ -98,7 +98,7 @@ describe('EventsView', () => {
     expect(screen.getByText('Changed a custom field')).toBeInTheDocument();
     expect(screen.getByText('Removed a custom field')).toBeInTheDocument();
     expect(screen.getByText('Changed whether people may add their own fields')).toBeInTheDocument();
-    expect(screen.getByText('7d0f3a52-6c1d-4f3b-9a58-2e3b5a0a9c11')).toBeInTheDocument();
+    expect(screen.getByTitle('7d0f3a52-6c1d-4f3b-9a58-2e3b5a0a9c11')).toHaveTextContent('7d0f3a52');
     expect(screen.queryByText('device.untrust')).toBeNull();
     expect(screen.queryByText('admin.custom_field.create')).toBeNull();
   });

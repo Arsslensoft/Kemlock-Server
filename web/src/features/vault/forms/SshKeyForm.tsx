@@ -154,7 +154,7 @@ export function SshKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
     <form className="stack form-wide" noValidate onSubmit={handleSubmit(submit)}>
       <section className="card pad" aria-labelledby="h-ssh">
         <h2 id="h-ssh">{t('keys.ssh.details')}</h2>
-        <Field control={control} name="name" label={t('newItem.name')} autoFocus />
+        <Field control={control} name="name" label={t('newItem.name')} autoFocus placeholder={t('ph.sshName')} />
         {editing ? (
           <p className="hint">{t('keys.halvesFixed')}</p>
         ) : (
@@ -242,7 +242,7 @@ export function SshKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
           type="date"
           autoComplete="off"
         />
-        <Field control={control} name="note" label={t('item.notes')} multiline />
+        <Field control={control} name="note" label={t('item.notes')} multiline placeholder={t('ph.notes')} />
         <CheckField control={control} name="pinned">
           {t('newItem.favorite')}
         </CheckField>

@@ -6,12 +6,13 @@ import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
+import { readEvery } from '../../app/readEvery';
 import { admin } from './client';
 import { day, dateTime, relative } from './format';
 import { type LabelsOf, KeyBadge } from './keys';
 import { type AdminNav, useAdminNav } from './nav';
 import { useReauth } from './reauth';
-import { ChoiceGroup, ErrorNotice, Fact, Loading, PageHead, Toggle } from './ui';
+import { ChoiceGroup, ErrorNotice, Fact, LoadFailed, Loading, PageHead, Toggle } from './ui';
 
 export const SUITES = {
   aes: 'kfed1-mlkem1024x25519-aes256gcm',
@@ -411,10 +412,10 @@ export function PeerSecurityView(props: PeerSecurityViewProps) {
         <Button size="small" onPress={() => onNavigate({ to: 'federation' })}>
           {t('admin.federation')}
         </Button>
-        <span aria-hidden="true">›</span> {peer ? peer.peer.name : self.server.name}
+        <span aria-hidden="true">/</span> {peer ? peer.peer.name : self.server.name}
       </nav>
       <PageHead
-        title={peer ? peer.peer.name : self.server.name}
+        title={peer ? peer.peer.name : t('admin.peer.selfTitle')}
         lede={
           peer
             ? t('admin.peer.lede', {
@@ -422,7 +423,7 @@ export function PeerSecurityView(props: PeerSecurityViewProps) {
                 self: self.server.name,
                 date: day(peer.peer.pinnedAt),
               })
-            : t('admin.peer.ledeSelf')
+            : t('admin.peer.ledeSelf', { name: self.server.name })
         }
         actions={
           peer ? (
@@ -491,7 +492,7 @@ export default function PeerSecurityPage() {
     queryKey: ['admin', 'peer-security', peerId],
     queryFn: () => admin.peerSecurity(peerId ?? ''),
     enabled: peerId !== undefined,
-    refetchInterval: 15_000,
+    refetchInterval: readEvery(15_000),
   });
   const self = useQuery({ queryKey: ['admin', 'self-security'], queryFn: () => admin.selfSecurity() });
   const federation = useQuery({
@@ -525,7 +526,7 @@ export default function PeerSecurityPage() {
     },
   });
   if (self.isPending || (peerId !== undefined && peer.isPending)) return <Loading />;
-  if (!self.data) return <ErrorNotice error={self.error} />;
+  if (!self.data) return <LoadFailed title="admin.federation" error={self.error} retrying={self.isFetching} onRetry={() => void self.refetch()} />;
   return (
     <>
       <PeerSecurityView

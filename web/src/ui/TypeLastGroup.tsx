@@ -29,6 +29,8 @@ export function TypeLastGroup({
   const id = useId();
   const [typed, setTyped] = useState('');
   const right = typedLastGroup(fingerprint, typed);
+  // Said once a whole group is there, not at the first digit.
+  const wrong = !right && typed.replace(/\s+/g, '').length >= lastGroup(fingerprint).length;
   useEffect(() => {
     onMatch(right);
   }, [right, onMatch]);
@@ -41,8 +43,16 @@ export function TypeLastGroup({
         value={typed}
         autoComplete="off"
         spellCheck={false}
+        placeholder={t('ph.group')}
+        aria-invalid={wrong || undefined}
+        aria-describedby={wrong ? `${id}-wrong` : undefined}
         onChange={(event) => setTyped(event.target.value)}
       />
+      {wrong ? (
+        <span id={`${id}-wrong`} className="field-error" role="alert">
+          {t('fingerprint.wrongGroup')}
+        </span>
+      ) : null}
     </div>
   );
 }

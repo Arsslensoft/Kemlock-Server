@@ -39,6 +39,20 @@
 .adm-saved {
   padding: 0 20px 4px;
 }
+/* What a list is narrowed by: the chips and a short field, side by side, each under its own label. */
+.adm-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px 32px;
+}
+.adm-filters .chips {
+  min-height: 44px;
+  align-content: center;
+}
+.adm-filters .with-suffix {
+  max-width: 220px;
+}
 .adm-toolbar {
   display: flex;
   align-items: flex-end;
@@ -65,6 +79,12 @@
   .adm-invite > .btn {
     margin-top: 0;
   }
+  .adm-invite {
+    width: 100%;
+  }
+  .adm-invite .field {
+    flex: 1 1 100%;
+  }
 }
 .adm-invite .field {
   min-width: 260px;
@@ -82,6 +102,43 @@
   flex-wrap: wrap;
   padding: 16px 20px;
 }
+.adm-head + .adm-pad {
+  padding-top: 2px;
+}
+.adm-pad .kv {
+  padding-inline: 0;
+}
+.adm-pad .adm-suite {
+  padding-inline: 0;
+}
+/* A box in a table row: the column's heading names it, so its own label is kept for a screen reader. */
+.tbl .field > label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.tbl .field select {
+  min-width: 130px;
+}
+.tbl .field input {
+  min-width: 160px;
+}
+/* A key in a table row: as plain as the cells beside it. */
+.tbl .words {
+  font-size: 13px;
+}
+.tbl .fp {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 12px;
+}
+.adm-pad .summary dt {
+  flex-basis: 240px;
+}
 .adm-head h2,
 .adm-head h3 {
   flex: 1;
@@ -91,7 +148,13 @@
   font-size: 13px;
   color: var(--muted);
 }
-.adm-num {
+.adm-lock {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.adm-num,
+.tbl th.adm-num {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -100,6 +163,12 @@
   gap: 8px;
   justify-content: flex-end;
   flex-wrap: wrap;
+}
+/* On a phone the table scrolls sideways, and wrapped buttons would only make each row tall. */
+@media (max-width: 640px) {
+  .adm-row-actions {
+    flex-wrap: nowrap;
+  }
 }
 .adm-switchrow {
   display: flex;

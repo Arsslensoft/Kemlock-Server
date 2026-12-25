@@ -17,6 +17,12 @@
   gap: 8px;
   margin-left: auto;
 }
+/* Under the name on a phone, where the page's other buttons start. */
+@media (max-width: 480px) {
+  .item-actions {
+    margin-left: 0;
+  }
+}
 
 /* ---------- The ⋯ menu ---------- */
 .btn.im-trigger {

@@ -22,13 +22,16 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
   const offline = error instanceof NetworkError;
   return (
     <AuthPage>
-      <div>
+      <div role={offline ? 'alert' : undefined}>
         <h1>{t(offline ? 'state.offline.title' : 'state.error.title')}</h1>
         <p className="lede">{t(offline ? 'state.offline.body' : 'state.error.body')}</p>
       </div>
-      <Notice tone="error" live>
-        <span className="mono">{error instanceof Error ? error.message : String(error)}</span>
-      </Notice>
+      {/* What went wrong, for whoever is asked for help. Offline, the title has said it. */}
+      {offline ? null : (
+        <Notice tone="error" live>
+          <span className="mono">{error instanceof Error ? error.message : String(error)}</span>
+        </Notice>
+      )}
       <Button
         variant="primary"
         size="large"

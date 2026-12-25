@@ -9,7 +9,7 @@ import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { admin } from './client';
 import { useReauth } from './reauth';
-import { CheckBox, ErrorNotice, Loading, PageHead, SelectBox, TextBox, Toggle } from './ui';
+import { CheckBox, ErrorNotice, LoadFailed, Loading, PageHead, SelectBox, TextBox, Toggle } from './ui';
 
 /** What the form holds: the saved config, with the scopes as one line and a secret being typed. */
 export interface SsoForm extends Omit<SsoUpdate, 'clientSecret' | 'clearClientSecret' | 'scopes'> {
@@ -50,10 +50,9 @@ const ssoSchema = z.object({
   displayName: z.string().trim().min(1, 'error.required').max(60, 'error.tooLong'),
   issuer: z.url({ protocol: /^https?$/, message: 'error.url' }),
   clientId: z.string().trim().min(1, 'error.required'),
-  scopes: z.string().refine((value) => value.split(/\s+/).includes('openid'), 'admin.sso.error.scopes'),
 });
 
-export type SsoErrors = Partial<Record<'displayName' | 'issuer' | 'clientId' | 'scopes', MessageId>>;
+export type SsoErrors = Partial<Record<'displayName' | 'issuer' | 'clientId', MessageId>>;
 
 /** Checks the fields an enabled provider needs. A disabled one saves as it is. */
 export function checkSso(form: SsoForm): SsoErrors {
@@ -63,7 +62,7 @@ export function checkSso(form: SsoForm): SsoErrors {
   const errors: SsoErrors = {};
   for (const issue of result.error.issues) {
     const key = issue.path[0];
-    if (key === 'displayName' || key === 'issuer' || key === 'clientId' || key === 'scopes') {
+    if (key === 'displayName' || key === 'issuer' || key === 'clientId') {
       errors[key] ??= issue.message as MessageId;
     }
   }
@@ -206,13 +205,14 @@ export function SsoView({
                   onChange={(v) => set('clientId', v)}
                   required={form.enabled}
                   error={errors.clientId}
+                  placeholder={t('ph.clientId')}
                 />
                 <TextBox
                   label={t('admin.sso.clientSecret')}
                   type="password"
                   value={form.clientSecret}
                   onChange={(v) => set('clientSecret', v)}
-                  placeholder={config.clientSecretSet ? t('admin.secretKept') : ''}
+                  placeholder={t(config.clientSecretSet ? 'admin.secretKept' : 'ph.clientSecret')}
                   hint={t('admin.secretHint')}
                   autoComplete="new-password"
                 />
@@ -222,9 +222,8 @@ export function SsoView({
                     mono
                     value={form.scopes}
                     onChange={(v) => set('scopes', v)}
-                    placeholder="openid profile email"
-                    required={form.enabled}
-                    error={errors.scopes}
+                    placeholder="email profile"
+                    hint={t('admin.sso.scopesHint')}
                   />
                 </div>
               </div>
@@ -268,96 +267,6 @@ export function SsoView({
                 onChange={(v) => set('createAccounts', v)}
               />
             </div>
-          </section>
-
-          <section className="card" aria-labelledby="h-map">
-            <div className="adm-head">
-              <h2 id="h-map">{t('admin.sso.map')}</h2>
-              <Button
-                size="small"
-                isDisabled={spaces.length === 0}
-                onPress={() =>
-                  set('groupRules', [
-                    ...form.groupRules,
-                    { group: '', space: spaces[0]?.id ?? '', role: 'member', collections: [] },
-                  ])
-                }
-              >
-                {t('admin.sso.addRule')}
-              </Button>
-            </div>
-            <p className="hint adm-pad">{t('admin.sso.mapHint')}</p>
-            {form.groupRules.length === 0 ? (
-              <p className="empty">{t('admin.sso.noRules')}</p>
-            ) : (
-              // It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1).
-              <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.sso.map') })} tabIndex={0}>
-                <table className="tbl">
-                  <thead>
-                    <tr>
-                      <th scope="col">{t('admin.sso.col.group')}</th>
-                      <th scope="col">{t('admin.sso.col.space')}</th>
-                      <th scope="col">{t('admin.sso.col.role')}</th>
-                      <th scope="col">{t('admin.sso.col.collections')}</th>
-                      <th scope="col">
-                        <span className="sr">{t('table.actions')}</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {/* Keyed by place: the group's name is what its own box edits, so it can't be in the key. */}
-                    {form.groupRules.map((rule, index) => (
-                      <tr key={index}>
-                        <td>
-                          <TextBox
-                            label={t('admin.sso.col.group')}
-                            mono
-                            value={rule.group}
-                            onChange={(v) => setRule(index, { group: v })}
-                          />
-                        </td>
-                        <td>
-                          <SelectBox
-                            label={t('admin.sso.col.space')}
-                            value={rule.space}
-                            onChange={(v) => setRule(index, { space: v })}
-                            options={[
-                              ...(spaces.some((s) => s.id === rule.space)
-                                ? []
-                                : [{ value: rule.space, label: rule.space.slice(0, 8) }]),
-                              ...spaces.map((s) => ({ value: s.id, label: s.id.slice(0, 8) })),
-                            ]}
-                          />
-                        </td>
-                        <td>
-                          <SelectBox
-                            label={t('admin.sso.col.role')}
-                            value={rule.role}
-                            onChange={(v) => setRule(index, { role: v as GroupRole })}
-                            options={ROLES.map(([value, label]) => ({ value, label: t(label) }))}
-                          />
-                        </td>
-                        <td>{t('admin.sso.nCollections', { n: rule.collections.length })}</td>
-                        <td>
-                          <Button
-                            size="small"
-                            aria-label={t('admin.sso.removeRule', { group: rule.group })}
-                            onPress={() =>
-                              set(
-                                'groupRules',
-                                form.groupRules.filter((_, i) => i !== index),
-                              )
-                            }
-                          >
-                            {t('admin.remove')}
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
           </section>
         </div>
 
@@ -438,6 +347,98 @@ export function SsoView({
           </section>
         </div>
       </div>
+
+      {/* The whole width: a rule is a row of four boxes. */}
+      <section className="card" aria-labelledby="h-map">
+        <div className="adm-head">
+          <h2 id="h-map">{t('admin.sso.map')}</h2>
+          <Button
+            size="small"
+            isDisabled={spaces.length === 0}
+            onPress={() =>
+              set('groupRules', [
+                ...form.groupRules,
+                { group: '', space: spaces[0]?.id ?? '', role: 'member', collections: [] },
+              ])
+            }
+          >
+            {t('admin.sso.addRule')}
+          </Button>
+        </div>
+        <p className="hint adm-pad">{t('admin.sso.mapHint')}</p>
+        {form.groupRules.length === 0 ? (
+          <p className="empty">{t('admin.sso.noRules')}</p>
+        ) : (
+          // It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1).
+          <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.sso.map') })} tabIndex={0}>
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th scope="col">{t('admin.sso.col.group')}</th>
+                  <th scope="col">{t('admin.sso.col.space')}</th>
+                  <th scope="col">{t('admin.sso.col.role')}</th>
+                  <th scope="col">{t('admin.sso.col.collections')}</th>
+                  <th scope="col">
+                    <span className="sr">{t('table.actions')}</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {/* Keyed by place: the group's name is what its own box edits, so it can't be in the key. */}
+                {form.groupRules.map((rule, index) => (
+                  <tr key={index}>
+                    <td>
+                      <TextBox
+                        label={t('admin.sso.col.group')}
+                        mono
+                        value={rule.group}
+                        onChange={(v) => setRule(index, { group: v })}
+                        placeholder={t('ph.providerGroup')}
+                      />
+                    </td>
+                    <td>
+                      <SelectBox
+                        label={t('admin.sso.col.space')}
+                        value={rule.space}
+                        onChange={(v) => setRule(index, { space: v })}
+                        options={[
+                          ...(spaces.some((s) => s.id === rule.space)
+                            ? []
+                            : [{ value: rule.space, label: rule.space.slice(0, 8) }]),
+                          ...spaces.map((s) => ({ value: s.id, label: s.id.slice(0, 8) })),
+                        ]}
+                      />
+                    </td>
+                    <td>
+                      <SelectBox
+                        label={t('admin.sso.col.role')}
+                        value={rule.role}
+                        onChange={(v) => setRule(index, { role: v as GroupRole })}
+                        options={ROLES.map(([value, label]) => ({ value, label: t(label) }))}
+                      />
+                    </td>
+                    <td>{t('admin.sso.nCollections', { n: rule.collections.length })}</td>
+                    <td>
+                      <Button
+                        size="small"
+                        aria-label={t('admin.sso.removeRule', { group: rule.group })}
+                        onPress={() =>
+                          set(
+                            'groupRules',
+                            form.groupRules.filter((_, i) => i !== index),
+                          )
+                        }
+                      >
+                        {t('admin.remove')}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </>
   );
 }
@@ -472,7 +473,7 @@ export default function Sso() {
     onSuccess: refreshDomains,
   });
   if (sso.isPending || domains.isPending || spaces.isPending) return <Loading />;
-  if (!sso.data) return <ErrorNotice error={sso.error} />;
+  if (!sso.data) return <LoadFailed title="admin.sso" error={sso.error} retrying={sso.isFetching} onRetry={() => void sso.refetch()} />;
   return (
     <>
       <SsoView

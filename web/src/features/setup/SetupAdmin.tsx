@@ -71,6 +71,7 @@ export function SetupAdminForm({
           large
           below={<StrengthMeter password={password} />}
           hint={t('setup.admin.passwordHint')}
+          placeholder={t('ph.newPassword')}
         />
         <Field
           control={control}
@@ -80,6 +81,7 @@ export function SetupAdminForm({
           autoComplete="new-password"
           large
           hint={confirm && confirm === password ? t('setup.admin.match') : undefined}
+          placeholder={t('ph.again')}
         />
       </div>
       <Checkbox className="check" isSelected={passkey} onChange={setPasskey}>

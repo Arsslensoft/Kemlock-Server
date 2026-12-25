@@ -103,9 +103,9 @@ export function BackupCodesForm({
       <section className="card pad" aria-labelledby="h-codes">
         <h2 id="h-codes">{t('newItem.backupCodes.details')}</h2>
         <div className="pair">
-          <Field control={control} name="name" label={t('newItem.name')} autoFocus />
+          <Field control={control} name="name" label={t('newItem.name')} autoFocus placeholder={t('ph.codesName')} />
           <WebsiteField control={control} linked={linked} />
-          <Field control={control} name="serviceName" label={t('newItem.backupCodes.service')} />
+          <Field control={control} name="serviceName" label={t('newItem.backupCodes.service')} placeholder={t('ph.loginName')} />
         </div>
         <Field
           control={control}
@@ -114,6 +114,7 @@ export function BackupCodesForm({
           multiline
           mono
           hint={t('newItem.backupCodes.codesHint')}
+          placeholder={t('ph.codes')}
         />
       </section>
       <ExtrasSections control={control} kind="backup-codes" />
@@ -121,7 +122,7 @@ export function BackupCodesForm({
         <h2 id="h-codes-more" className="sr">
           {t('newItem.more')}
         </h2>
-        <Field control={control} name="note" label={t('item.notes')} multiline />
+        <Field control={control} name="note" label={t('item.notes')} multiline placeholder={t('ph.notes')} />
         <CheckField control={control} name="pinned">
           {t('newItem.favorite')}
         </CheckField>

@@ -267,6 +267,8 @@ function SecurityKeysRows({
         <div className="grow">
           <div>{t('security.method.webauthn')}</div>
           <div className="hint">{t('security.method.webauthn.hint')}</div>
+          <div className="hint">{t('security.webauthn.yubikeyHint')}</div>
+          {!available ? <div className="hint">{t('security.passkeys.unavailable')}</div> : null}
         </div>
         <Tag on={keys === undefined ? undefined : keys.length > 0} />
         {available && !naming ? (
@@ -283,8 +285,6 @@ function SecurityKeysRows({
           </Button>
         ) : null}
       </div>
-      {!available ? <p className="hint">{t('security.passkeys.unavailable')}</p> : null}
-      <p className="hint">{t('security.webauthn.yubikeyHint')}</p>
       {naming ? (
         <form
           className="panel-body"
@@ -304,7 +304,7 @@ function SecurityKeysRows({
             });
           }}
         >
-          <TextInput label={t('security.webauthn.name')} value={name} onChange={setName} />
+          <TextInput label={t('security.webauthn.name')} value={name} onChange={setName} placeholder={t('ph.keyName')} />
           {proofNeeded ? (
             <ProofField
               value={proof}
@@ -391,6 +391,7 @@ function EmailRows({
           <div className="hint">
             {setup?.email ? t('security.email.to', { address: setup.email }) : t('security.method.email.hint')}
           </div>
+          {setup && !setup.emailOffered ? <div className="hint">{t('security.email.notOffered')}</div> : null}
         </div>
         <Tag on={on} />
         {setup && !on && stage === 'closed' && setup.emailOffered ? (
@@ -404,7 +405,6 @@ function EmailRows({
           </Button>
         ) : null}
       </div>
-      {setup && !setup.emailOffered ? <p className="hint">{t('security.email.notOffered')}</p> : null}
       {stage === 'address' ? (
         <form
           className="panel-body"
@@ -420,7 +420,7 @@ function EmailRows({
             });
           }}
         >
-          <TextInput label={t('security.email.address')} type="email" value={address} onChange={setAddress} required />
+          <TextInput label={t('security.email.address')} type="email" value={address} onChange={setAddress} required placeholder={t('ph.email')} />
           <div className="actions">
             <Button type="submit" variant="primary" isDisabled={busy || address.trim() === ''}>
               {t('security.email.send')}
@@ -446,7 +446,7 @@ function EmailRows({
           }}
         >
           <p className="hint">{t('security.email.sent', { address: address.trim() })}</p>
-          <TextInput label={t('security.email.code')} value={code} onChange={setCode} mono required />
+          <TextInput label={t('security.email.code')} value={code} onChange={setCode} mono required placeholder={t('ph.code')} />
           {proofNeeded ? (
             <ProofField
               value={proof}

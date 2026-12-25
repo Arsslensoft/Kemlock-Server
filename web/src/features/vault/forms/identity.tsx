@@ -150,7 +150,7 @@ export function IdentityForm({
     <form className="stack form-wide" noValidate onSubmit={handleSubmit(onSubmit)}>
       <section className="card pad" aria-labelledby="h-identity">
         <h2 id="h-identity">{t('newItem.identity.details')}</h2>
-        <Field control={control} name="name" label={t('newItem.name')} autoFocus />
+        <Field control={control} name="name" label={t('newItem.name')} autoFocus placeholder={t('ph.identityName')} />
         <div className="pair">
           <SelectField
             control={control}
@@ -158,14 +158,14 @@ export function IdentityForm({
             label={t('newItem.identity.title')}
             options={options}
           />
-          <Field control={control} name="givenName" label={t('newItem.identity.givenName')} autoComplete="off" />
+          <Field control={control} name="givenName" label={t('newItem.identity.givenName')} autoComplete="off" placeholder={t('ph.firstName')} />
         </div>
         <div className="pair">
-          <Field control={control} name="middleName" label={t('newItem.identity.middleName')} autoComplete="off" />
-          <Field control={control} name="familyName" label={t('newItem.identity.familyName')} autoComplete="off" />
+          <Field control={control} name="middleName" label={t('newItem.identity.middleName')} autoComplete="off" placeholder={t('ph.middleName')} />
+          <Field control={control} name="familyName" label={t('newItem.identity.familyName')} autoComplete="off" placeholder={t('ph.lastName')} />
         </div>
         <div className="pair">
-          <Field control={control} name="company" label={t('newItem.identity.company')} autoComplete="off" />
+          <Field control={control} name="company" label={t('newItem.identity.company')} autoComplete="off" placeholder={t('ph.company')} />
           <Field
             control={control}
             name="birthDate"
@@ -175,24 +175,24 @@ export function IdentityForm({
           />
         </div>
         <div className="pair">
-          <Field control={control} name="email" label={t('newItem.identity.email')} type="email" autoComplete="off" />
-          <Field control={control} name="phone" label={t('newItem.identity.phone')} type="tel" autoComplete="off" />
+          <Field control={control} name="email" label={t('newItem.identity.email')} type="email" autoComplete="off" placeholder={t('ph.email')} />
+          <Field control={control} name="phone" label={t('newItem.identity.phone')} type="tel" autoComplete="off" placeholder={t('ph.phone')} />
         </div>
       </section>
       <section className="card pad" aria-labelledby="h-identity-address">
         <h2 id="h-identity-address">{t('newItem.identity.address')}</h2>
-        <Field control={control} name="line1" label={t('newItem.identity.line1')} autoComplete="off" />
+        <Field control={control} name="line1" label={t('newItem.identity.line1')} autoComplete="off" placeholder={t('ph.line1')} />
         <div className="pair">
-          <Field control={control} name="line2" label={t('newItem.identity.line2')} autoComplete="off" />
-          <Field control={control} name="line3" label={t('newItem.identity.line3')} autoComplete="off" />
+          <Field control={control} name="line2" label={t('newItem.identity.line2')} autoComplete="off" placeholder={t('ph.line2')} />
+          <Field control={control} name="line3" label={t('newItem.identity.line3')} autoComplete="off" placeholder={t('ph.line3')} />
         </div>
         <div className="pair">
-          <Field control={control} name="city" label={t('newItem.identity.city')} autoComplete="off" />
-          <Field control={control} name="region" label={t('newItem.identity.region')} autoComplete="off" />
+          <Field control={control} name="city" label={t('newItem.identity.city')} autoComplete="off" placeholder={t('ph.city')} />
+          <Field control={control} name="region" label={t('newItem.identity.region')} autoComplete="off" placeholder={t('ph.region')} />
         </div>
         <div className="pair">
-          <Field control={control} name="postalCode" label={t('newItem.identity.postalCode')} autoComplete="off" />
-          <Field control={control} name="country" label={t('newItem.identity.country')} autoComplete="off" />
+          <Field control={control} name="postalCode" label={t('newItem.identity.postalCode')} autoComplete="off" placeholder={t('ph.postalCode')} />
+          <Field control={control} name="country" label={t('newItem.identity.country')} autoComplete="off" placeholder={t('ph.country')} />
         </div>
       </section>
       <ExtrasSections control={control} kind="identity" />
@@ -200,7 +200,7 @@ export function IdentityForm({
         <h2 id="h-identity-more" className="sr">
           {t('newItem.more')}
         </h2>
-        <Field control={control} name="note" label={t('item.notes')} multiline />
+        <Field control={control} name="note" label={t('item.notes')} multiline placeholder={t('ph.notes')} />
         <CheckField control={control} name="pinned">
           {t('newItem.favorite')}
         </CheckField>

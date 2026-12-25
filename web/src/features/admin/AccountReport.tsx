@@ -16,7 +16,7 @@ import { admin } from './client';
 import { StatCard } from './Overview';
 import { count, day, relative } from './format';
 import { useReauth } from './reauth';
-import { ErrorNotice, Loading, PageHead, TextBox } from './ui';
+import { ErrorNotice, LoadFailed, Loading, PageHead, TextBox } from './ui';
 import '@/styles/admin.css';
 
 /** Accounts to a page: the server's default. */
@@ -172,19 +172,24 @@ export function AccountReportView({
           />
         </div>
       ) : null}
-      <div className="adm-cols">
-        <div className="chips" role="group" aria-label={t('admin.accounts.filter.label')}>
-          {MISSING_KINDS.map((kind) => (
-            <button
-              key={kind}
-              type="button"
-              className="chip"
-              aria-pressed={missing.includes(kind)}
-              onClick={() => onMissing(toggleMissing(missing, kind))}
-            >
-              {t(CHIPS[kind])}
-            </button>
-          ))}
+      <div className="adm-filters">
+        <div className="field">
+          <span className="fl" id="missing-label">
+            {t('admin.accounts.filter.label')}
+          </span>
+          <div className="chips" role="group" aria-labelledby="missing-label">
+            {MISSING_KINDS.map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                className="chip"
+                aria-pressed={missing.includes(kind)}
+                onClick={() => onMissing(toggleMissing(missing, kind))}
+              >
+                {t(CHIPS[kind])}
+              </button>
+            ))}
+          </div>
         </div>
         <TextBox
           label={t('admin.accounts.staleDays')}
@@ -200,6 +205,7 @@ export function AccountReportView({
             // An empty or half-typed box keeps the last good threshold until it is settled.
             if (/^\d+$/.test(value.trim())) onStaleDays(clampStaleDays(Number(value)));
           }}
+          placeholder={t('ph.staleDays')}
         />
       </div>
       {error ? <ErrorNotice error={error} /> : null}
@@ -236,16 +242,16 @@ export function AccountReportView({
             </div>
           )}
           {total > 0 ? (
-            <div className="adm-pad row">
-              <span className="grow hint" role="status">
-                {t('admin.accounts.range', { first, last, total })}
-              </span>
-              <Button size="small" isDisabled={offset <= 0} onPress={() => onOffset(Math.max(0, offset - PAGE_SIZE))}>
-                {t('admin.accounts.prev')}
-              </Button>
-              <Button size="small" isDisabled={offset + accounts.length >= total} onPress={() => onOffset(offset + PAGE_SIZE)}>
-                {t('admin.accounts.next')}
-              </Button>
+            <div className="pager">
+              <span role="status">{t('admin.accounts.range', { first, last, total })}</span>
+              <div className="btns">
+                <Button size="small" isDisabled={offset <= 0} onPress={() => onOffset(Math.max(0, offset - PAGE_SIZE))}>
+                  {t('admin.accounts.prev')}
+                </Button>
+                <Button size="small" isDisabled={offset + accounts.length >= total} onPress={() => onOffset(offset + PAGE_SIZE)}>
+                  {t('admin.accounts.next')}
+                </Button>
+              </div>
             </div>
           ) : null}
         </div>
@@ -287,6 +293,7 @@ export default function AccountReport() {
     },
   });
   if (report.isPending) return <Loading />;
+  if (!report.data) return <LoadFailed title="admin.accounts" error={report.error} retrying={report.isFetching} onRetry={() => void report.refetch()} />;
   return (
     <>
       <AccountReportView

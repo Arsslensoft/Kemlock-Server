@@ -22,7 +22,7 @@ import { ALL_VAULTS, filterItems, knownVault } from './listFilters';
 import { VaultPill, VaultSelect } from './VaultSelect';
 import { useVaultFilter } from './vaultFilter';
 import { type VaultOption, type Vaults, useVaults } from './vaults';
-import { type VaultItem, itemName } from './vault';
+import { type VaultItem, itemName, spaceOf } from './vault';
 
 const route = getRouteApi('/_vault/vault');
 const PAGE_SIZE = 25;
@@ -61,7 +61,7 @@ export interface ItemListProps {
 
 function DetailsCell({ item, facts }: { item: VaultItem; facts: ReadonlyMap<string, KeyFacts> }) {
   const t = useT();
-  if (!item.data) return <>{t('main.details.unreadable')}</>;
+  if (!item.data) return <>{t(spaceOf(item.owner) ? 'main.details.noAccess' : 'main.details.unreadable')}</>;
   const line = detailParts(item, facts.get(item.id))
     .map((part) => ('text' in part ? part.text : t(part.id, part.values)))
     .join(' · ');
@@ -158,10 +158,10 @@ export function ItemListView({
                 <thead>
                   <tr>
                     <th scope="col">{t('table.name')}</th>
-                    <th scope="col">{t('lists.table.type')}</th>
+                    <th scope="col" className="wide-only">{t('lists.table.type')}</th>
                     <th scope="col">{t('lists.table.vault')}</th>
-                    <th scope="col">{t('table.details')}</th>
-                    <th scope="col">{t('table.updated')}</th>
+                    <th scope="col" className="wide-only">{t('table.details')}</th>
+                    <th scope="col" className="wide-only">{t('table.updated')}</th>
                     <th scope="col">
                       <span className="sr">{t('table.actions')}</span>
                     </th>
@@ -183,7 +183,7 @@ export function ItemListView({
                             </span>
                           </Link>
                         </td>
-                        <td>
+                        <td className="wide-only">
                           <span className="kind">
                             <Icon name={kindIcon(item.kind)} />
                             {t(kindLabel(item.kind))}
@@ -212,10 +212,10 @@ export function ItemListView({
                             </>
                           ) : null}
                         </td>
-                        <td className="details">
+                        <td className="details wide-only">
                           <DetailsCell item={item} facts={facts} />
                         </td>
-                        <td className="when">{timeAgo(item.data?.updatedAt)}</td>
+                        <td className="when wide-only">{timeAgo(item.data?.updatedAt)}</td>
                         <td>
                           <RowCopy item={item} />
                         </td>

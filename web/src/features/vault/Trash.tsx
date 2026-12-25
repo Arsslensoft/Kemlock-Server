@@ -43,9 +43,9 @@ export function TrashTable({
         <thead>
           <tr>
             <th scope="col">{t('table.name')}</th>
-            <th scope="col">{t('table.kind')}</th>
-            <th scope="col">{t('lists.trash.from')}</th>
-            <th scope="col">{t('trash.deleted')}</th>
+            <th scope="col" className="wide-only">{t('table.kind')}</th>
+            <th scope="col" className="wide-only">{t('lists.trash.from')}</th>
+            <th scope="col" className="wide-only">{t('trash.deleted')}</th>
             <th scope="col">{t('trash.goneOn')}</th>
             <th scope="col">
               <span className="sr">{t('table.actions')}</span>
@@ -66,14 +66,14 @@ export function TrashTable({
                     <span>{name}</span>
                   </Link>
                 </td>
-                <td>{t(kindLabel(item.kind))}</td>
-                <td>
+                <td className="wide-only">{t(kindLabel(item.kind))}</td>
+                <td className="wide-only">
                   <VaultPill label={vaults.labelOf(item.owner)} />
                 </td>
-                <td className="when">{timeAgo(item.data?.trashedAt)}</td>
+                <td className="when wide-only">{timeAgo(item.data?.trashedAt)}</td>
                 <td className="when">{gone ? shortDate(gone) : '—'}</td>
                 <td>
-                  <div className="actions">
+                  <div className="actions end">
                     <Button
                       size="small"
                       isDisabled={restoring || !canWrite(item)}

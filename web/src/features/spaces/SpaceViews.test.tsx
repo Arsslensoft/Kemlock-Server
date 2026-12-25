@@ -124,7 +124,7 @@ describe('SpaceDetailView', () => {
   it('counts nobody for someone who is only invited', () => {
     const invited = member(ME, { state: 'invited' });
     view({ detail: detail({ view: spaceView({ me: invited }), readable: false, name: null }) });
-    expect(screen.getByText(/^You are /)).not.toHaveTextContent('collection');
+    expect(screen.getByText(/^Your role: /)).not.toHaveTextContent('collection');
   });
 
   it('shows the members with their states and the open names', () => {
@@ -436,6 +436,9 @@ describe('SpaceDetailView', () => {
       }),
     });
     expect(screen.queryByRole('row', { name: /Theo Grant/ })).not.toBeInTheDocument();
+    // Nor empty lists, which would say there is nobody and nothing in it.
+    expect(screen.queryByText('No collections yet.')).not.toBeInTheDocument();
+    expect(screen.getByText(/after this check/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Accept the invitation' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Invite people' })).not.toBeInTheDocument();
   });
@@ -641,6 +644,32 @@ describe('SpaceDetailView, a space with a chain', () => {
     view({ replaced: { rewritten: 4, held: 2 } });
     expect(screen.getByText(/4 items sealed again/)).toBeInTheDocument();
     expect(screen.getByText(/2 items stay held/)).toBeInTheDocument();
+  });
+
+  it('tells a member no collection is open to them, not that the space has none', () => {
+    const mine = detail();
+    view({ detail: { ...mine, collections: [], view: { ...mine.view, me: { ...mine.view.me, role: 'member' } } } });
+    expect(screen.getByText(/No collection is open to you yet/)).toBeInTheDocument();
+    cleanup();
+    view({ detail: { ...mine, collections: [] } });
+    expect(screen.getByText('No collections yet.')).toBeInTheDocument();
+  });
+
+  it('tells someone who joined a checked space that an admin still confirms them', () => {
+    const mine = detail();
+    const at = (state: 'invited' | 'accepted') =>
+      detail({
+        readable: false,
+        trust: { kind: 'verified' as const, view: { ...NO_CHAIN, chained: true } },
+        view: { ...mine.view, me: { ...mine.view.me, role: 'member', state } },
+      });
+    view({ detail: at('invited') });
+    expect(screen.getByText(/Accept the invitation below/)).toBeInTheDocument();
+    cleanup();
+    view({ detail: at('accepted') });
+    expect(screen.getByText(/haven't been confirmed in this space yet/)).toBeInTheDocument();
+    // What only someone who manages the space could miss.
+    expect(screen.queryByText(/Moving a collection/)).not.toBeInTheDocument();
   });
 
   it('says what the web vault does not do for a space with a chain', () => {

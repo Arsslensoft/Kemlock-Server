@@ -92,6 +92,7 @@ const ICONS = {
       <path d="M8 9h8M8 13h8M8 17h5" />
     </>
   ),
+  menu: <path d="M4 6h16M4 12h16M4 18h16" />,
   device: (
     <>
       <rect x="7" y="3" width="10" height="18" rx="2" />

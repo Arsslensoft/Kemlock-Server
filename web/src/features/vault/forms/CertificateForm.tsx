@@ -158,7 +158,7 @@ export function CertificateForm({ initial, editing, onSubmit, onCancel, pending,
     >
       <section className="card pad" aria-labelledby="h-cert">
         <h2 id="h-cert">{t('keys.certificate.details')}</h2>
-        <Field control={control} name="name" label={t('newItem.name')} autoFocus />
+        <Field control={control} name="name" label={t('newItem.name')} autoFocus placeholder={t('ph.certName')} />
         {editing ? (
           <p className="hint">{t('keys.halvesFixed')}</p>
         ) : (
@@ -200,7 +200,7 @@ export function CertificateForm({ initial, editing, onSubmit, onCancel, pending,
           readOnly={expiryLocked}
           autoComplete="off"
         />
-        <Field control={control} name="note" label={t('item.notes')} multiline />
+        <Field control={control} name="note" label={t('item.notes')} multiline placeholder={t('ph.notes')} />
         <CheckField control={control} name="pinned">
           {t('newItem.favorite')}
         </CheckField>

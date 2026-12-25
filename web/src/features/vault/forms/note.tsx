@@ -74,8 +74,8 @@ export function NoteForm({ initial, onSubmit, onCancel, pending, error, submitLa
     <form className="stack form-wide" noValidate onSubmit={handleSubmit(onSubmit)}>
       <section className="card pad">
         <h2>{t('kind.note')}</h2>
-        <Field control={control} name="name" label={t('newItem.name')} autoFocus />
-        <Field control={control} name="text" label={t('itemForm.note.text')} multiline />
+        <Field control={control} name="name" label={t('newItem.name')} autoFocus placeholder={t('ph.noteName')} />
+        <Field control={control} name="text" label={t('itemForm.note.text')} multiline placeholder={t('ph.noteText')} />
       </section>
       <ExtrasSections control={control} kind="note" />
       <section className="card pad" aria-labelledby="h-more">

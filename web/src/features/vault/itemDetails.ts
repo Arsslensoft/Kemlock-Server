@@ -167,7 +167,12 @@ export function detailParts(item: VaultItem, facts?: KeyFacts): DetailPart[] {
     }
     case 'identity': {
       const year = identityExpiryYear(data);
-      return year ? parts({ id: 'lists.details.expiresOn', values: { date: year } }) : other;
+      if (year) return parts({ id: 'lists.details.expiresOn', values: { date: year } });
+      const list = parts(
+        [text(data, 'givenName'), text(data, 'familyName')].filter((part) => part !== '').join(' '),
+        text(data, 'email'),
+      );
+      return list.length > 0 ? list : other;
     }
     case 'contact': {
       const list = parts(text(data, 'phone'), text(data, 'company'));

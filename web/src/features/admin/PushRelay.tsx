@@ -22,6 +22,7 @@ export function PushRelayCard({
   error,
   onEnable,
   onDisable,
+  onRetry,
 }: {
   relay?: PushRelay | undefined;
   /** This server has no relay to turn on or off (the server answers 409). */
@@ -30,6 +31,8 @@ export function PushRelayCard({
   error?: unknown;
   onEnable: () => void;
   onDisable: () => void;
+  /** Asks again after the panel's data didn't come. */
+  onRetry?: (() => void) | undefined;
 }) {
   const t = useT();
   const [confirm, setConfirm] = useState(false);
@@ -38,73 +41,67 @@ export function PushRelayCard({
       <div className="card-head">
         <h2 id="h-push">{t('admin.push.title')}</h2>
       </div>
-      <div className="adm-pad stack">
-        <p className="hint">{t('admin.push.lede')}</p>
-        {unavailable ? (
-          <p>{t('admin.push.unavailable')}</p>
-        ) : relay ? (
-          <>
-            <dl className="kv">
-              <div className="row">
-                <dt className="grow">{t('admin.push.apple')}</dt>
-                <dd>
-                  {relay.apnsConfigured ? (
-                    <>
-                      <span className="tag ok">{t('admin.push.apple.on')}</span>
-                      {relay.apnsSandbox ? <span className="tag mute">{t('admin.push.apple.sandbox')}</span> : null}
-                    </>
-                  ) : (
-                    <span className="hint">{t('admin.push.apple.off')}</span>
-                  )}
-                </dd>
-              </div>
-              <div className="row">
-                <dt className="grow">{t('admin.push.android')}</dt>
-                <dd>
-                  <span className="tag ok">{t('admin.push.android.on')}</span>
-                </dd>
-              </div>
-            </dl>
-            <h3 id="h-push-relay">{t('admin.push.relay.title')}</h3>
-            <p className="hint">{t('admin.push.relay.lede')}</p>
-            <dl className="kv" aria-labelledby="h-push-relay">
-              <div className="row">
-                <dt className="grow">{t('admin.push.relay')}</dt>
-                <dd className="mono">{relay.relayUrl}</dd>
-              </div>
-              <div className="row">
-                <dt className="grow">{t('admin.push.relay.status')}</dt>
-                <dd>
-                  <span className={relay.enabled ? 'tag ok' : 'tag mute'}>
-                    {relay.enabled ? t('admin.push.on') : t('admin.push.off')}
-                  </span>
-                </dd>
+      <p className="hint">{t('admin.push.lede')}</p>
+      {unavailable ? (
+        <p className="row">{t('admin.push.unavailable')}</p>
+      ) : relay ? (
+        <>
+          <div className="row">
+            <div className="grow">
+              <div>{t('admin.push.apple')}</div>
+              {relay.apnsConfigured ? null : <div className="hint">{t('admin.push.apple.off')}</div>}
+            </div>
+            {relay.apnsConfigured && relay.apnsSandbox ? (
+              <span className="tag mute">{t('admin.push.apple.sandbox')}</span>
+            ) : null}
+            <span className={relay.apnsConfigured ? 'tag ok' : 'tag mute'}>
+              {relay.apnsConfigured ? t('admin.push.apple.on') : t('admin.push.apple.notSetUp')}
+            </span>
+          </div>
+          <div className="row">
+            <div className="grow">{t('admin.push.android')}</div>
+            <span className="tag ok">{t('admin.push.android.on')}</span>
+          </div>
+          <div className="row" role="group" aria-labelledby="h-push-relay">
+            <div className="grow">
+              <h3 id="h-push-relay" className="row-title">{t('admin.push.relay.title')}</h3>
+              <div className="hint">{relay.enabled ? t('admin.push.onBody') : t('admin.push.relay.lede')}</div>
+              <div className="hint">
+                {t('admin.push.relay')} <span className="mono">{relay.relayUrl}</span>
               </div>
               {relay.enabled ? (
-                <div className="row">
-                  <dt className="grow">{t('admin.push.installation')}</dt>
-                  <dd className="mono">{relay.installationId ?? '—'}</dd>
+                <div className="hint">
+                  {t('admin.push.installation')} <span className="mono">{relay.installationId ?? '—'}</span>
                 </div>
               ) : null}
-            </dl>
-            <p className="hint">{relay.enabled ? t('admin.push.onBody') : t('admin.push.offBody')}</p>
-            <div className="actions">
-              {relay.enabled ? (
-                <Button variant="danger" isDisabled={busy} onPress={() => setConfirm(true)}>
-                  {t('admin.push.disable')}
-                </Button>
-              ) : (
-                <Button variant="primary" isDisabled={busy} onPress={onEnable}>
-                  {t('admin.push.enable')}
-                </Button>
-              )}
             </div>
-          </>
-        ) : (
-          <p role="status">{t('state.loading')}</p>
-        )}
-        {error ? <ErrorNotice error={error} /> : null}
-      </div>
+            <span className={relay.enabled ? 'tag ok' : 'tag mute'}>
+              {relay.enabled ? t('admin.push.on') : t('admin.push.off')}
+            </span>
+            {relay.enabled ? (
+              <Button variant="danger" size="small" isDisabled={busy} onPress={() => setConfirm(true)}>
+                {t('admin.push.disable')}
+              </Button>
+            ) : (
+              <Button size="small" isDisabled={busy} onPress={onEnable}>
+                {t('admin.push.enable')}
+              </Button>
+            )}
+          </div>
+        </>
+      ) : error ? null : (
+        <p className="row" role="status">
+          {t('state.loading')}
+        </p>
+      )}
+      {error ? <ErrorNotice error={error} /> : null}
+      {error && !relay && !unavailable && onRetry ? (
+        <div className="row">
+          <Button size="small" onPress={onRetry}>
+            {t('action.retry')}
+          </Button>
+        </div>
+      ) : null}
       <ConfirmDialog
         isOpen={confirm}
         onOpenChange={setConfirm}
@@ -151,6 +148,7 @@ export function PushRelayPanel() {
         error={enable.error ?? disable.error ?? (unavailable ? undefined : relay.error)}
         onEnable={() => enable.mutate()}
         onDisable={() => disable.mutate()}
+        onRetry={() => void relay.refetch()}
       />
       {dialog}
     </>

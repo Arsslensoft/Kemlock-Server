@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { describeAccountError } from '../account/errors';
 import { useRun } from '../account/useRun';
+import { readEvery } from '../../app/readEvery';
 import { spaceDeps, spacesKey } from './deps';
 import { refreshSpaces } from './refresh';
 import { createSpace, loadSpaceList } from './model';
@@ -14,7 +15,7 @@ export default function SpaceList() {
   const list = useQuery({
     queryKey: spacesKey,
     queryFn: () => loadSpaceList(spaceDeps),
-    refetchInterval: 30_000,
+    refetchInterval: readEvery(30_000),
   });
   const create = useRun();
 

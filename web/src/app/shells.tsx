@@ -9,6 +9,7 @@ import {
   useRouterState,
   useSearch,
 } from '@tanstack/react-router';
+import { useState } from 'react';
 import { useKindCounts } from '@/features/vault/hooks';
 import { KIND_ORDER, kindIcon, kindPluralLabel } from '@/features/vault/kinds';
 import { RecoveryRequestBanner } from '@/features/account/RecoveryRequestBanner';
@@ -59,6 +60,38 @@ function KindLink({ kind, icon, count, children }: { kind?: string; icon: IconNa
   );
 }
 
+/**
+ * On a narrow screen the links are behind a Menu button, so a page starts with what it is about.
+ * Following a link, or Escape, closes them again. On a wide screen the button isn't there and the
+ * links always are (components.css).
+ */
+function useNavMenu() {
+  const href = useRouterState({ select: (s) => s.location.href });
+  // Open on the page it was opened on, and on no other.
+  const [openAt, setOpenAt] = useState<string>();
+  const open = openAt === href;
+  return { open, toggle: () => setOpenAt(open ? undefined : href), close: () => setOpenAt(undefined) };
+}
+
+function NavButton({ menu }: { menu: ReturnType<typeof useNavMenu> }) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      className="nav-button"
+      aria-label={t('shell.navButton')}
+      aria-expanded={menu.open}
+      aria-controls="side-nav"
+      onClick={menu.toggle}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') menu.close();
+      }}
+    >
+      <Icon name={menu.open ? 'close' : 'menu'} />
+    </button>
+  );
+}
+
 export function VaultShell() {
   const t = useT();
   const navigate = useNavigate();
@@ -68,6 +101,7 @@ export function VaultShell() {
   const search = useSearch({ strict: false }) as { q?: string };
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { total, byKind, trashed } = useKindCounts();
+  const menu = useNavMenu();
   const name = state.name?.trim() || state.email || '';
   // Locked, and still waiting for a last write: nothing of the vault stays on screen.
   if (state.status === 'locked') return <PendingScreen />;
@@ -77,6 +111,7 @@ export function VaultShell() {
         {t('shell.skip')}
       </a>
       <header className="shell-header">
+        <NavButton menu={menu} />
         <Link to="/vault" className="logo">
           <Wordmark />
           <span className="tag-chip">{t('brand.server')}</span>
@@ -164,7 +199,7 @@ export function VaultShell() {
         </div>
       </header>
       <div className="shell-body">
-        <nav className="nav" aria-label={t('shell.nav.vault')}>
+        <nav id="side-nav" className="nav" data-open={menu.open || undefined} aria-label={t('shell.nav.vault')}>
           <h2>{t('shell.nav.vault')}</h2>
           <KindLink icon="items" count={total}>
             {t('nav.all')}
@@ -213,6 +248,7 @@ export function AdminShell() {
   const navigate = useNavigate();
   const state = useSessionState(session);
   useAccountName(state);
+  const menu = useNavMenu();
   const name = state.name?.trim() || state.email || '';
   return (
     <div className="shell">
@@ -220,6 +256,7 @@ export function AdminShell() {
         {t('shell.skip')}
       </a>
       <header className="shell-header">
+        <NavButton menu={menu} />
         <Link to="/admin" className="logo">
           <Wordmark />
           <span className="tag-chip amber">{t('brand.admin')}</span>
@@ -258,7 +295,7 @@ export function AdminShell() {
         </div>
       </header>
       <div className="shell-body">
-        <nav className="nav" aria-label={t('admin.nav')}>
+        <nav id="side-nav" className="nav" data-open={menu.open || undefined} aria-label={t('admin.nav')}>
           <h2>{t('admin.nav.server')}</h2>
           <Link to="/admin" activeOptions={{ exact: true }}>
             <Item icon="grid">{t('admin.overview')}</Item>

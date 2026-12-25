@@ -134,14 +134,14 @@ export function ContactForm({ initial, onSubmit, onCancel, pending, error, submi
       <section className="card pad" aria-labelledby="h-contact">
         <h2 id="h-contact">{t('keys.contact.details')}</h2>
         <div className="pair">
-          <Field control={control} name="name" label={t('newItem.name')} autoFocus />
-          <Field control={control} name="company" label={t('newItem.identity.company')} autoComplete="off" />
+          <Field control={control} name="name" label={t('newItem.name')} autoFocus placeholder={t('ph.contactName')} />
+          <Field control={control} name="company" label={t('newItem.identity.company')} autoComplete="off" placeholder={t('ph.company')} />
         </div>
         <div className="pair">
-          <Field control={control} name="email" label={t('newItem.identity.email')} type="email" autoComplete="off" />
-          <Field control={control} name="phone" label={t('newItem.identity.phone')} type="tel" autoComplete="off" />
+          <Field control={control} name="email" label={t('newItem.identity.email')} type="email" autoComplete="off" placeholder={t('ph.email')} />
+          <Field control={control} name="phone" label={t('newItem.identity.phone')} type="tel" autoComplete="off" placeholder={t('ph.phone')} />
         </div>
-        <Field control={control} name="address" label={t('itemForm.contact.address')} multiline autoComplete="off" />
+        <Field control={control} name="address" label={t('itemForm.contact.address')} multiline autoComplete="off" placeholder={t('ph.address')} />
       </section>
       <section className="card pad" aria-labelledby="h-contact-key">
         <h2 id="h-contact-key">
@@ -169,7 +169,7 @@ export function ContactForm({ initial, onSubmit, onCancel, pending, error, submi
         <h2 id="h-contact-more" className="sr">
           {t('newItem.more')}
         </h2>
-        <Field control={control} name="note" label={t('item.notes')} multiline />
+        <Field control={control} name="note" label={t('item.notes')} multiline placeholder={t('ph.notes')} />
         <CheckField control={control} name="pinned">
           {t('newItem.favorite')}
         </CheckField>

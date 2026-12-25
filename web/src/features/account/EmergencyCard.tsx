@@ -279,8 +279,8 @@ export function EmergencyCard({
 
       {adding ? (
         <form className="inline-form" noValidate onSubmit={submit} aria-label={t('emergency.add')}>
-          <TextInput label={t('emergency.email')} type="email" value={email} onChange={setEmail} required />
-          <TextInput label={t('emergency.wait')} type="number" min={1} max={90} value={wait} onChange={setWait} />
+          <TextInput label={t('emergency.email')} type="email" value={email} onChange={setEmail} required placeholder={t('ph.email')} />
+          <TextInput label={t('emergency.wait')} type="number" min={1} max={90} value={wait} onChange={setWait} placeholder={t('ph.waitDays')} />
           <Button type="submit" variant="primary" isDisabled={busy || !inviteReady}>
             {t('emergency.invite')}
           </Button>
@@ -307,8 +307,8 @@ export function EmergencyCard({
                     {awaitsWarning(grant, now) ? ` · ${t('emergency.needsWarning')}` : ''}
                   </div>
                 </div>
-                <span className={grant.state === 'approved' ? 'tag ok' : 'tag warn'}>
-                  {t(`emergency.state.${grant.state}`)}
+                <span className={grant.state === 'approved' || grant.state === 'confirmed' ? 'tag ok' : 'tag warn'}>
+                  {t(grant.state === 'accepted' ? 'emergency.state.acceptedByYou' : `emergency.state.${grant.state}`)}
                 </span>
                 {grant.state === 'invited' ? (
                   <Button

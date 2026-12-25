@@ -87,6 +87,7 @@ export function SetupServerForm({
           type="url"
           mono
           hint={t('setup.server.addressHint')}
+          placeholder={t('ph.serverAddress')}
         />
         <p className="footnote">
           <Icon name="server" />

@@ -25,13 +25,14 @@ describe('PushRelayCard', () => {
   it('says Android is built in, and iPhones are not set up without an Apple key', () => {
     view();
     expect(screen.getByRole('heading', { name: 'Push' })).toBeInTheDocument();
-    expect(screen.getByText('Apple (iPhone): built in')).toBeInTheDocument();
-    expect(screen.getByText('Not set up: add your APNs key (see the self-hosting docs)')).toBeInTheDocument();
+    expect(screen.getByText('iPhone')).toBeInTheDocument();
+    expect(screen.getByText(/add your Apple push key \(APNs\)/)).toBeInTheDocument();
+    expect(screen.getByText('Not set up')).toBeInTheDocument();
     expect(screen.queryByText('Configured')).not.toBeInTheDocument();
-    expect(screen.getByText('Android: UnifiedPush, built in')).toBeInTheDocument();
+    expect(screen.getByText('Android')).toBeInTheDocument();
     expect(screen.getByText('Always on')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Hosted relay (optional)' })).toBeInTheDocument();
-    expect(screen.getByText(/Only a fallback for iPhones on a server without an Apple key/)).toBeInTheDocument();
+    expect(screen.getByText(/Only for iPhones, on a server with no Apple push key/)).toBeInTheDocument();
   });
 
   it('says the Apple key is configured, and when it is the sandbox', () => {
@@ -56,7 +57,7 @@ describe('PushRelayCard', () => {
     const { onEnable } = view();
     expect(screen.getByText('Off')).toBeInTheDocument();
     expect(screen.getByText('https://push.kemlock.example')).toBeInTheDocument();
-    expect(screen.queryByText("This server's id at the relay")).not.toBeInTheDocument();
+    expect(screen.queryByText(/This server's id there/)).not.toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Turn on' }));
     expect(onEnable).toHaveBeenCalledTimes(1);
   });
@@ -78,6 +79,13 @@ describe('PushRelayCard', () => {
     view({ relay: undefined, unavailable: true });
     expect(screen.getByText('This server has no push relay to turn on or off.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Turn on' })).not.toBeInTheDocument();
+  });
+
+  it('puts each part on a row of the card, not in a list that sets rows side by side', () => {
+    const { container } = renderWithIntl(<PushRelayCard relay={ON} onEnable={vi.fn()} onDisable={vi.fn()} />);
+    const rows = [...container.querySelectorAll('.row')];
+    expect(rows).toHaveLength(3);
+    for (const row of rows) expect(row.parentElement).toHaveClass('card');
   });
 
   it('disables the buttons while a change is under way', () => {

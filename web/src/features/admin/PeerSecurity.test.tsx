@@ -215,7 +215,8 @@ describe('PeerSecurityView', () => {
 
   it('shows only this server\'s keys when no peer is chosen', () => {
     view({ peer: undefined });
-    expect(screen.getByRole('heading', { level: 1, name: 'VPS' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: "This server's keys" })).toBeInTheDocument();
+    expect(screen.getByText(/The keys other servers know VPS by/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Revoke and pair again' })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'This server publishes' })).toBeInTheDocument();
   });

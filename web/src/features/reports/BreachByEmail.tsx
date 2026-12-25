@@ -191,6 +191,7 @@ export function BreachByEmail({
                       autoComplete="one-time-code"
                       value={code}
                       onChange={(event) => setCode(event.target.value)}
+                      placeholder={t('ph.code')}
                     />
                   </label>
                   <Button variant="primary" isDisabled={finish.isPending || code.trim() === ''} onPress={() => finish.mutate()}>

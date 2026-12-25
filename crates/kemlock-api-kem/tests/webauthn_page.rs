@@ -95,6 +95,23 @@ async fn the_script_is_javascript_under_the_same_policy() {
 }
 
 #[tokio::test]
+async fn the_style_is_a_file_of_this_server_under_the_same_policy() {
+    let app = App::new(false);
+    let page = app.client().get("/kem/v1/webauthn").await;
+    let page = String::from_utf8(page.body).expect("UTF-8");
+    assert!(page.contains("<link rel=\"stylesheet\" href=\"/kem/v1/webauthn/connector.css\">"));
+    let reply = app.client().get("/kem/v1/webauthn/connector.css").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.content_type(), "text/css; charset=utf-8");
+    assert_eq!(reply.header("x-content-type-options"), Some("nosniff"));
+    assert!(
+        reply
+            .header("content-security-policy")
+            .is_some_and(|csp| csp.contains("style-src 'self'"))
+    );
+}
+
+#[tokio::test]
 async fn the_script_can_make_a_credential_for_this_servers_host_only() {
     let app = App::new(false);
     let reply = app.client().get("/kem/v1/webauthn/connector.js").await;
@@ -210,8 +227,9 @@ async fn the_policy_stays_tight_for_both_modes() {
         .to_owned();
     assert_eq!(
         policy,
-        "default-src 'none'; script-src 'self'; base-uri 'none'; form-action 'none'; \
-         frame-ancestors 'none'; connect-src 'none'; require-trusted-types-for 'script'"
+        "default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; \
+         form-action 'none'; frame-ancestors 'none'; connect-src 'none'; \
+         require-trusted-types-for 'script'"
     );
     let page = String::from_utf8(plain.body).expect("UTF-8");
     assert!(

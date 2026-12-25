@@ -31,7 +31,6 @@ describe('the SSO form', () => {
     expect(checkSso(bad)).toEqual({
       issuer: 'error.url',
       clientId: 'error.required',
-      scopes: 'admin.sso.error.scopes',
     });
     expect(checkSso({ ...bad, enabled: false })).toEqual({});
     expect(checkSso(formFrom(SSO))).toEqual({});

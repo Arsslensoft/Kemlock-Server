@@ -206,6 +206,13 @@ fn doc_webauthn_page() {}
 fn doc_webauthn_script() {}
 
 #[utoipa::path(
+    get, path = "/kem/v1/webauthn/connector.css", tag = "auth",
+    responses((status = 200, description = "The connector page's style sheet, which the page's policy allows as its only style", body = String, content_type = "text/css"))
+)]
+#[allow(dead_code)]
+fn doc_webauthn_style() {}
+
+#[utoipa::path(
     post, path = "/kem/v1/setup/verify", tag = "setup",
     request_body = SetupVerifyRequest,
     responses(
@@ -584,7 +591,7 @@ fn doc_live() {}
         description = "The Klavidor API: OPAQUE sign-in, DPoP-bound tokens, items and sync, attachments, trusted devices, emergency access, single sign-on and spaces. Errors are RFC 9457 problem details."
     ),
     paths(
-        doc_config, doc_openapi, doc_webauthn_page, doc_webauthn_script, doc_setup_verify, doc_setup_finish, doc_prelogin, doc_methods,
+        doc_config, doc_openapi, doc_webauthn_page, doc_webauthn_script, doc_webauthn_style, doc_setup_verify, doc_setup_finish, doc_prelogin, doc_methods,
         doc_register_start, doc_register_finish, doc_confirm_email_page, doc_confirm_email, doc_resend_confirm_email, doc_opaque_start, doc_opaque_finish,
         doc_opaque2_register_start, doc_opaque2_register_finish, doc_opaque2_login_start, doc_opaque2_login_finish,
         doc_two_factor, doc_token, doc_totp_enrol, doc_totp_confirm, doc_recovery_code,

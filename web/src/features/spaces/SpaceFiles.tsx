@@ -80,10 +80,10 @@ export function SpaceFiles({ spaceId }: { spaceId: string }) {
           <p>{t(refused === 'unread' ? 'space.files.unread' : 'space.files.kept')}</p>
         </Notice>
       ) : null}
-      <ul>
+      <ul className="plain">
         {left.map(({ file, item }) => (
-          <li key={file.fileId}>
-            {t('space.files.entry', { item: itemName(item), size: size(file.size) })}{' '}
+          <li className="row" key={file.fileId}>
+            <span className="grow">{t('space.files.entry', { item: itemName(item), size: size(file.size) })}</span>
             {canWrite(item) ? (
               <Button
                 isDisabled={pending}

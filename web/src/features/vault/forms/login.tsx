@@ -84,9 +84,9 @@ export function LoginForm({ initial, onSubmit, onCancel, pending, error, submitL
         <h2 id="h-main" className="sr">
           {t('newItem.login.details')}
         </h2>
-        <Field control={control} name="name" label={t('newItem.name')} autoFocus />
+        <Field control={control} name="name" label={t('newItem.name')} autoFocus placeholder={t('ph.loginName')} />
         <div className="pair">
-          <Field control={control} name="username" label={t('item.username')} autoComplete="off" />
+          <Field control={control} name="username" label={t('item.username')} autoComplete="off" placeholder={t('ph.username')} />
           <Field
             control={control}
             name="password"
@@ -104,6 +104,7 @@ export function LoginForm({ initial, onSubmit, onCancel, pending, error, submitL
                 {t('newItem.generate')}
               </Button>
             }
+            placeholder={t('ph.password')}
           />
         </div>
         <GeneratorPanel options={generator} onChange={setGenerator} />
@@ -114,7 +115,7 @@ export function LoginForm({ initial, onSubmit, onCancel, pending, error, submitL
         <h2 id="h-more" className="sr">
           {t('newItem.more')}
         </h2>
-        <Field control={control} name="notes" label={t('item.notes')} multiline />
+        <Field control={control} name="notes" label={t('item.notes')} multiline placeholder={t('ph.notes')} />
         <CheckField control={control} name="favorite">
           {t('newItem.favorite')}
         </CheckField>

@@ -117,7 +117,7 @@ export function SignedWritesCard({
           {passwordless ? (
             <PasswordlessProof kind={passwordless} value={proof} onChange={setProof} keyProof={keyProof} busy={busy} />
           ) : (
-            <TextInput label={t('security.delete.password')} type="password" value={password} onChange={setPassword} required />
+            <TextInput label={t('security.delete.password')} type="password" value={password} onChange={setPassword} required placeholder={t('ph.masterPassword')} />
           )}
           {usesSecretKey && !passwordless ? (
             <TextInput
@@ -127,6 +127,7 @@ export function SignedWritesCard({
               onChange={setSecretKey}
               mono
               required
+              placeholder={t('ph.secretKey')}
             />
           ) : null}
           {mails ? (

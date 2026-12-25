@@ -266,6 +266,7 @@ export function ImportExportView({
                 autoComplete="off"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                placeholder={t('ph.filePassword')}
               />
               <span className="hint">{asked ? t('ie.passwordNeeded') : t('ie.passwordHint')}</span>
             </div>
@@ -396,6 +397,7 @@ export function ImportExportView({
                   autoComplete="new-password"
                   value={exportPassword}
                   onChange={(e) => setExportPassword(e.target.value)}
+                  placeholder={t('ph.exportPassword')}
                 />
                 <span className="hint">{t('ie.newPasswordHint')}</span>
               </div>

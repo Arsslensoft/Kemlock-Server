@@ -9,7 +9,7 @@ import { Notice } from '@/ui/Notice';
 import { admin } from './client';
 import { relative } from './format';
 import { useReauth } from './reauth';
-import { ErrorNotice, Loading, PageHead, SelectBox, TextBox } from './ui';
+import { ErrorNotice, LoadFailed, Loading, PageHead, SelectBox, TextBox } from './ui';
 
 export type UserAction = 'sign-out' | 'disable' | 'enable' | 'reset-two-step' | 'erase' | 'cancel-erasure';
 export type InviteAction = 'resend' | 'revoke';
@@ -237,6 +237,7 @@ export function UsersView(props: UsersViewProps) {
             type="search"
             value={props.search}
             onChange={props.onSearch}
+            placeholder={t('ph.searchUsers')}
           />
         </div>
         {users.length === 0 ? (
@@ -249,7 +250,9 @@ export function UsersView(props: UsersViewProps) {
                 <tr>
                   <th scope="col">{t('admin.users.col.user')}</th>
                   <th scope="col">{t('admin.users.col.twoStep')}</th>
-                  <th scope="col">{t('admin.users.col.devices')}</th>
+                  <th scope="col" className="adm-num">
+                    {t('admin.users.col.devices')}
+                  </th>
                   <th scope="col">{t('admin.users.col.active')}</th>
                   <th scope="col">
                     <span className="sr">{t('table.actions')}</span>
@@ -346,7 +349,9 @@ export function UsersView(props: UsersViewProps) {
                   <th scope="col">{t('admin.users.col.space')}</th>
                   <th scope="col">{t('admin.users.col.owners')}</th>
                   <th scope="col">{t('admin.users.col.members')}</th>
-                  <th scope="col">{t('admin.users.col.items')}</th>
+                  <th scope="col" className="adm-num">
+                    {t('admin.users.col.items')}
+                  </th>
                   <th scope="col">{t('admin.users.col.keys')}</th>
                   <th scope="col">
                     <span className="sr">{t('table.actions')}</span>
@@ -512,6 +517,7 @@ export default function Users() {
   const pages = users.data?.pages ?? [];
   const list = pages.flatMap((page) => page.users);
   if (users.isPending) return <Loading />;
+  if (!users.data) return <LoadFailed title="admin.users" error={users.error} retrying={users.isFetching} onRetry={() => void users.refetch()} />;
   return (
     <>
       <UsersView
