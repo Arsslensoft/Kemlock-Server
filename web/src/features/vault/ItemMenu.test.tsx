@@ -34,7 +34,7 @@ describe('the ⋯ menu', () => {
       'Move to a space',
       'Make a copy',
       'What the server holds',
-      'Move to TrashKept there for 30 days. You can restore it.',
+      'Move to TrashYou can restore it. The Klavidor apps delete it for good after 30 days.',
     ]);
     const divider = screen.getByRole('separator');
     const entries = screen.getAllByRole('menuitem');
@@ -47,7 +47,7 @@ describe('the ⋯ menu', () => {
     const { trigger, user } = setup();
     await user.click(trigger);
     const trash = await screen.findByRole('menuitem', { name: 'Move to Trash' });
-    expect(trash).toHaveAccessibleDescription('Kept there for 30 days. You can restore it.');
+    expect(trash).toHaveAccessibleDescription('You can restore it. The Klavidor apps delete it for good after 30 days.');
     expect(trash).toHaveClass('im-danger');
   });
 
@@ -58,7 +58,7 @@ describe('the ⋯ menu', () => {
     expect(names()).toEqual([
       'Move to a space',
       'What the server holds',
-      'Move to TrashKept there for 30 days. You can restore it.',
+      'Move to TrashYou can restore it. The Klavidor apps delete it for good after 30 days.',
     ]);
   });
 

@@ -1,5 +1,5 @@
-// The compact "Strength" panel under a login's password: the heading and the length on one line,
-// the slider on its own line, then the characters the password may use. It sets how the Generate
+// The compact generator panel under a login's password: the slider's name and its number on one
+// line, the slider on its own line, then the characters the password may use. It sets how the Generate
 // button makes the password; nothing here touches the password itself.
 import { useId } from 'react';
 import { type MessageId, useT } from '@/i18n';
@@ -23,14 +23,14 @@ export function GeneratorPanel({ options, onChange }: Props) {
   // At least one kind of character stays chosen: the last one can't be turned off.
   const chosen = SETS.filter(({ key }) => options[key]).length;
   return (
-    <div role="group" aria-labelledby={`${id}-h`} className="gen">
+    <div role="group" aria-label={t('itemForm.generator.title')} className="gen">
       <div className="gen-top">
-        <span id={`${id}-h`} className="gen-title">
-          {t('itemForm.generator.title')}
-        </span>
-        <label htmlFor={`${id}-len`} className="gen-length">
-          {t('itemForm.generator.length', { length: options.length })}
+        <label htmlFor={`${id}-len`} className="gen-title">
+          {t('itemForm.generator.length')}
         </label>
+        <span className="gen-length" aria-hidden="true">
+          {options.length}
+        </span>
       </div>
       <input
         id={`${id}-len`}

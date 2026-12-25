@@ -47,6 +47,22 @@ function props(overrides: Partial<ItemListProps> & { kind?: string | undefined; 
   };
 }
 
+describe('the filters on a phone', () => {
+  it('wait behind one button that says how many are on', async () => {
+    await renderInRouter(<ItemListView {...props({ vault: FAMILY_ID })} />);
+    const toggle = screen.getByRole('button', { name: 'Filters (1 on)' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.setup({ delay: null }).click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(document.getElementById(toggle.getAttribute('aria-controls') ?? '')).toHaveClass('open');
+  });
+
+  it('says nothing of a number while none is on', async () => {
+    await renderInRouter(<ItemListView {...props()} />);
+    expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument();
+  });
+});
+
 describe('All items', () => {
   it('has its title, the gray line, the round lock and a chip for All items and every type', async () => {
     await renderInRouter(<ItemListView {...props()} />);

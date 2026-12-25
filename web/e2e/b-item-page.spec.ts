@@ -75,7 +75,7 @@ test('the item page: menu, lock, server dialog, two-way links, copy and move', a
     'Move to a space',
     'Make a copy',
     'What the server holds',
-    'Move to TrashKept there for 30 days. You can restore it.',
+    'Move to TrashYou can restore it. The Klavidor apps delete it for good after 30 days.',
   ]);
   await expectAccessible(page);
   await page.keyboard.press('Escape');

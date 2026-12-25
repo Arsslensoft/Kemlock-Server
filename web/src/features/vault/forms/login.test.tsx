@@ -124,12 +124,12 @@ describe('LoginForm', () => {
     expect(password).toHaveAttribute('type', 'text');
   });
 
-  it('sets the length and the characters of the generated password under "Strength"', async () => {
+  it('sets the length and the characters of the generated password under "Length"', async () => {
     const { user } = setup();
-    expect(screen.getByText('Strength')).toBeInTheDocument();
-    expect(screen.getByText('Length 20')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Length 20'), { target: { value: '32' } });
-    expect(screen.getByText('Length 32')).toBeInTheDocument();
+    expect(screen.queryByText('Strength')).not.toBeInTheDocument();
+    expect(screen.getByText('20')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('slider', { name: 'Length' }), { target: { value: '32' } });
+    expect(screen.getByText('32')).toBeInTheDocument();
     for (const option of ['A to Z', 'a to z', '!@#$%^&*']) await user.click(screen.getByLabelText(option));
     // The last kind of character left can't be turned off.
     expect(screen.getByLabelText('0 to 9')).toBeDisabled();

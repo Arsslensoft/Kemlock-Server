@@ -168,6 +168,14 @@ merged changes by their commit titles. This file keeps the summary that people r
   keep your recovery code, as it did after an authenticator app.
 - A security key with no PIN or fingerprint can't prove it is you, and the page now says so instead of
   "The passkey was not made". A failed key at sign-in is no longer reported under the recovery code box.
+- The mail about a new second step no longer says "turned on on" in its subject.
+- The event log says in words what changed in a shared space or in the server settings.
+- The admin Overview no longer shows a lone "Features" count.
+- On a phone, the vault list shows one "Filters" button instead of four rows of filters, and long
+  user names no longer break in the middle of a word.
+- The password generator's slider is labelled "Length", not "Strength".
+- The Trash and its menu entry say what really happens: the apps delete items after 30 days, the web
+  vault only when you do.
 
 ## [0.5.0] - 2026-12-24
 

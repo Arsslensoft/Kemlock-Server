@@ -2,7 +2,7 @@
 // `/vault?kind=<kind id>` (`login`, `otp`, `backup-codes`…). The type chips are on All items only.
 // The Vault filter (All vaults, Personal, a space) combines with the type.
 import { Link, getRouteApi, useNavigate } from '@tanstack/react-router';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 import { useT } from '@/i18n';
 import { ErrorText } from '@/ui/ErrorText';
 import { Button, buttonClass } from '@/ui/Button';
@@ -90,6 +90,8 @@ export function ItemListView({
 }: ItemListProps) {
   const t = useT();
   const title = kind ? t(kindPluralLabel(kind)) : t('nav.all');
+  const filtersId = useId();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const vaultName = vaults.options.find((option: VaultOption) => option.id === vault)?.label ?? '';
   const footer =
     vault === ALL_VAULTS
@@ -108,20 +110,32 @@ export function ItemListView({
         </div>
       </div>
 
-      <VaultSelect value={vault} options={vaults.options} onChange={onVault} />
+      {/* Shown on a phone only, where the filters would fill the screen above the list. */}
+      <button
+        type="button"
+        className="chip filters-toggle"
+        aria-expanded={filtersOpen}
+        aria-controls={filtersId}
+        onClick={() => setFiltersOpen((open) => !open)}
+      >
+        {t('lists.filter.button', { count: vault === ALL_VAULTS ? 0 : 1 })}
+      </button>
+      <div id={filtersId} className={filtersOpen ? 'filters open' : 'filters'}>
+        <VaultSelect value={vault} options={vaults.options} onChange={onVault} />
 
-      {kind === undefined ? (
-        <div className="chips" role="group" aria-label={t('lists.filter.type')}>
-          <button type="button" className="chip" aria-pressed="true" onClick={() => onKind(undefined)}>
-            {t('nav.all')}
-          </button>
-          {KIND_ORDER.map((id) => (
-            <button key={id} type="button" className="chip" aria-pressed="false" onClick={() => onKind(id)}>
-              {t(kindPluralLabel(id))}
+        {kind === undefined ? (
+          <div className="chips" role="group" aria-label={t('lists.filter.type')}>
+            <button type="button" className="chip" aria-pressed="true" onClick={() => onKind(undefined)}>
+              {t('nav.all')}
             </button>
-          ))}
-        </div>
-      ) : null}
+            {KIND_ORDER.map((id) => (
+              <button key={id} type="button" className="chip" aria-pressed="false" onClick={() => onKind(id)}>
+                {t(kindPluralLabel(id))}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
 
       {error ? (
         <Notice tone="error" live>
@@ -157,7 +171,7 @@ export function ItemListView({
         ) : (
           <>
             <div className="table-wrap">
-              <table className="tbl">
+              <table className="tbl stacks">
                 <thead>
                   <tr>
                     <th scope="col">{t('table.name')}</th>

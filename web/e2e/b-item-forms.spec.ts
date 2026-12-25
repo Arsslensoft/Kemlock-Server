@@ -36,7 +36,7 @@ test('every kind of item has its own form', async ({ page }) => {
   await expect(password).toHaveAttribute('type', 'password');
   await page.getByRole('button', { name: 'Show the password' }).click();
   await expect(password).toHaveAttribute('type', 'text');
-  await expect(page.getByText('Strength', { exact: true })).toBeVisible();
+  await expect(page.getByRole('slider', { name: 'Length' })).toBeVisible();
   await page.getByLabel('Website 1', { exact: true }).fill('https://github.com');
   await page.getByRole('button', { name: 'Add a website' }).click();
   await page.getByLabel('Website 2', { exact: true }).fill('https://gist.github.com');

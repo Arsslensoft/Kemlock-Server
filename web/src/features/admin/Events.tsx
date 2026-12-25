@@ -155,6 +155,12 @@ export function EventsView({
                       {/* The code stays a hover away, for matching rows to the CSV export. */}
                       <td title={event.action}>
                         {format(text.words, t)}
+                        {text.details ? (
+                          <span className="hint" title={event.target ?? undefined}>
+                            {' '}
+                            ({text.details.map((detail) => format(detail, t)).join('; ')})
+                          </span>
+                        ) : null}
                         {text.target ? (
                           <>
                             {' '}
