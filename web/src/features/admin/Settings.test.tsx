@@ -405,3 +405,24 @@ describe('the hint under each switch', () => {
     );
   });
 });
+
+describe('the push relay switch', () => {
+  const push = (url: string, value = 'false') => [
+    setting({ key: 'kemlock_push_relay', group: 'push', kind: 'bool', value }),
+    setting({ key: 'kemlock_push_relay_url', group: 'push', kind: 'text', value: url }),
+  ];
+  const relay = () => screen.getByRole('switch', { name: 'Register with the push relay' });
+
+  it('is off and says why while there is no address, until one is typed', async () => {
+    view({ settings: push('') });
+    expect(relay()).toBeDisabled();
+    expect(relay()).toHaveAccessibleDescription(/Set a push relay address first\./);
+    await userEvent.setup().type(screen.getByLabelText('Push relay address'), 'https://relay.example.org');
+    expect(relay()).toBeEnabled();
+  });
+
+  it('can be turned off when it is on with no address left', () => {
+    view({ settings: push('', 'true') });
+    expect(relay()).toBeEnabled();
+  });
+});

@@ -127,6 +127,25 @@ export function SsoView({
     if (Object.keys(found).length === 0) onSave(updateFrom(form));
   }
 
+  // At the top and at the end: the page is long, and the rules are its last thing.
+  const buttons = (
+    <>
+      {dirty ? (
+        <Button
+          onPress={() => {
+            setForm(formFrom(config));
+            setTried(false);
+          }}
+        >
+          {t('admin.discard')}
+        </Button>
+      ) : null}
+      <Button variant="primary" isDisabled={saving || !dirty} onPress={save}>
+        {t('action.save')}
+      </Button>
+    </>
+  );
+
   function addDomain(): void {
     const value = domain.trim().toLowerCase();
     if (value === '' || domains.some((d) => d.domain === value)) return;
@@ -136,27 +155,7 @@ export function SsoView({
 
   return (
     <>
-      <PageHead
-        title={t('admin.sso')}
-        lede={t('admin.sso.lede')}
-        actions={
-          <>
-            {dirty ? (
-              <Button
-                onPress={() => {
-                  setForm(formFrom(config));
-                  setTried(false);
-                }}
-              >
-                {t('admin.discard')}
-              </Button>
-            ) : null}
-            <Button variant="primary" isDisabled={saving || !dirty} onPress={save}>
-              {t('action.save')}
-            </Button>
-          </>
-        }
-      />
+      <PageHead title={t('admin.sso')} lede={t('admin.sso.lede')} actions={buttons} />
       {error ? <ErrorNotice error={error} /> : null}
       {saved && !dirty ? (
         <Notice tone="info" live>
@@ -439,6 +438,8 @@ export function SsoView({
           </div>
         )}
       </section>
+
+      <div className="actions">{buttons}</div>
     </>
   );
 }

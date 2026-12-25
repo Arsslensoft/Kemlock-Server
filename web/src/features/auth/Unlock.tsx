@@ -131,7 +131,9 @@ export default function Unlock() {
       // A challenge that has expired or been used can't be retried: start again from the password.
       if (step === 'code' && secondStepIsOver(caught, described)) setStep('password');
       // Only a password was asked here: no address and no code to be wrong about.
-      setError(step === 'password' && described.id === 'error.credentials' ? { id: 'unlock.wrong' } : described);
+      // This screen has no single sign-on button, and one would only lead back here.
+      if (described.id === 'error.ssoRequired') setError({ id: 'unlock.ssoRequired' });
+      else setError(step === 'password' && described.id === 'error.credentials' ? { id: 'unlock.wrong' } : described);
     } finally {
       setPending(false);
     }

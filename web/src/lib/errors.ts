@@ -123,6 +123,9 @@ export function describeError(error: unknown): Described {
         return { id: 'error.stale' };
       case 'forbidden':
         return { id: 'error.forbidden' };
+      // "Require single sign-on" of a space: the password or passkey was not what was wrong.
+      case 'sso-required':
+        return { id: 'error.ssoRequired' };
       case 'account-disabled':
         return { id: 'error.accountDisabled' };
       case 'web-vault-disabled':

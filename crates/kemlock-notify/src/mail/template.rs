@@ -330,17 +330,29 @@ fn two_step_code(notice: &TwoStepCodeNotice, brand: &Branding) -> Rendered {
 }
 
 fn two_step_recovered(notice: &TwoStepRecoveredNotice, brand: &Branding) -> Rendered {
-    let lead = format!(
-        "The recovery code of your account was used on {}, and every two-step method was \
-         switched off.",
-        when(notice.at)
-    );
-    let body = Body::new(&[
-        &lead,
-        "If this was you, set two-step login up again in your account settings. If it wasn't, \
-         someone has your recovery code: sign in, change your password and turn two-step login \
-         back on.",
-    ]);
+    let (lead, advice) = if notice.by_admin {
+        (
+            format!(
+                "On {}, an administrator reset two-step login for your account: every two-step \
+                 method was switched off and you were signed out.",
+                when(notice.at)
+            ),
+            "Sign in and set two-step login up again in your account settings. If you did not ask \
+             for this, tell your administrator.",
+        )
+    } else {
+        (
+            format!(
+                "The recovery code of your account was used on {}, and every two-step method was \
+                 switched off.",
+                when(notice.at)
+            ),
+            "If this was you, set two-step login up again in your account settings. If it wasn't, \
+             someone has your recovery code: sign in, change your password and turn two-step \
+             login back on.",
+        )
+    };
+    let body = Body::new(&[&lead, advice]);
     finish(
         notice.to.as_str(),
         format!(
@@ -381,13 +393,18 @@ fn two_step_changed(notice: &TwoStepChangedNotice, brand: &Branding) -> Rendered
             ),
         )
     } else {
+        let (done, to_from) = if notice.on {
+            ("added", "to")
+        } else {
+            ("removed", "from")
+        };
         (
             format!(
                 "On {}, {what} was {verb} as a second step of your account.",
                 when(notice.at)
             ),
             format!(
-                "A second step was {verb} on your {} account",
+                "A second step was {done} {to_from} your {} account",
                 brand.app_name
             ),
         )
@@ -968,6 +985,7 @@ mod tests {
             &Notice::TwoStepRecovered(TwoStepRecoveredNotice {
                 to: email(),
                 at: datetime!(2026-11-26 10:05 +01:00),
+                by_admin: false,
             }),
             &brand(),
         );
@@ -979,6 +997,24 @@ mod tests {
         assert!(r.text.contains("2026-11-26 09:05 UTC"), "{}", r.text);
         assert!(r.text.contains("recovery code"));
         assert!(r.html.contains("2026-11-26 09:05 UTC"));
+    }
+
+    #[test]
+    fn a_reset_by_an_admin_says_who_did_it() {
+        let r = render(
+            &Notice::TwoStepRecovered(TwoStepRecoveredNotice {
+                to: email(),
+                at: datetime!(2026-11-26 10:05 +01:00),
+                by_admin: true,
+            }),
+            &brand(),
+        );
+        assert!(
+            r.text.contains("an administrator reset two-step login"),
+            "{}",
+            r.text
+        );
+        assert!(!r.text.contains("recovery code"), "{}", r.text);
     }
 
     #[test]
@@ -994,7 +1030,7 @@ mod tests {
         );
         assert_eq!(
             r.subject,
-            "A second step was turned off on your Klavidor account"
+            "A second step was removed from your Klavidor account"
         );
         assert!(r.text.contains("Duo was turned off"), "{}", r.text);
         assert!(r.text.contains("2026-11-26 09:05 UTC"));
@@ -1042,7 +1078,7 @@ mod tests {
         let totp = render_for("totp", true);
         assert_eq!(
             totp.subject,
-            "A second step was turned on on your Klavidor account"
+            "A second step was added to your Klavidor account"
         );
         assert!(
             totp.text.contains("an authenticator app was turned on"),

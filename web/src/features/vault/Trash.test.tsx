@@ -28,7 +28,7 @@ describe('TrashTable', () => {
       'Type',
       'Deleted from',
       'Deleted',
-      'Gone for good',
+      'Apps delete it on',
       'Actions',
     ]);
   });

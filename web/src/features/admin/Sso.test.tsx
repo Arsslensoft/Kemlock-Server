@@ -5,6 +5,10 @@ import { renderWithIntl } from '@/test/render';
 import { DOMAINS, SPACES, SSO } from './fixtures';
 import { SsoView, checkSso, formFrom, updateFrom } from './Sso';
 
+/** Save and Discard stand at the top of the page and again at its end. */
+const save = () => screen.getAllByRole('button', { name: 'Save' })[0] as HTMLElement;
+const discard = () => screen.getAllByRole('button', { name: 'Discard' })[0] as HTMLElement;
+
 describe('the SSO form', () => {
   it('starts from the saved config, with the scopes on one line and no secret', () => {
     const form = formFrom(SSO);
@@ -63,7 +67,7 @@ describe('SsoView', () => {
     const issuer = screen.getByLabelText('Issuer URL');
     await user.clear(issuer);
     await user.type(issuer, 'not a url');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(save());
     expect(await screen.findByText(/Type a web address that starts with/)).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
   });
@@ -73,13 +77,13 @@ describe('SsoView', () => {
     const user = userEvent.setup();
     await user.clear(screen.getByLabelText('Name people see'));
     await user.type(screen.getByLabelText('Name people see'), 'Staff');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(save());
     expect(onSave).toHaveBeenCalledTimes(1);
     const first = onSave.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(first['displayName']).toBe('Staff');
     expect(first).not.toHaveProperty('clientSecret');
     await user.type(screen.getByLabelText('Client secret'), 'new-secret');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(save());
     expect((onSave.mock.calls[1]?.[0] as Record<string, unknown>)['clientSecret']).toBe('new-secret');
   });
 
@@ -90,7 +94,7 @@ describe('SsoView', () => {
     expect(screen.getAllByLabelText('Provider group')).toHaveLength(2);
     await user.click(screen.getByRole('button', { name: 'Remove the rule for engineering' }));
     expect(screen.getAllByLabelText('Provider group')).toHaveLength(1);
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(save());
     const saved = onSave.mock.calls[0]?.[0] as { groupRules: Array<{ group: string; space: string; role: string; collections: string[] }> };
     expect(saved.groupRules).toEqual([{ group: '', space: 's1aaaaaaaa', role: 'member', collections: [] }]);
   });
@@ -105,7 +109,7 @@ describe('SsoView', () => {
     const { onSave } = view();
     const user = userEvent.setup();
     await user.click(screen.getByRole('checkbox', { name: /Only accept people whose email domain is verified here/ }));
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(save());
     const saved = onSave.mock.calls[0]?.[0] as { requireVerifiedDomain: boolean };
     expect(saved.requireVerifiedDomain).toBe(false);
   });
@@ -115,7 +119,7 @@ describe('SsoView', () => {
     const user = userEvent.setup();
     const name = screen.getByLabelText('Name people see');
     await user.type(name, ' edited');
-    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    await user.click(discard());
     expect(screen.getByLabelText('Name people see')).toHaveValue('Example Co');
   });
 
@@ -149,14 +153,19 @@ describe('SsoView', () => {
     expect(onAddDomain).toHaveBeenCalledWith('example.org');
   });
 
+  it('has Save at the end of the page too', () => {
+    view();
+    expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(2);
+  });
+
   it('keeps Save disabled and Discard away until the form changes', async () => {
     view();
     const user = userEvent.setup();
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(save()).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument();
     await user.type(screen.getByLabelText('Name people see'), 'x');
-    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument();
+    expect(save()).toBeEnabled();
+    expect(discard()).toBeInTheDocument();
   });
 
   it('shows an error as the issuer is typed, and takes it away once the value is right', async () => {
@@ -178,7 +187,7 @@ describe('SsoView', () => {
     const issuer = screen.getByLabelText('Issuer URL');
     await user.clear(issuer);
     await user.type(issuer, 'nope');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(save());
     expect(issuer).toHaveAttribute('aria-invalid', 'true');
     expect(issuer).toHaveAccessibleDescription(/Type a web address/);
     expect(issuer).toBeRequired();

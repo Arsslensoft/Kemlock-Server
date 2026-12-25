@@ -1,7 +1,7 @@
 // How the admin console words an event of the log. Every row gets words: an action code has its
 // message, and a code this build doesn't know yet is read out from its parts.
 import type { AdminEvent } from '@/api/admin';
-import type { MessageId, Values } from '@/i18n';
+import { type MessageId, type Values, messages } from '@/i18n';
 
 // Every action code the server writes to the event log. The keys are written as template literals
 // so the message-id check in i18n.test.ts, which reads quoted strings, doesn't take an action code
@@ -209,6 +209,8 @@ export interface EventText {
   words: Words;
   /** What the event was about, as an id or address to show beside the words; null for nothing. */
   target: string | null;
+  /** What changed, in words, where the server's note is a list of codes. */
+  details?: Words[];
 }
 
 /** The longest read-out of a code this build doesn't word. */
@@ -230,10 +232,53 @@ function unknownText(action: string): Words {
   return { id: 'admin.events.other', values: { area: { id: area ?? 'admin.events.area.other' }, what } };
 }
 
+/** Words the server's `<space>: confirm,seal (head 5)`; nothing for any other shape. */
+function chainChanges(note: string | null): Omit<EventText, 'words'> | undefined {
+  const [, space, kinds] = /^([0-9a-f-]+): ([a-z,-]+) \(head \d+\)$/.exec(note ?? '') ?? [];
+  if (!space || !kinds) return undefined;
+  const details = [...new Set(kinds.split(','))].map((kind) => ({
+    id: 'admin.events.chain' as const,
+    // A select's cases can't hold a hyphen.
+    values: { kind: kind.replaceAll('-', '_') },
+  }));
+  return { target: space, details };
+}
+
+/** Words the server's `key: was -> now; other_key`; nothing when any part is not of that shape. */
+function settingChanges(note: string | null): Omit<EventText, 'words'> | undefined {
+  const details: Words[] = [];
+  for (const part of (note ?? '').split('; ')) {
+    const [, key, was, now] = /^([a-z0-9_]+)(?:: (.*?) -> (.*))?$/.exec(part) ?? [];
+    if (!key) return undefined;
+    const name = `admin.settings.key.${key}`;
+    const setting = Object.hasOwn(messages, name) ? { id: name as MessageId } : key;
+    const change =
+      now === undefined
+        ? 'hidden'
+        : now === 'true'
+          ? 'on'
+          : now === 'false'
+            ? 'off'
+            : now === '(unset)'
+              ? 'cleared'
+              : was === '(unset)'
+                ? 'set'
+                : 'changed';
+    details.push({ id: `admin.events.setting.${change}`, values: { setting, was: was ?? '', now: now ?? '' } });
+  }
+  return { target: null, details };
+}
+
 /** The words for an event of the log, and what it was about. */
 export function eventText(event: Pick<AdminEvent, 'action' | 'target'>): EventText {
   const id = actionMessage(event.action);
-  if (id) return { words: { id }, target: event.target };
+  const detailed =
+    event.action === `space.chain.append`
+      ? chainChanges(event.target)
+      : event.action === `admin.settings.update`
+        ? settingChanges(event.target)
+        : undefined;
+  if (id) return { words: { id }, target: event.target, ...detailed };
   return { words: unknownText(event.action), target: event.target };
 }
 

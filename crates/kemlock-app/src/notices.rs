@@ -42,12 +42,15 @@ impl fmt::Debug for TwoStepCodeNotice {
     }
 }
 
-/// Every two-step method of an account was switched off with its recovery code. The mail tells the
-/// owner, so a recovery they didn't make doesn't go unnoticed. It carries no code and no secret.
+/// Every two-step method of an account was switched off, with its recovery code or by an admin. The
+/// mail tells the owner, so a change they didn't make doesn't go unnoticed. It carries no code and
+/// no secret.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TwoStepRecoveredNotice {
     pub to: Email,
     pub at: OffsetDateTime,
+    /// Reset by an admin (true) rather than switched off with the recovery code (false).
+    pub by_admin: bool,
 }
 
 /// A second step of the account was turned on or off from a signed-in device. The mail tells the

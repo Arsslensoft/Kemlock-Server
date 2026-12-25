@@ -954,12 +954,15 @@ async fn an_address_changes_when_its_link_is_opened_and_every_session_ends() {
     let token = rig.mailbox.link_token(NEW_EMAIL);
 
     // Opening the link needs no session: it is opened from the mail client.
+    let mut nudges = rig.app.hub.subscribe();
     let opened = rig
         .client()
         .post("/kem/v1/account/email/confirm", json!({"token": token}))
         .await;
     assert_eq!(opened.status, StatusCode::OK, "{:?}", opened.json());
     assert_eq!(opened.json()["email"], NEW_EMAIL);
+    // Open pages are told to ask for changes, so they learn at once that they are signed out.
+    assert!(nudges.try_recv().is_ok());
 
     assert!(rig.signs_in(NEW_EMAIL, &NEW_PASSWORD).await);
     assert!(

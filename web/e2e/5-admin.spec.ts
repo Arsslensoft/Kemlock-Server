@@ -290,9 +290,11 @@ test('the admin console: users, events, SSO, settings and federation', async ({ 
   await expect(page.getByRole('row', { name: /Riley Moss/ })).toBeVisible();
   await expect(page.getByText('s2bbbbbb')).toBeVisible();
   await expectAccessible(page);
-  await page.getByRole('button', { name: 'Disable: Riley Moss' }).click();
-  const check = page.getByRole('dialog');
-  await expect(check.getByRole('heading', { name: "Confirm it's you" })).toBeVisible();
+  await page.getByRole('button', { name: 'Actions: Riley Moss' }).click();
+  await page.getByRole('menuitem', { name: 'Disable' }).click();
+  await page.getByRole('button', { name: 'Disable', exact: true }).click();
+  const check = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: "Confirm it's you" }) });
+  await expect(check).toBeVisible();
   await check.getByLabel('Code from your authenticator app').fill('123456');
   await check.getByRole('button', { name: 'Confirm' }).click();
   await expect(check).toBeHidden();
@@ -320,7 +322,7 @@ test('the admin console: users, events, SSO, settings and federation', async ({ 
   await expectAccessible(page);
   // Save waits for a change: the write-only secret is one.
   await page.getByLabel('Client secret', { exact: true }).fill('a-new-client-secret');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).first().click();
   await expect(page.getByText('Saved.')).toBeVisible();
 
   // Server settings: one group at a time, checked before it is sent.

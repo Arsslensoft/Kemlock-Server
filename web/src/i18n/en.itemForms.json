@@ -22,8 +22,8 @@
   "itemForm.websites.badRegex": "That is not a valid regular expression.",
   "itemForm.websites.fix": "Check the websites.",
 
-  "itemForm.generator.title": "Strength",
-  "itemForm.generator.length": "Length {length}",
+  "itemForm.generator.title": "New passwords",
+  "itemForm.generator.length": "Length",
   "itemForm.generator.upper": "A to Z",
   "itemForm.generator.lower": "a to z",
   "itemForm.generator.digits": "0 to 9",

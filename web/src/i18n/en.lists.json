@@ -14,6 +14,7 @@
   "lists.sub.pgpKey": "Keys for encrypting and signing email and files.",
   "lists.enc.body": "Every item is encrypted on your devices first, with ML-KEM-1024 and X25519, then AES-256-GCM. The server keeps ciphertext only and can't open any of it.",
   "lists.filter.type": "Filter by type",
+  "lists.filter.button": "{count, plural, =0 {Filters} other {Filters (# on)}}",
   "lists.table.type": "Type",
   "lists.table.vault": "Vault",
   "lists.vault.label": "Vault",

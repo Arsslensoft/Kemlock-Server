@@ -86,17 +86,20 @@ export function SecondStep({
   const [wait, setWait] = useState(0);
   const [sendError, setSendError] = useState<Described>();
   const asked = useRef(false);
-  // Which box the last code was typed in: that it was wrong is said under that one only.
-  const [tried, setTried] = useState<StepCode>();
+  // What the last try used: a failure is said under that one only.
+  const [tried, setTried] = useState<StepCode | 'key'>();
   const codeError =
-    error?.id !== 'error.codeWrong'
-      ? error
+    tried === undefined
+      ? error?.id === 'error.codeWrong'
+        ? undefined
+        : error
       : tried !== kind
         ? undefined
         : // The account has one recovery code: there is no new one to try.
-          kind === 'recovery'
+          error?.id === 'error.codeWrong' && kind === 'recovery'
           ? { id: 'password.recoveryWrong' as const }
           : error;
+  const keyError = tried === 'key' || (tried === undefined && !kind) ? error : undefined;
 
   async function send() {
     setSending(true);
@@ -175,9 +178,9 @@ export function SecondStep({
       {key && kind ? <div className="or">{t('signIn.or')}</div> : null}
       {key ? (
         <>
-          {kind ? null : error ? (
+          {keyError ? (
             <Notice tone="error" live>
-              <p>{t(error.id, error.values)}</p>
+              <p>{t(keyError.id, keyError.values)}</p>
             </Notice>
           ) : null}
           <Button
@@ -185,7 +188,10 @@ export function SecondStep({
             size={kind ? 'medium' : 'large'}
             block
             isDisabled={pending}
-            onPress={onSecurityKey}
+            onPress={() => {
+              setTried('key');
+              onSecurityKey();
+            }}
           >
             <Icon name="key" />
             {t('password.keySubmit')}

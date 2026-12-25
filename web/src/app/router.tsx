@@ -398,7 +398,8 @@ const adminLayout = createRoute({
     }
     if (!state.admin) throw redirect({ to: '/vault' });
   },
-  component: lazyPage(() => import('./shells'), 'AdminShell'),
+  // The console's words come with its frame (i18n/admin.ts).
+  component: lazyPage(() => Promise.all([import('./shells'), import('@/i18n/admin')]).then(([shells]) => shells), 'AdminShell'),
 });
 const adminOverview = createRoute({
   getParentRoute: () => adminLayout,

@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use kemlock_api_admin::{AdminRuntime, admin_router};
 use kemlock_api_kem::testing::DpopSigner;
 use kemlock_app::admin::{AdminError, FnEnv, PasskeyStepUp, PushRelayControl};
-use kemlock_app::notices::BoxFuture;
+use kemlock_app::notices::{BoxFuture, Notice, Outbox};
 use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
 use kemlock_domain::{Role, SpaceId, UserId};
 use serde_json::{Value, json};
@@ -37,6 +37,20 @@ pub(crate) struct Rig {
     pub(crate) settings_saves: Arc<AtomicU32>,
     /// The passkeys the step-up checks against.
     pub(crate) passkeys: FakePasskeys,
+    /// The mail to the people of the server (the admins' own goes to `mail`).
+    pub(crate) notices: Sent,
+}
+
+/// What was mailed through the server's notices.
+#[derive(Clone, Default)]
+pub(crate) struct Sent(pub(crate) Arc<Mutex<Vec<Notice>>>);
+
+impl Outbox for Sent {
+    fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.0.lock().expect("the lock").push(notice);
+        })
+    }
 }
 
 impl Rig {
@@ -55,7 +69,8 @@ impl Rig {
     }
 
     fn build(mail: bool, env: &[(&str, &str)], relay: Option<Arc<dyn PushRelayControl>>) -> Rig {
-        let app = App::new(true);
+        let notices = Sent::default();
+        let app = App::mailing(true, Arc::new(notices.clone()));
         let spaces = FakeSpaces::new(app.store.clone());
         let admin = FakeAdmin::new(app.store.clone(), spaces.clone());
         let sso = FakeSsoRepos::default();
@@ -105,6 +120,7 @@ impl Rig {
             mail,
             settings_saves,
             passkeys,
+            notices,
         }
     }
 

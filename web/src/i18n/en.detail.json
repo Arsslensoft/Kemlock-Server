@@ -68,7 +68,7 @@
   "detail.menu.label": "More actions for {name}",
   "detail.menu.move": "Move to a space",
   "detail.menu.copy": "Make a copy",
-  "detail.menu.trashNote": "Kept there for {days} days. You can restore it.",
+  "detail.menu.trashNote": "You can restore it. The Klavidor apps delete it for good after {days} days.",
   "detail.server.lede": "This is everything the server stores for {name}.",
   "detail.move.lede": "Choose where {name} should be kept. Moving seals it again under the key of its new place.",
   "detail.move.where": "Move to",

@@ -21,3 +21,9 @@ describe('what an account whose email is not confirmed is told', () => {
     expect(describeError(ApiErrorFixture(403, 'email-not-confirmed')).id).toBe('error.emailNotConfirmed');
   });
 });
+
+describe('what a member a space binds to single sign-on is told', () => {
+  it('says so, not "Something went wrong"', () => {
+    expect(describeError(ApiErrorFixture(403, 'sso-required')).id).toBe('error.ssoRequired');
+  });
+});

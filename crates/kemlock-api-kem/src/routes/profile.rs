@@ -1000,6 +1000,8 @@ where
     )?;
     let request: ConfirmEmailRequest = body.json()?;
     let done = confirm(&api, &repos).confirm(&request.token).await?;
+    // Every session is over: open pages ask for changes at once, and learn it.
+    api.hub.wake(Owner::User(done.user));
     record(&api, done.user, None, "account.email_changed", None).await;
     // The change is made: codes that can't follow it still have the recovery code beside them.
     if let Err(error) = email_follows(

@@ -181,7 +181,8 @@ export function MergeView({
         </Notice>
       ) : null}
 
-      <div className="two-col">
+      {/* One under the other: the table has a column per item, and needs the whole width. */}
+      <div className="stack">
         <section className="card" aria-labelledby="h-pick">
           <div className="card-head">
             <h2 id="h-pick">{t('merge.choose')}</h2>

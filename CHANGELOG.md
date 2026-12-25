@@ -157,6 +157,36 @@ merged changes by their commit titles. This file keeps the summary that people r
 - Inviting someone who is already in a space, or already invited, says so.
 - A file that is too large is refused with the size the server takes, and the Users page shows people as
   they sign up.
+- After you confirm a new email address, open pages are signed out at once, not some 17 seconds later.
+- **Single sign-on in a new browser asks for your master password** when your account has one. It only
+  offered an approval from another device, a dead end for anyone without one at hand.
+- A sign-in refused because a shared space asks for single sign-on says so, not "Something went wrong".
+- When an admin resets your two-step login, you are told by mail.
+- **The Users page asks before it cuts someone off.** "Reset two-step", "Disable" and "Sign out
+  everywhere" acted on one press. They now name the person, say what happens and ask. They are in one
+  menu on each row, with "Erase", and your own row no longer offers what the server refused.
+  On a phone each person is a card.
+- A change the server refuses on the Users page says why, not "Something went wrong".
+- A wrong or used code on the Account security page says so, and so does asking for a new one too
+  soon, not "Something went wrong".
+- The push relay switch can't be turned on without a relay address. It said "Saved." and did nothing.
+- After you turn on your first second step with a security key or an emailed code, the page says to
+  keep your recovery code, as it did after an authenticator app.
+- A security key with no PIN or fingerprint can't prove it is you, and the page now says so instead of
+  "The passkey was not made". A failed key at sign-in is no longer reported under the recovery code box.
+- The mail about a new second step no longer says "turned on on" in its subject.
+- The event log says in words what changed in a shared space or in the server settings.
+- The admin Overview no longer shows a lone "Features" count.
+- On a phone, the vault list shows one "Filters" button instead of four rows of filters, and long
+  user names no longer break in the middle of a word.
+- The password generator's slider is labelled "Length", not "Strength".
+- The Trash and its menu entry say what really happens: the apps delete items after 30 days, the web
+  vault only when you do.
+- Single sign-on settings can be saved from the end of the page too, and an unknown address no longer shows
+  "Possible man in the middle".
+- A server with no other servers is no longer asked every few seconds where your vault is stored.
+- Websites and match rules, the Duplicates page and the Merge page fit narrow and laptop screens: no
+  field one letter wide, no column out of view and no sideways scrolling on a phone.
 
 ## [0.5.0] - 2026-12-24
 
