@@ -18,7 +18,8 @@ import { Notice } from '@/ui/Notice';
 import { readEvery } from '../../app/readEvery';
 import { admin } from './client';
 import { runBy } from './runBy';
-import { clock, bytes, shortId } from './format';
+import { vaultName } from './vaultName';
+import { clock, bytes } from './format';
 import { pairFingerprint, shortFingerprint } from './fingerprint';
 import { type AdminNav, useAdminNav } from './nav';
 import { useReauth } from './reauth';
@@ -369,7 +370,7 @@ export function PairView({
                 session.shareable.map((vault) => (
                   <CheckBox
                     key={vault.id}
-                    label={vault.name ?? shortId(vault.id)}
+                    label={vaultName(vault, t)}
                     hint={t('admin.pair.shareHint', {
                       kind: vault.kind === 'personal' ? t('admin.fed.personal') : t('admin.fed.space', { members: vault.members ?? 0 }),
                       size: vault.sizeBytes === null ? '—' : bytes(vault.sizeBytes),

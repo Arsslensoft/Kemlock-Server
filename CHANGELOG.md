@@ -91,6 +91,9 @@ the phone and the browser extension at the same time.
   vault's home, and vaults with two homes. It said "Nothing needs a look".
 - The Federation page no longer says Send links never leave this server: the Send links of a personal
   vault go where the vault is copied.
+- **Spaces are shown by name, not by an id.** "Where your vault is stored" uses each space's own name.
+  The console, which can't read it, says "Space of" and an owner's address, and no longer says a space
+  it does not hold has 0 members.
 - **"Passwords hidden" hides them in the web vault too.** Someone given a collection of a space with that
   permission saw and copied its passwords there with one click; the extension and the phone app always
   hid them. The web vault now shows and copies neither the password nor a hidden custom field, keeps both

@@ -503,11 +503,12 @@ export function overviewOf(wire: WireOverview): FederationOverview {
   };
 }
 
-/** A vault an admin may offer a new peer: named by its owner's email, or the id of a space. */
+/** A vault an admin may offer a new peer. */
 export function shareableOf(wire: WireShareable): ShareableVault {
   return {
     id: wire.vault,
-    name: wire.ownerEmail,
+    name: null,
+    ownerEmail: wire.ownerEmail,
     kind: wire.vault.startsWith('space:') ? 'space' : 'personal',
     members: wire.members,
     sizeBytes: wire.sizeBytes,

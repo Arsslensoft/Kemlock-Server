@@ -44,7 +44,7 @@ describe('FederationView', () => {
     });
     const peers = within(screen.getByRole('region', { name: 'Servers in this federation' }));
     expect(peers.getByText('riley@example.net')).toBeInTheDocument();
-    expect(screen.getByText(/riley@example\.net, 55555555 match/)).toBeInTheDocument();
+    expect(screen.getByText(/riley@example\.net, Space 55555555 match/)).toBeInTheDocument();
     expect(screen.queryByText(/user:/)).toBeNull();
   });
 
@@ -326,6 +326,23 @@ describe('FederationView', () => {
     expect(screen.queryByText(/has been offline/)).toBeNull();
   });
 
+  it('names a space by an owner it knows, and not as a space with no members when it does not hold it', () => {
+    const space: FedVault = {
+      ...OVERVIEW.vaults[0]!,
+      id: 'space:66666666-6666-4666-8666-666666666666',
+      kind: 'space',
+      name: null,
+      ownerEmail: 'kai@example.co',
+      members: 2,
+    };
+    view({ ...OVERVIEW, vaults: [space] });
+    expect(screen.getByText('Space of kai@example.co')).toBeInTheDocument();
+    cleanup();
+    view({ ...OVERVIEW, vaults: [{ ...space, ownerEmail: null, members: null }] });
+    expect(screen.getByText('Space 66666666')).toBeInTheDocument();
+    expect(screen.getByText('Space')).toBeInTheDocument();
+  });
+
   it('says a replica that has not accepted a vault does not hold it', () => {
     view({
       ...OVERVIEW,
@@ -357,8 +374,8 @@ describe('FederationView', () => {
       request: { by: 'Home server', at: NOW - 60, newVault: true },
     } as FedVault;
     view({ ...OVERVIEW, vaults: [offered] });
-    expect(screen.getByText('44444444')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Accept request to federate 44444444' })).toBeInTheDocument();
+    expect(screen.getByText('Space 44444444')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Accept request to federate Space 44444444' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Promote to home/ })).not.toBeInTheDocument();
   });
 

@@ -5,7 +5,7 @@ import type { Placement } from '@/api/placement';
 import { PLACEMENT } from '@/test/placement-fixture';
 import { renderInRouter } from '@/test/tools-fixtures';
 import { FailoverBannerView } from './Banner';
-import { StorageView } from './Storage';
+import { StorageView, named } from './Storage';
 
 describe('FailoverBannerView', () => {
   it('says the home server is offline and which replica is serving', async () => {
@@ -40,6 +40,13 @@ describe('StorageView', () => {
     const space = screen.getByRole('list', { name: 'Servers of Example Co' });
     expect(within(space).getAllByRole('listitem')[0]).toHaveTextContent('In use');
     expect(within(space).getAllByRole('listitem')[1]).toHaveTextContent('Online');
+  });
+
+  it('names a space by its own name, not by the start of its id', () => {
+    const vault = PLACEMENT.vaults[0]!;
+    const sent = { ...PLACEMENT, vaults: [vault, { ...vault, id: 's1', name: 'Space 84060ca9' }] };
+    const names = named(sent, (owner) => (owner === 'space:s1' ? 'Family' : owner)).vaults.map((v) => v.name);
+    expect(names).toEqual([vault.name, 'Family']);
   });
 
   it('does not call a replica that has not accepted the vault online', async () => {

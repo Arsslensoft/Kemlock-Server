@@ -631,6 +631,8 @@ export interface PairingCode {
 export interface ShareableVault {
   id: string;
   name: string | null;
+  /** The owner's address, or one of a space's owners'. */
+  ownerEmail?: string | null;
   kind: 'personal' | 'space';
   members: number | null;
   sizeBytes: number;

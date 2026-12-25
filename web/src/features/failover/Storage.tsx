@@ -9,6 +9,7 @@ import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
 import '@/styles/tools.css';
 import { timeAgo } from '@/features/vault/kinds';
+import { useVaults } from '@/features/vault/vaults';
 import { placementApi, placementQuery } from './queries';
 
 function statusOf(server: PlacementServer): { label: MessageId; tone: 'on' | 'off' | 'idle' } {
@@ -167,10 +168,20 @@ export function StorageView({
   );
 }
 
+/** `placement` with each space under its own name, as `labelOf` gives it. */
+export function named(placement: Placement, labelOf: (owner: string) => string): Placement {
+  return {
+    ...placement,
+    vaults: placement.vaults.map((vault) => (vault.id === 'me' ? vault : { ...vault, name: labelOf(`space:${vault.id}`) })),
+  };
+}
+
 export default function Storage() {
   const t = useT();
   const client = useQueryClient();
   const { data, isLoading, error } = useQuery(placementQuery);
+  // The server can't read a space's name, so it sends the start of its id: the names are opened here.
+  const vaults = useVaults([]);
   const cancel = useMutation({
     mutationFn: ({ vault, change }: { vault: string; change: string }) =>
       placementApi.cancelPending(vault, change),
@@ -191,7 +202,7 @@ export default function Storage() {
   const failure = cancel.error ?? resume.error ?? error;
   return (
     <StorageView
-      placement={data}
+      placement={data && named(data, vaults.labelOf)}
       cancelling={cancel.isPending || resume.isPending}
       error={failure ? describeError(failure) : undefined}
       onCancelPending={(vault, change) => cancel.mutate({ vault, change })}

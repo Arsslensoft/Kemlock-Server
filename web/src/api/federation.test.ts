@@ -357,10 +357,10 @@ describe('pairingOf', () => {
       id: OFFICE,
       words: 'tulip-anchor-rover-mint-ladle-orbit',
     });
-    // A vault has no name: the owner's email names an account's, and a space is its short id.
+    // A vault has no name: the console names it by the address the server knows.
     expect(state.session?.shareable).toEqual([
-      { id: 'user:66666666-6666-4666-8666-666666666666', name: 'sam@example.co', kind: 'personal', members: 1, sizeBytes: 2_000 },
-      { id: SIDE, name: null, kind: 'space', members: 3, sizeBytes: 9_000 },
+      { id: 'user:66666666-6666-4666-8666-666666666666', name: null, ownerEmail: 'sam@example.co', kind: 'personal', members: 1, sizeBytes: 2_000 },
+      { id: SIDE, name: null, ownerEmail: null, kind: 'space', members: 3, sizeBytes: 9_000 },
     ]);
     expect(state.session?.self).toMatchObject({ serverId: SELF, identityKey: 'AQID', operator: 'own', country: 'Germany' });
     expect(state.session?.peer).toMatchObject({

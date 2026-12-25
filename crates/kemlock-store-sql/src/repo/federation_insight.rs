@@ -158,14 +158,58 @@ impl SqlStore {
                 size_bytes: size_of(vault),
             });
         }
+        let mut owners = self.space_owner_emails(None).await?;
         for id in space_ids {
             let vault = Owner::Space(SpaceId(id));
             out.push(VaultInfo {
                 vault,
-                owner_email: None,
+                owner_email: owners.remove(&id),
                 members: member_counts.get(&id).copied().map_or(0, bytes),
                 size_bytes: size_of(vault),
             });
+        }
+        Ok(out)
+    }
+
+    /// The address of an owner of each space (of `space` only, when one is named): the first in
+    /// alphabetical order, so the console names a space the same way every time.
+    async fn space_owner_emails(
+        &self,
+        space: Option<Uuid>,
+    ) -> Result<HashMap<Uuid, String>, StoreError> {
+        let db = self.reader();
+        let mut query = members::Entity::find()
+            .select_only()
+            .column(members::Column::SpaceId)
+            .column(members::Column::UserId)
+            .filter(members::Column::Role.eq("owner"))
+            .filter(members::Column::State.ne("revoked"));
+        if let Some(space) = space {
+            query = query.filter(members::Column::SpaceId.eq(space));
+        }
+        let owners: Vec<(Uuid, Uuid)> = query.into_tuple().all(db).await.store()?;
+        let emails: HashMap<Uuid, String> = users::Entity::find()
+            .select_only()
+            .column(users::Column::Id)
+            .column(users::Column::Email)
+            .filter(users::Column::Id.is_in(owners.iter().map(|(_, user)| *user)))
+            .into_tuple::<(Uuid, String)>()
+            .all(db)
+            .await
+            .store()?
+            .into_iter()
+            .collect();
+        let mut out: HashMap<Uuid, String> = HashMap::new();
+        for (space, user) in owners {
+            let Some(email) = emails.get(&user) else {
+                continue;
+            };
+            match out.get(&space) {
+                Some(named) if named <= email => {}
+                _ => {
+                    out.insert(space, email.clone());
+                }
+            }
         }
         Ok(out)
     }
@@ -219,7 +263,10 @@ impl SqlStore {
                     .store()?;
                 Ok(Some(VaultInfo {
                     vault,
-                    owner_email: None,
+                    owner_email: self
+                        .space_owner_emails(Some(space.0))
+                        .await?
+                        .remove(&space.0),
                     members: count,
                     size_bytes: size,
                 }))

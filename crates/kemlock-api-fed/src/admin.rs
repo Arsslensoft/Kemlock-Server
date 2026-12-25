@@ -523,8 +523,8 @@ struct VaultDto {
     is_home: bool,
     /// The signed promotion record that made this epoch, base64url.
     promotion: Option<String>,
-    /// The owner's email, for an account's vault. A vault's name is ciphertext only its members
-    /// can read, so the server has none to give; a space has no email either.
+    /// The owner's email, for an account's vault; for a space, the address of one of its owners.
+    /// A vault's name is ciphertext only its members can read, so the server has none to give.
     owner_email: Option<String>,
     /// People who can open the vault, when this server holds it.
     members: Option<u64>,

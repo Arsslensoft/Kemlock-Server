@@ -8,6 +8,7 @@ import { Notice } from '@/ui/Notice';
 import { readEvery } from '../../app/readEvery';
 import { admin } from './client';
 import { runBy } from './runBy';
+import { vaultName } from './vaultName';
 import { CopiesDialog } from './Copies';
 import { clock, dateTime, bytes, relative, shortId, span } from './format';
 import { type LabelsOf, KeyBadge } from './keys';
@@ -176,10 +177,10 @@ export function FederationView({
     id === self.serverId
       ? self.name
       : (peers.find((p) => p.serverId === id)?.name ?? ended.find((e) => e.peerId === id)?.name ?? id.slice(0, 8));
-  /** A vault as the table below names it: the server knows it by an id only. */
-  const vaultName = (id: string) => {
+  /** A vault as the table below names it. */
+  const nameOfVault = (id: string) => {
     const vault = vaults.find((v) => v.id === id);
-    return vault?.name ?? vault?.ownerEmail ?? shortId(id);
+    return vaultName(vault ?? { id, kind: id.startsWith('space:') ? 'space' : 'personal' }, t);
   };
   const stateOf = (id: string): PeerState | 'unpaired' =>
     id === self.serverId ? self.state : (peers.find((p) => p.serverId === id)?.state ?? 'unpaired');
@@ -291,7 +292,7 @@ export function FederationView({
       {keptBy.map(({ vault, peerId, kept }) => (
         <div className={kept === 'home' ? 'adm-banner bad' : 'adm-banner'} role={kept === 'home' ? 'alert' : 'status'} key={`${vault.id} ${peerId}`}>
           <p>
-            <b>{t(`admin.fed.withdraw.${KEPT[kept]}`, { peer: nameOf(peerId), vault: vaultName(vault.id) })}</b>{' '}
+            <b>{t(`admin.fed.withdraw.${KEPT[kept]}`, { peer: nameOf(peerId), vault: nameOfVault(vault.id) })}</b>{' '}
             {t(`admin.fed.withdraw.${KEPT[kept]}Body`, { peer: nameOf(peerId) })}
           </p>
         </div>
@@ -300,7 +301,7 @@ export function FederationView({
       {stopped.map(({ vault, peerId }) => (
         <div className="adm-banner bad" role="alert" key={`${vault.id} ${peerId}`}>
           <p>
-            <b>{t('admin.fed.stopped.title', { peer: nameOf(peerId), vault: vaultName(vault.id) })}</b>{' '}
+            <b>{t('admin.fed.stopped.title', { peer: nameOf(peerId), vault: nameOfVault(vault.id) })}</b>{' '}
             {t(vault.homeId === self.serverId ? 'admin.fed.stopped.home' : 'admin.fed.stopped.account', { peer: nameOf(peerId) })}
           </p>
         </div>
@@ -417,7 +418,7 @@ export function FederationView({
                   </td>
                   <td>
                     {peer.lastChangeAt === null ? '—' : relative(peer.lastChangeAt, now)}
-                    {peer.lastChangeVault ? <div className="adm-cell-sub">{vaultName(peer.lastChangeVault)}</div> : null}
+                    {peer.lastChangeVault ? <div className="adm-cell-sub">{nameOfVault(peer.lastChangeVault)}</div> : null}
                   </td>
                   <td>
                     <KeyBadge identityKey={peer.identityKey} labelsOf={labelsOf} />
@@ -517,7 +518,7 @@ export function FederationView({
             </thead>
             <tbody>
               {vaults.map((vault) => {
-                const name = vaultName(vault.id);
+                const name = nameOfVault(vault.id);
                 const homeHere = vault.homeId === self.serverId;
                 return (
                   <tr key={vault.id}>
@@ -526,12 +527,16 @@ export function FederationView({
                       <div>
                         {vault.kind === 'personal'
                           ? t('admin.fed.personal')
-                          : t('admin.fed.space', { members: vault.members ?? 0 })}
+                          : vault.members === null
+                            ? t('admin.fed.spaceOnly')
+                            : t('admin.fed.space', { members: vault.members })}
                       </div>
                       <div className="adm-cell-sub">
                         {vault.waitingChanges > 0
                           ? t('admin.fed.waiting', { n: vault.waitingChanges })
-                          : (vault.ownerEmail ?? '')}
+                          : vault.kind === 'personal'
+                            ? (vault.ownerEmail ?? '')
+                            : ''}
                       </div>
                     </td>
                     <td>
@@ -693,7 +698,7 @@ export function FederationView({
             <h3 id="h-promote">
               {t('admin.fed.promote.title', {
                 self: self.name,
-                vault: vaultName(promoted.id),
+                vault: nameOfVault(promoted.id),
               })}
             </h3>
             <p>
@@ -896,7 +901,7 @@ export function FederationView({
                 <div>
                   {t(entry.ok ? 'admin.fed.consistency.match' : 'admin.fed.consistency.differ', {
                     peer: nameOf(entry.peerId),
-                    vaults: entry.vaults.map(vaultName).join(', '),
+                    vaults: entry.vaults.map(nameOfVault).join(', '),
                   })}
                 </div>
               </li>
