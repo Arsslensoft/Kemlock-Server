@@ -279,7 +279,7 @@ export function ImportExportView({
 
             {preview ? (
               <div className="stack" role="status">
-                <p>{t('ie.preview', { count: preview.count })}</p>
+                {state.imported === undefined ? <p>{t('ie.preview', { count: preview.count })}</p> : null}
                 {preview.warnings.map((warning) => (
                   <Notice tone="warn" key={warning.code}>
                     <p>{t(`ie.warning.${warning.code}` as MessageId, { count: warning.count })}</p>
@@ -305,7 +305,7 @@ export function ImportExportView({
               </p>
             ) : null}
             {state.imported !== undefined ? (
-              <Notice>
+              <Notice icon="check" live>
                 <p>{t('ie.imported', { count: state.imported })}</p>
                 {state.present ? <p>{t('ie.present', { count: state.present })}</p> : null}
               </Notice>

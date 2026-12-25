@@ -8,10 +8,9 @@ The image is `ghcr.io/arsslensoft/klavidor-server` (also on docker.io and quay.i
 mirrors are enabled). It runs as user 65532 on port 8080 with a read-only root filesystem, and
 writes only to `/data`.
 
-Up to 0.4.1 the server was called Kemlock Server and the image was
-`ghcr.io/arsslensoft/kemlock-server`. New releases are still published under that name too, for now,
-with the same digest: move to `klavidor-server` when convenient. Your data and `KEMLOCK_*` settings
-stay as they are.
+Images up to 0.4.1 are at `ghcr.io/arsslensoft/kemlock-server`. New releases are still published
+there too, for now, with the same digest: move to `klavidor-server` when convenient. Your data and
+`KEMLOCK_*` settings stay as they are.
 
 | Tag | Moves | Use it for |
 |---|---|---|
