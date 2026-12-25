@@ -40,6 +40,8 @@ merged changes by their commit titles. This file keeps the summary that people r
   opens, and its mail no longer says "1 days".
 - After single sign-on on a new browser you can open your vault with your Recovery Kit at once. The
   page offered only another device.
+- Single sign-on works with a provider whose certificate comes from a private authority that the
+  server's machine trusts (`SSL_CERT_FILE` in a container). It accepted only public ones.
 - Account security no longer says that an account without a master password signs in with one.
 - The web vault no longer logs a blocked script in the browser's console at every load.
 - **Single sign-on works from the Firefox extension.** Firefox never opened the provider's page, and the

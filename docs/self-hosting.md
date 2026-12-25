@@ -230,6 +230,11 @@ Safer settings: set `KEMLOCK_SSO_SIGNUPS_MATCH_EMAIL=false` and let SSO make its
 account then stays out of SSO and the sign-in answers `sso-linking-off`); or keep it on, require a
 proven domain (the console's "Only accept people whose email domain is verified here") and turn `KEMLOCK_SIGNUPS_VERIFY` on.
 
+**A provider with a certificate of your own authority.** The server trusts the public authorities and
+those of the machine it runs on. In a container, mount a file that holds both the public authorities
+and yours, and set `SSL_CERT_FILE` to its path: the file replaces the image's own. Push over
+UnifiedPush reads the same file.
+
 **Leave the DNS record of a verified domain in place.** The server looks for the `kemlock-verification=`
 TXT record again about once a week. When it is gone, every admin gets a mail and the event log names the
 domain; if it is still gone three days later, the domain stops counting as verified. Where a verified
