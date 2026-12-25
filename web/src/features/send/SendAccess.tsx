@@ -55,6 +55,8 @@ export function stateOf(result: RecipientResult): AccessState {
             ? { id: 'sendAccess.rateLimitedNow' }
             : { id: 'sendAccess.rateLimited', values: { seconds: result.seconds } },
       };
+    case 'home-away':
+      return { phase: 'failed', error: { id: 'sendAccess.homeAway' } };
     case 'failed':
       return { phase: 'failed', error: { id: 'sendAccess.failed' } };
   }

@@ -394,6 +394,7 @@
   "sendAccess.unavailable.title": "This Send is not available",
   "sendAccess.unavailable.body": "It was deleted, it has expired, it has been opened as often as the sender allowed, or the link's key does not open it.",
   "sendAccess.failed": "The Send could not be opened. Check your connection and try again.",
+  "sendAccess.homeAway": "This link has a view limit, so only the sender's home server can open it, and that one can't be reached right now. Try again later.",
   "sendAccess.rateLimited": "Too many tries. Wait {seconds, plural, one {# second} other {# seconds}} and try again.",
   "sendAccess.rateLimitedNow": "Too many tries. Wait a little and try again.",
   "sendAccess.from": "From {email}",
