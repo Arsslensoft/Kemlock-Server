@@ -3,8 +3,8 @@
 //! party. WebAuthn binds an answer to the origin of the page that asks, so only a page on this
 //! server's own origin can ask for this server's passkeys.
 //!
-//! The page is static and its script is a file of its own, so the policy below allows no inline
-//! script. The request travels in the URL fragment, which no server sees, and the answer goes
+//! The page is static, and its script and its style are files of their own, so the policy below
+//! allows no inline script and no inline style. The request travels in the URL fragment, which no server sees, and the answer goes
 //! only to an extension redirect address (or opener) whose id `KEMLOCK_BROWSER_EXTENSION_IDS`
 //! names; the page reads that list from a `<meta>` tag.
 
@@ -16,13 +16,14 @@ use kemlock_app::ports::TokenSigner;
 
 const PAGE: &str = include_str!("../../assets/webauthn.html");
 const SCRIPT: &str = include_str!("../../assets/webauthn.js");
+const STYLE: &str = include_str!("../../assets/webauthn.css");
 
 /// What the page's HTML carries where the allowlist goes.
 const IDS_PLACEHOLDER: &str = "{{extension-ids}}";
 
-/// The page's policy: its own script and nothing else, no connections, no framing, no forms, and
+/// The page's policy: its own script and style and nothing else, no connections, no framing, no forms, and
 /// Trusted Types required so no string reaches a script sink.
-pub(crate) const CONNECTOR_CSP: &str = "default-src 'none'; script-src 'self'; base-uri 'none'; \
+pub(crate) const CONNECTOR_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; \
      form-action 'none'; frame-ancestors 'none'; connect-src 'none'; \
      require-trusted-types-for 'script'";
 
@@ -82,6 +83,11 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             "no-cache",
             SCRIPT.to_owned(),
         )
+    }
+
+    /// `GET /kem/v1/webauthn/connector.css`: the page's look.
+    pub(crate) async fn handle_webauthn_style() -> Response {
+        respond("text/css; charset=utf-8", "no-cache", STYLE.to_owned())
     }
 }
 
@@ -221,5 +227,8 @@ mod tests {
         assert!(CONNECTOR_CSP.contains("script-src 'self';"));
         assert!(!CONNECTOR_CSP.contains("unsafe-inline"));
         assert!(!CONNECTOR_CSP.contains("unsafe-eval"));
+        // The style can fetch nothing either: no import, no font, no picture.
+        assert!(!STYLE.contains("@import"));
+        assert!(!STYLE.contains("url("));
     }
 }

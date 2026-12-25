@@ -68,6 +68,10 @@ where
             get(A::<S, P, K>::handle_webauthn_script),
         )
         .route(
+            "/kem/v1/webauthn/connector.css",
+            get(A::<S, P, K>::handle_webauthn_style),
+        )
+        .route(
             "/kem/v1/setup/verify",
             post(A::<S, P, K>::handle_setup_verify),
         )
