@@ -153,6 +153,9 @@ merged changes by their commit titles. This file keeps the summary that people r
 - A file that is too large is refused with the size the server takes, and the Users page shows people as
   they sign up.
 - After you confirm a new email address, open pages are signed out at once, not some 17 seconds later.
+- **Single sign-on in a new browser asks for your master password** when your account has one. It only
+  offered an approval from another device, a dead end for anyone without one at hand.
+- A sign-in refused because a shared space asks for single sign-on says so, not "Something went wrong".
 
 ## [0.5.0] - 2026-12-24
 
