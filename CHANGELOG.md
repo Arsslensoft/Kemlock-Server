@@ -58,6 +58,11 @@ merged changes by their commit titles. This file keeps the summary that people r
 - **The last person who can edit a collection keeps that until someone else can.** Taking it away, or
   leaving, left the collection's items stuck for good. It is refused with what to do first; an empty
   collection may still lose its last editor.
+- **A space you take over opens in a new browser.** The last owner of a space that someone else made had
+  nobody to compare numbers with, so another browser never opened it. A change you signed in the space
+  yourself now vouches for it, as it already did in the phone app.
+- **Items left out of one key replacement survive the next one.** They were named as lost, with an offer
+  to give them up, though the browser could still open them.
 - A page that reads several spaces asks the server far less often, and after "too many tries" it reads
   again by itself once the wait is over.
 - An error at the top of a page stays in view while you scroll, and after you delete your account the
