@@ -347,7 +347,9 @@ function Group({
                 error={errors[setting.key]}
                 // The server refuses the relay with no address; one that is on can still go off.
                 blocked={
-                  setting.key === 'kemlock_push_relay' && draft[setting.key] !== 'true' && !(draft['kemlock_push_relay_url'] ?? '').trim()
+                  setting.key === 'kemlock_push_relay' &&
+                  draft[setting.key] !== 'true' &&
+                  !(draft['kemlock_push_relay_url'] ?? '').trim()
                     ? 'admin.settings.relayNoAddress'
                     : undefined
                 }

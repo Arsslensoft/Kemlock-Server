@@ -162,7 +162,8 @@ merged changes by their commit titles. This file keeps the summary that people r
   menu on each row, with "Erase", and your own row no longer offers what the server refused.
   On a phone each person is a card.
 - A change the server refuses on the Users page says why, not "Something went wrong".
-- A wrong or used code on the Account security page says so, and so does asking for a new one too soon, not "Something went wrong".
+- A wrong or used code on the Account security page says so, and so does asking for a new one too
+  soon, not "Something went wrong".
 - The push relay switch can't be turned on without a relay address. It said "Saved." and did nothing.
 - After you turn on your first second step with a security key or an emailed code, the page says to
   keep your recovery code, as it did after an authenticator app.

@@ -191,7 +191,9 @@ export function SecondStepsCard({
         keyOnly={keyOnly}
         keyProof={keyProof}
         onAskProof={askProof}
-        onAdd={(name, given) => turnOn(given === undefined ? actions.addSecurityKey(name) : actions.addSecurityKey(name, given))}
+        onAdd={(name, given) =>
+          turnOn(given === undefined ? actions.addSecurityKey(name) : actions.addSecurityKey(name, given))
+        }
         onRemove={(slot) => askToRemove({ kind: 'key', slot })}
       />
       <EmailRows
