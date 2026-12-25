@@ -18,6 +18,12 @@ const STEADY_MS = 30_000;
 export const GATHER_MS = 2_000;
 
 /**
+ * A read that has not ended by now holds back no other: the next change is read whatever became of it.
+ * Without this one read that never ends would leave the page with its 30 second read alone.
+ */
+export const GIVEN_UP_MS = 20_000;
+
+/**
  * Runs `read` when it is asked for: at once, then at most once every `gap()` milliseconds, and once more
  * after the last time it was asked for.
  */
@@ -35,6 +41,16 @@ export function spaced(read: () => Promise<unknown>, gap: () => number, now: () 
     if (wait <= 0) run();
     else timer = setTimeout(run, wait);
   };
+}
+
+/** Settles when `read` does, whichever way, and at the latest after `GIVEN_UP_MS`. */
+async function endedOrGivenUp(read: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, GIVEN_UP_MS);
+  });
+  await Promise.race([read.catch(() => undefined), late]);
+  clearTimeout(timer);
 }
 
 export function startLive(deps: {
@@ -72,7 +88,7 @@ export function startLive(deps: {
       if (!wanted) break;
       again = false;
       lastSync = now();
-      await deps.sync().catch(() => undefined);
+      await endedOrGivenUp(deps.sync());
     } while (again && wanted);
     syncing = false;
   }
