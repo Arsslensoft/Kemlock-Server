@@ -1328,6 +1328,23 @@ mod tests {
         assert!(Request::decode(&[]).is_err());
     }
 
+    /// A withdrawal is an offer that names no server: 0.5.0 reads it, then refuses it as one
+    /// that does not name it, which keeps the session.
+    #[test]
+    fn an_offer_that_names_no_server_is_read() {
+        let v = vault();
+        let withdrawal = Request::Offer {
+            vault: v,
+            home: ServerId::random(),
+            epoch: 3,
+            replicas: Vec::new(),
+        };
+        assert_eq!(
+            Request::decode(&withdrawal.encode()).expect("decode"),
+            withdrawal
+        );
+    }
+
     #[test]
     fn an_erase_request_carries_only_its_vault() {
         let v = vault();
