@@ -152,6 +152,7 @@ merged changes by their commit titles. This file keeps the summary that people r
 - Inviting someone who is already in a space, or already invited, says so.
 - A file that is too large is refused with the size the server takes, and the Users page shows people as
   they sign up.
+- After you confirm a new email address, open pages are signed out at once, not some 17 seconds later.
 
 ## [0.5.0] - 2026-12-24
 
