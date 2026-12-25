@@ -14,7 +14,7 @@ const setPolicies = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ app
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(), useParams: () => ({ spaceId: '10000000-0000-4000-8000-000000000001' }) }));
 vi.mock('@/manifest/instance', () => ({
-  manifestKeeper: { acceptedManifest: async () => null, verify: async () => undefined },
+  manifestKeeper: { acceptedManifest: async () => null, recheck: async () => undefined },
 }));
 vi.mock('@/features/vault/hooks', () => ({ acceptRestored: vi.fn(), putHeldBy: vi.fn() }));
 vi.mock('./SpaceFiles', () => ({ SpaceFiles: () => null }));

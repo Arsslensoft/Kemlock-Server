@@ -231,7 +231,7 @@ export default function SpaceDetail() {
     });
     if (result !== undefined) {
       await refreshSpaces(queryClient);
-      void manifestKeeper.verify(true);
+      void manifestKeeper.recheck(`space:${spaceId}`);
     }
     return result;
   }
