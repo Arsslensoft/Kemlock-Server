@@ -96,9 +96,16 @@ impl<S: FedStore> HomeGate<S> {
 }
 
 /// Whether a request may change what a home record says. Items travel by their own vectors, and
-/// their writes are the frequent ones.
+/// their writes are the frequent ones; a token refresh, the most frequent of all, changes nothing
+/// a record holds.
 fn changes_records(method: &Method, path: &str) -> bool {
+    let space_item = matches!(
+        path.split('/').collect::<Vec<_>>().as_slice(),
+        ["", "kem", "v1", "spaces", _, "items", ..]
+    );
     !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+        && !space_item
+        && path != "/kem/v1/auth/token"
         && !["/kem/v1/items", "/kem/v1/manifests", "/kem/v1/duplicates"]
             .iter()
             .any(|prefix| path.starts_with(prefix))
@@ -329,6 +336,25 @@ mod tests {
     use kemlock_federation::{Suite, unix_now};
     use std::sync::Mutex;
     use tower::ServiceExt as _;
+
+    #[test]
+    fn a_token_refresh_or_an_item_write_changes_no_record() {
+        let id = uuid::Uuid::new_v4();
+        for path in [
+            "/kem/v1/auth/token".to_owned(),
+            format!("/kem/v1/items/{id}"),
+            format!("/kem/v1/spaces/{id}/items/{id}/change-password-request"),
+        ] {
+            assert!(!changes_records(&Method::POST, &path), "{path}");
+        }
+        for path in [
+            "/kem/v1/auth/sign-out".to_owned(),
+            "/kem/v1/auth/device-key/verify".to_owned(),
+            format!("/kem/v1/spaces/{id}/members"),
+        ] {
+            assert!(changes_records(&Method::POST, &path), "{path}");
+        }
+    }
 
     #[test]
     fn only_writes_to_the_home_only_parts_of_a_space_are_targeted() {
