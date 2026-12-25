@@ -82,6 +82,10 @@
   .adm-invite {
     width: 100%;
   }
+  /* The box around the form is as wide as its content otherwise, short of the cards below. */
+  .page-head > .actions:has(> .adm-invite) {
+    flex: 1 1 100%;
+  }
   .adm-invite .field {
     flex: 1 1 100%;
   }
