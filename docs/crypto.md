@@ -2451,23 +2451,31 @@ first, each naming that epoch's promotion record and the server the record made 
 one, and again after a conflict, it reads and verifies the chain and passes over a move whose epoch
 the chain already has (another Owner, or another tab, confirmed it); none left means done.
 
-The current record is `promotion`. A space that moved more than once lists the records before it,
-oldest first (left out when there are none; a server keeps the last 8):
+The current record is `promotion`, and `promotionKey` is the key that verifies it (left out when
+the server holds none; a client of a server that sends no such field takes the home's key from
+`servers`). A space that moved more than once lists the records before it, oldest first (left out
+when there are none; a server keeps the last 8):
 
 ```json
 "earlierPromotions": [{"promotion": envelope, "serverId": uuid, "identityKey": key}]
 ```
 
-`serverId` is the server the record made the home, and `identityKey` that server's key: its own, a
-paired peer's, or one it learned for this vault, and only one that verifies the record. A revoked
-key checks nothing, as for changes ("Records signed by a replaced key" in `docs/federation.md`), so
-the key of a revoked peer, or of a contested one until its admin trusts it again, is never given. It
-is left out when the server holds no such key (the peer was removed, say), and then nothing is
-signed.
+`serverId` is the server the record made the home, and `identityKey` that server's key, left out
+when this server holds none that verifies the record, and then nothing is signed.
+
+**Which key is given**, for `promotionKey` and `identityKey` alike: the server's own, a paired
+peer's, or one it learned for this vault, and only one that verifies the record. A server that has
+rotated its key since it signed is still checked, as its changes are ("Records signed by a replaced
+key" in `docs/federation.md`): a key replaced by a rotation this server has on record (its own
+rotation records, of which it keeps the newest and those before it for 37 days, or `past_keys`
+for a peer) is given for a record whose `issued at` is no later
+than the replacement plus 300 seconds. A key whose revocation the server holds is never given, nor
+is any key of a revoked peer, or of a contested one until its admin trusts it again. A learned key
+follows a rotation, with no earlier one kept, and a peer that was removed leaves no key.
 
 Before it signs, the client checks each record itself: the envelope is deterministic CBOR, its
 signature verifies under `"federation-promotion"` with the identity key of the server it names as the
-new home (for `promotion`, that of the `servers` of the same answer), its vault is the space's (`0x02`
+new home (for `promotion`, `promotionKey`, or the home's in `servers`), its vault is the space's (`0x02`
 then the id), its epoch is the chain's plus one, the last record's new home is the server it is
 signing at and, once the chain has a `fence`, its previous home is the `home` of the last one. A
 record that fails any of these is not signed for. A missing record leaves the space as it is: its
@@ -2486,12 +2494,6 @@ record with the key the same answer names. So the signature shows that the recor
 not that either is true, and a server that lies about a move can make its own key for it. What
 stands against that is the Owner, who says when to sign, and what a `fence` can do: it raises the
 epoch and names a home, and nothing else.
-
-**Known limit.** A promotion record is signed once, by the key its new home had then. When that
-server rotates or revokes its identity key before an Owner has signed the `fence`, no key this
-server lists verifies the record: nothing is signed, and the space's members, rights and keys can't
-change. This server does not hand out a replaced key in its place, since a client would trust it
-only because this server names it. Sign the moves a server has waiting before rotating its key.
 
 ### Epochs
 
