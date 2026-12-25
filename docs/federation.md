@@ -1012,6 +1012,17 @@ is down, that refuses or that is run by someone else keeps what it has, and the 
 which the console shows before and after, says so. Removing a peer without asking
 it (`DELETE /admin/v1/federation/peers/{id}`) forgets it the same way, in one transaction.
 
+**Taking back first.** The peer may hold the only copy of something, when people went on saving
+there while the two could not reach each other. So before it sends `Forget`, the unpairing server
+takes back every vault homed here that the peer holds, shared or being removed, as it does when it
+stops copying one, and lists the peer's Sends of each personal vault: the peer leaves out what it
+copied from the asker, so a Send listed that is not held here was made there and can't be taken. When
+anything is left, a file does not come in time, or the peer can't be reached, the route answers 409
+`unpair-would-lose-changes` with `vaults` and `unreachable`, and nothing is unpaired. With
+`?anyway=true` it takes back what it can and goes on. A change saved on the peer between the
+take-back and the notice is not seen, and neither is one its admin has cancelled from "Waiting to be
+sent".
+
 A revoked or contested peer is not asked, since its key can't be trusted. A paired one is, from the
 peers list as from its security page.
 

@@ -2035,25 +2035,36 @@ async fn member_copy(store: &SqlStore, home: ServerId) -> (UserId, SpaceId) {
 
 /// Three such accounts, each in a space of its own: one saved an item in its own vault here, one
 /// made a Send here, one did neither.
-async fn member_copies(store: &SqlStore, home: ServerId) -> ([(UserId, SpaceId); 3], ItemId, SendId) {
+async fn member_copies(
+    store: &SqlStore,
+    home: ServerId,
+) -> ([(UserId, SpaceId); 3], ItemId, SendId) {
     let saved = member_copy(store, home).await;
     let sent = member_copy(store, home).await;
     let bare = member_copy(store, home).await;
     let item = ItemId::random();
     put(store, draft(item, Owner::User(saved.0), None, 1)).await;
     let send = note(sent.0);
-    SendRepo::add_send(store, &send)
-        .await
-        .expect("a Send");
+    SendRepo::add_send(store, &send).await.expect("a Send");
     ([saved, sent, bare], item, send.id)
 }
 
-async fn kept_with_what_they_saved(store: &SqlStore, users: [UserId; 3], item: ItemId, send: SendId) {
+async fn kept_with_what_they_saved(
+    store: &SqlStore,
+    users: [UserId; 3],
+    item: ItemId,
+    send: SendId,
+) {
     let [saved, sent, bare] = users;
     assert!(UserRepo::by_id(store, saved).await.expect("read").is_some());
     assert!(ItemStore::get(store, item).await.expect("read").is_some());
     assert!(UserRepo::by_id(store, sent).await.expect("read").is_some());
-    assert!(SendSync::send_row(store, send).await.expect("read").is_some());
+    assert!(
+        SendSync::send_row(store, send)
+            .await
+            .expect("read")
+            .is_some()
+    );
     assert_eq!(UserRepo::by_id(store, bare).await, Ok(None));
 }
 

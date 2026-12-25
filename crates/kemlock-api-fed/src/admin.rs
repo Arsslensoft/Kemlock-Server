@@ -127,6 +127,8 @@ pub struct ApiError {
     detail: Option<String>,
     /// The `WWW-Authenticate` header of the answer, when it has one.
     challenge: Option<&'static str>,
+    /// Members of the problem beyond the usual ones.
+    more: Vec<(&'static str, serde_json::Value)>,
 }
 
 impl ApiError {
@@ -142,6 +144,7 @@ impl ApiError {
             title,
             detail,
             challenge: None,
+            more: Vec::new(),
         }
     }
 
@@ -165,6 +168,11 @@ impl ApiError {
                 "detail".to_owned(),
                 serde_json::Value::String(detail.clone()),
             );
+        }
+        if let Some(map) = body.as_object_mut() {
+            for (name, value) in &self.more {
+                map.insert((*name).to_owned(), value.clone());
+            }
         }
         body
     }
@@ -236,6 +244,26 @@ impl From<FedError> for ApiError {
                         .to_owned(),
                 ),
             ),
+            FedError::WouldLose {
+                vaults,
+                unreachable,
+            } => {
+                let mut problem = ApiError::new(
+                    StatusCode::CONFLICT,
+                    "unpair-would-lose-changes",
+                    "Unpairing would lose changes",
+                    Some(
+                        "the other server may hold what has not arrived here: unpair with `anyway=true` to do it all the same"
+                            .to_owned(),
+                    ),
+                );
+                let vaults: Vec<String> = vaults.iter().map(ToString::to_string).collect();
+                problem.more = vec![
+                    ("vaults", vaults.into()),
+                    ("unreachable", unreachable.into()),
+                ];
+                problem
+            }
             FedError::KeyMismatch { .. } => ApiError::new(
                 StatusCode::CONFLICT,
                 "key-mismatch",
@@ -1262,10 +1290,19 @@ where
     }
 }
 
+/// `?anyway=true` on an unpairing: the admin accepts that what only the other server holds is
+/// lost.
+#[derive(Debug, Default, serde::Deserialize)]
+struct Unpair {
+    #[serde(default)]
+    anyway: bool,
+}
+
 async fn unpair_peer<S, C>(
     State(state): State<AdminState<S, C>>,
     Admin(actor): Admin,
     Path(id): Path<String>,
+    Query(asked): Query<Unpair>,
 ) -> Result<Json<UnpairDto>, ApiError>
 where
     S: FedStore + Leases + 'static,
@@ -1277,7 +1314,10 @@ where
         .audit(&actor, "federation.admin.peer_unpair", peer_target(&id))
         .await;
     Ok(Json(unpair_dto(
-        state.federation.unpair(parse_server(&id)?).await?,
+        state
+            .federation
+            .unpair(parse_server(&id)?, asked.anyway)
+            .await?,
     )))
 }
 

@@ -19,7 +19,9 @@ use crate::health::{HealthStatus, PeerHealth};
 use crate::home::{self, MAX_REPLICAS, Policy, PromotionRecord, VaultFederation};
 use crate::hub::Pairings;
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
-use crate::job::{Connector, LEASE_SECS, PeerRunner, PeerStatus, RunOutcome, lease_name};
+use crate::job::{
+    Connector, LEASE_SECS, PeerRunner, PeerStatus, RunOutcome, VISIT_DEADLINE, lease_name,
+};
 use crate::keyrecs::{
     HeldRotationView, IdentityRotator, PendingAddresses, revocation_record, rotation_record,
 };
@@ -34,6 +36,7 @@ use kemlock_app::federation_view::BoxFut;
 use kemlock_domain::{Owner, ServerId};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 /// Who holds the lease while the console compares hash trees by hand.
 const CONSOLE_HOLDER: &str = "admin-console";
@@ -498,15 +501,19 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
         Ok(())
     }
 
-    /// Unpairs a peer: stops copying at once, asks it to delete what it holds of our vaults, and
-    /// forgets it. The ask is a signed notice over a session and is best effort: a peer that is
-    /// down, or that doesn't answer, is unpaired all the same. A peer run by someone else can't be
-    /// forced to delete, which [`UnpairReport::notice`] says.
+    /// Unpairs a peer: stops copying, asks it to delete what it holds of our vaults, and forgets
+    /// it. The ask is a signed notice over a session. A peer run by someone else can't be forced
+    /// to delete, which [`UnpairReport::notice`] says.
+    ///
+    /// The peer may hold the only copy of something: what people saved there while the two
+    /// couldn't reach each other. So a paired peer's copies are taken back first, and when that
+    /// can't be done for a vault (or the peer doesn't answer) nothing happens: the error names
+    /// the vaults. `anyway` unpairs all the same, and takes back what it can.
     ///
     /// Our vaults that had the peer as a replica lose it from their replica order (a vault with no
     /// replica left is Local again). A vault the peer is the home of stays: its admin can promote
     /// this server.
-    pub async fn unpair(&self, peer: ServerId) -> Result<UnpairReport> {
+    pub async fn unpair(&self, peer: ServerId, anyway: bool) -> Result<UnpairReport> {
         let stored = self
             .replica
             .store()
@@ -520,22 +527,54 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
             notice: CANT_FORCE,
         };
         if stored.state == PeerState::Paired {
-            match self.ask_to_forget(&stored).await {
+            let held = self.replica.held_by(peer).await?;
+            match self.ask_to_forget(&stored, &held, anyway).await {
                 Ok(peer_report) => {
                     report.asked = true;
                     report.peer_report = Some(peer_report);
+                }
+                Err(e @ FedError::WouldLose { .. }) => return Err(e),
+                Err(e) if !anyway && !held.is_empty() => {
+                    tracing::info!(%peer, error = %e, "not unpaired: the peer couldn't be reached");
+                    return Err(FedError::WouldLose {
+                        vaults: held,
+                        unreachable: true,
+                    });
                 }
                 Err(e) => report.detail = Some(e.to_string()),
             }
         }
         self.remove_peer(peer).await?;
+        self.replica.drop_partials(Some(peer)).await;
         Ok(report)
     }
 
-    async fn ask_to_forget(&self, peer: &Peer) -> Result<PeerReport> {
+    /// Takes `held` back from `peer`, then asks it to delete what it holds because of us.
+    async fn ask_to_forget(&self, peer: &Peer, held: &[Owner], anyway: bool) -> Result<PeerReport> {
         let connector = self.runner.connector();
         let mut channel = connector.connect(peer).await?;
-        let asked = self.replica.ask_to_forget(&mut channel, peer.id).await;
+        // An admin is waiting for the answer. A file that doesn't fit goes on from here at the
+        // next try.
+        let until = Instant::now() + VISIT_DEADLINE / 4;
+        let taking = self
+            .replica
+            .take_back_all(&mut channel, peer.id, held, until);
+        let left = match tokio::time::timeout(VISIT_DEADLINE / 2, taking).await {
+            Ok(left) => left,
+            // A session cut off in the middle of a call can't carry the notice: a new one does.
+            Err(_) => {
+                channel = connector.connect(peer).await?;
+                held.to_vec()
+            }
+        };
+        let asked = if !anyway && !left.is_empty() {
+            Err(FedError::WouldLose {
+                vaults: left,
+                unreachable: false,
+            })
+        } else {
+            self.replica.ask_to_forget(&mut channel, peer.id).await
+        };
         if let Err(e) = connector.close(channel).await {
             tracing::debug!(error = %e, "a session did not close cleanly after an unpairing");
         }

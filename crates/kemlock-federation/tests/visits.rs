@@ -388,12 +388,11 @@ async fn a_copy_being_removed_waits_until_the_shared_vaults_have_their_items() {
     ));
     home.pin_peer(&b.descriptor, NOW).await.expect("pin");
     other.pin_peer(&a.descriptor, NOW).await.expect("pin");
-    let (kept, dropped) = (
-        Owner::User(UserId::random()),
-        Owner::User(UserId::random()),
-    );
+    let (kept, dropped) = (Owner::User(UserId::random()), Owner::User(UserId::random()));
     for vault in [kept, dropped] {
-        home.federate(vault, vec![b.server]).await.expect("federate");
+        home.federate(vault, vec![b.server])
+            .await
+            .expect("federate");
         other
             .accept_vault(vault, a.server, vec![b.server])
             .await
@@ -431,4 +430,3 @@ async fn a_copy_being_removed_waits_until_the_shared_vaults_have_their_items() {
         "the shared vault was not synced first"
     );
 }
-

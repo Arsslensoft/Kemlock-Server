@@ -294,9 +294,7 @@ impl<S: FedStore> Replica<S> {
         }
     }
 
-    pub(crate) fn partials(
-        &self,
-    ) -> MutexGuard<'_, HashMap<(ServerId, Owner, BlobId), Partial>> {
+    pub(crate) fn partials(&self) -> MutexGuard<'_, HashMap<(ServerId, Owner, BlobId), Partial>> {
         self.partials.lock().unwrap_or_else(PoisonError::into_inner)
     }
 

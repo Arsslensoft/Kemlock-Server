@@ -25,10 +25,12 @@ use kemlock_app::federation_view::BoxFut;
 use kemlock_app::policies::PolicyRepo;
 use kemlock_app::ports::{DeviceRepo, Event, EventLog, ItemStore, UserRepo};
 use kemlock_app::privacy::AccountEraser;
+use kemlock_app::sends::SendRepo;
 use kemlock_app::spaces::{SpaceChanges, SpaceFacts, SpaceRepo};
 use kemlock_app::sso::MembershipFacts;
 use kemlock_crypto::sig1;
 use kemlock_domain::policies::SpacePolicies;
+use kemlock_domain::sends::{SendId, SendKind, SendRecord};
 use kemlock_domain::spaces::{
     Collection, CollectionGrant, CollectionId, CollectionPermission, CustomPermissions, Grantee,
     KeyCopy, Member, MemberState, Space, SpaceRole,
@@ -2286,6 +2288,75 @@ async fn event_logs_flow_only_when_both_switches_are_on() {
 // ---- unpairing: the peer is asked to delete what it holds ----
 
 #[tokio::test]
+async fn unpairing_first_takes_back_what_only_the_other_server_holds() {
+    let fabric = Arc::new(Fabric::default());
+    let a = Node::new("takeback-a", &fabric).await;
+    let b = Node::new("takeback-b", &fabric).await;
+    pair(&a, &b).await;
+
+    let member = new_user("kim@example.org");
+    UserRepo::insert(a.store(), &member)
+        .await
+        .expect("an account");
+    let owner = Owner::User(member.id);
+    a.facade
+        .set_policy(owner, Policy::Federated, vec![b.id])
+        .await
+        .expect("the home federates the vault");
+    a.visit(&b).await;
+    b.facade.accept_offer(owner).await.expect("accepts");
+    a.visit(&b).await;
+    b.visit(&a).await;
+
+    // Saved and sent at B, which A has not heard of.
+    let saved = ItemId::random();
+    ItemStore::put(b.store(), draft(saved, owner, None, 1, 2_000))
+        .await
+        .expect("an item");
+    let made = time::OffsetDateTime::now_utc();
+    let send = SendRecord {
+        id: SendId::random(),
+        owner: member.id,
+        kind: SendKind::Text,
+        meta: vec![1; 40],
+        sealed_key: vec![2; 64],
+        payload: vec![3; 60],
+        file: None,
+        password: None,
+        max_access: None,
+        access_count: 0,
+        hide_email: false,
+        disabled: false,
+        expires_at: None,
+        deletion_at: made + time::Duration::days(7),
+        created_at: made,
+        revised_at: made,
+    };
+    SendRepo::add_send(b.store(), &send).await.expect("a Send");
+
+    // The item comes back. The Send can't, so nothing is deleted or unpaired.
+    let held_back = a.facade.unpair(b.id, false).await;
+    assert!(
+        matches!(
+            &held_back,
+            Err(FedError::WouldLose { vaults, unreachable: false }) if *vaults == [owner]
+        ),
+        "{held_back:?}"
+    );
+    assert_eq!(a.items(owner).await.len(), 1);
+    assert_eq!(b.items(owner).await.len(), 1);
+    assert_eq!(a.facade.peers().await.expect("peers").len(), 1);
+
+    SendRepo::remove_send(b.store(), send.id)
+        .await
+        .expect("removed");
+    let report = a.facade.unpair(b.id, false).await.expect("unpaired");
+    assert!(report.asked, "{:?}", report.detail);
+    assert_eq!(a.items(owner).await.len(), 1);
+    assert!(b.items(owner).await.is_empty());
+}
+
+#[tokio::test]
 async fn unpairing_asks_the_peer_to_delete_and_a_peer_that_is_down_keeps_what_it_has() {
     let fabric = Arc::new(Fabric::default());
     let a = Node::new("unpair-a", &fabric).await;
@@ -2326,9 +2397,19 @@ async fn unpairing_asks_the_peer_to_delete_and_a_peer_that_is_down_keeps_what_it
         );
     }
 
-    // C is down: it can't be asked, and keeps what it has. The unpairing happens all the same.
+    // C is down: nothing can be brought back from it first, so it takes a second ask. It can't
+    // be asked to delete either, and keeps what it has.
     fabric.set_down(c.id, true);
-    let report = a.facade.unpair(c.id).await.expect("unpaired");
+    let held_back = a.facade.unpair(c.id, false).await;
+    assert!(
+        matches!(
+            &held_back,
+            Err(FedError::WouldLose { vaults, unreachable: true }) if *vaults == [owner]
+        ),
+        "{held_back:?}"
+    );
+    assert_eq!(a.facade.peers().await.expect("peers").len(), 2);
+    let report = a.facade.unpair(c.id, true).await.expect("unpaired");
     assert!(!report.asked);
     assert!(report.detail.is_some());
     assert!(
@@ -2343,7 +2424,7 @@ async fn unpairing_asks_the_peer_to_delete_and_a_peer_that_is_down_keeps_what_it
     assert_eq!(vault.replicas, vec![b.id], "C is out of the replica order");
 
     // B is asked, and deletes what it holds of A's vault and the people in it.
-    let report = a.facade.unpair(b.id).await.expect("unpaired");
+    let report = a.facade.unpair(b.id, false).await.expect("unpaired");
     assert!(report.asked, "{:?}", report.detail);
     let said = report.peer_report.expect("what B says it deleted");
     assert_eq!((said.vaults, said.items, said.accounts), (1, 2, 1));

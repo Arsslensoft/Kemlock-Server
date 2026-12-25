@@ -27,10 +27,12 @@
 
 use crate::error::{FedError, Result};
 use crate::extra::{PendingErasure, VaultErased, Withdrawal};
+use crate::home::Policy;
 use crate::message::{MAX_PAGES_PER_VISIT, OfferState, Request, Response};
 use crate::notes::Kept;
 use crate::ports::PeerState;
 use crate::replicate::{Channel, FedStore, NOT_IN_SET, Replica};
+use crate::sendsync::MAX_SEND_ENTRIES;
 use kemlock_domain::{Owner, ServerId};
 
 use crate::blobs::MAX_FETCH;
@@ -268,9 +270,7 @@ impl<S: FedStore> Replica<S> {
             // It serves no copy of it (an offer never accepted, or a copy already gone), or it
             // no longer counts this server among the vault's servers. Either way it is asked,
             // and it decides: it deletes only for the server it holds as the home.
-            Err(FedError::Remote(detail))
-                if detail == "unknown vault" || detail == NOT_IN_SET =>
-            {
+            Err(FedError::Remote(detail)) if detail == "unknown vault" || detail == NOT_IN_SET => {
                 return Ok(Taken::All);
             }
             Err(e) => return Err(e),
@@ -296,6 +296,95 @@ impl<S: FedStore> Replica<S> {
         } else {
             Taken::All
         })
+    }
+
+    /// The vaults homed here that `peer` may hold a copy of: those shared with it, and those
+    /// it is still to be asked to remove.
+    pub(crate) async fn held_by(&self, peer: ServerId) -> Result<Vec<Owner>> {
+        let me = self.server_id();
+        let mut held: Vec<Owner> = self
+            .store
+            .list_vaults()
+            .await?
+            .into_iter()
+            .filter(|v| v.home == me && v.policy == Policy::Federated && v.holds(peer))
+            .map(|v| v.owner)
+            .collect();
+        for PendingErasure { vault, .. } in self.store.pending_erasures(peer).await? {
+            if matches!(self.owed(peer, vault).await?, Owed::Withdraw { .. }) {
+                held.push(vault);
+            }
+        }
+        Ok(held)
+    }
+
+    /// Takes each of `vaults` back from `peer` before it is asked to delete all it holds of
+    /// them, fetching files until `until`. Returns those of which something is only there.
+    pub(crate) async fn take_back_all<C: Channel>(
+        &self,
+        channel: &mut C,
+        peer: ServerId,
+        vaults: &[Owner],
+        until: Instant,
+    ) -> Vec<Owner> {
+        let mut left = Vec::new();
+        for &vault in vaults {
+            let taken = match self.take_back(channel, peer, vault, until).await {
+                Ok(Taken::All) => self.has_its_own_sends(channel, vault).await,
+                other => other.map(|_| true),
+            };
+            match taken {
+                Ok(false) => {}
+                Ok(true) => left.push(vault),
+                Err(e) => {
+                    tracing::warn!(%peer, ?vault, error = %e, "couldn't take a vault back before unpairing");
+                    left.push(vault);
+                }
+            }
+        }
+        left
+    }
+
+    /// Whether the server at the other end of `channel` lists a Send of `vault` that this one
+    /// doesn't hold. It leaves out what it copied from here, so such a Send was made there.
+    async fn has_its_own_sends<C: Channel>(&self, channel: &mut C, vault: Owner) -> Result<bool> {
+        if !matches!(vault, Owner::User(_)) {
+            return Ok(false);
+        }
+        let mut after = [0u8; 16];
+        for _ in 0..MAX_PAGES_PER_VISIT {
+            let request = Request::Sends {
+                vault,
+                after,
+                limit: MAX_SEND_ENTRIES,
+            };
+            let (entries, more) = match channel.call(&request).await? {
+                Response::Sends {
+                    vault: listed,
+                    entries,
+                    more,
+                } if listed == vault => (entries, more),
+                // It holds no copy of the vault.
+                Response::Error { detail, .. }
+                    if detail == "unknown vault" || detail == NOT_IN_SET =>
+                {
+                    return Ok(false);
+                }
+                Response::Error { detail, .. } => return Err(FedError::Remote(detail)),
+                _ => return Err(FedError::Malformed("an unexpected response to a Send list")),
+            };
+            for entry in &entries {
+                if self.store.send_row(entry.id).await?.is_none() {
+                    return Ok(true);
+                }
+            }
+            match entries.last() {
+                Some(last) if more && *last.id.as_bytes() > after => after = *last.id.as_bytes(),
+                _ => return Ok(false),
+            }
+        }
+        // More than can be listed: not known to be all here.
+        Ok(true)
     }
 
     /// Tells `peer`, over `channel`, about each vault this server erased that the peer holds a
@@ -1104,10 +1193,21 @@ mod tests {
             remote: &b,
             caller: a_id,
         };
-        assert_eq!(a.forward_erasures(&mut channel, b_id).await.expect("a visit"), 2);
+        assert_eq!(
+            a.forward_erasures(&mut channel, b_id)
+                .await
+                .expect("a visit"),
+            2
+        );
 
         for (vault, item) in saved {
-            assert!(!a.store.export_items(vault, &[item]).await.expect("read").is_empty());
+            assert!(
+                !a.store
+                    .export_items(vault, &[item])
+                    .await
+                    .expect("read")
+                    .is_empty()
+            );
             assert!(b.store.get_vault(vault).await.expect("get").is_none());
         }
     }
@@ -1152,7 +1252,12 @@ mod tests {
             .await
             .expect("a visit");
 
-        assert!(!channel.asked.iter().any(|r| matches!(r, Request::Offer { .. })));
+        assert!(
+            !channel
+                .asked
+                .iter()
+                .any(|r| matches!(r, Request::Offer { .. }))
+        );
         assert!(b.store.get_vault(vault).await.expect("get").is_some());
         assert_eq!(a.kept_by(b_id, vault), None);
     }
@@ -1285,7 +1390,10 @@ mod tests {
 
         assert_eq!(line.pieces, [0, chunk, 2 * chunk]);
         assert_eq!(visits, [(0, false), (0, false), (1, true)]);
-        assert_eq!(on_a.0.lock().expect("disk").get(&attached.blob), Some(&data));
+        assert_eq!(
+            on_a.0.lock().expect("disk").get(&attached.blob),
+            Some(&data)
+        );
         assert!(b.store.get_vault(vault).await.expect("get").is_none());
     }
 }

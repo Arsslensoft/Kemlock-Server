@@ -60,6 +60,14 @@ merged changes by their commit titles. This file keeps the summary that people r
   one. Send links that were copied to a server stop opening there when it stops receiving the vault.
 - After a restore from a backup, the server drops the requests to delete copies that the backup still
   had waiting. Stop copying a vault again if that is still wanted. Erasures of deleted accounts stay.
+- **Unpair no longer deletes what only the other server holds.** It first brings back what people
+  saved there. When something can't be brought back, or the other server can't be reached, it names
+  the vaults and unpairs only if you choose "Unpair anyway".
+- **Accounts with things of their own stay when a space's copy goes.** A member who had saved items
+  or made Sends on the server that held the copy lost them, after unpairing or when the space stopped
+  being copied.
+- Removing large copies no longer holds up the sync of other vaults, and a large file goes on where
+  it stopped. A server added again while its copy was being brought back keeps it.
 
 ## [0.5.1] - 2026-12-25
 

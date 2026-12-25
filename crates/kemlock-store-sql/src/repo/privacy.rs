@@ -1182,9 +1182,7 @@ pub(crate) async fn withdraw_replica_vault(
                     delete_owner_data(txn, owner_type, owner_id, me, &mut rows).await?;
                     drop_copied_sends(txn, owner_id, None, &mut rows).await?;
                     // The home of one of those spaces speaks for the copy now, as on unpairing.
-                    if copy
-                        && let Some(next) = other_home(txn, UserId(owner_id), home, me).await?
-                    {
+                    if copy && let Some(next) = other_home(txn, UserId(owner_id), home, me).await? {
                         move_copy(txn, UserId(owner_id), next).await?;
                     }
                 }
