@@ -26,7 +26,8 @@
 /* A fingerprint's groups with their numbers, for a new device that asks for some by number. */
 .fp-groups {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+  /* Six in a row at most, so the twelve fill their rows. */
+  grid-template-columns: repeat(auto-fill, minmax(max(5.5rem, (100% - 80px) / 6), 1fr));
   gap: 10px 16px;
   list-style: none;
   padding: 0;
