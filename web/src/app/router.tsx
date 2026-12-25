@@ -34,6 +34,12 @@ const optionalString = z
 interface NextSearch {
   next?: string;
 }
+declare module '@tanstack/react-router' {
+  interface HistoryState {
+    /** The account was just deleted here, and the sign-in page says so. Not in the address: a link could say it too. */
+    deleted?: boolean;
+  }
+}
 interface SignInSearch extends NextSearch {
   ended?: boolean;
 }

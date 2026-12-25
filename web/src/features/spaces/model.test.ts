@@ -50,6 +50,8 @@ import {
   memberLabel,
   LIST_RECHECK_MS,
   loadSpaceList,
+  isOnlyOwner,
+  leaveSpace,
   offboardMember,
   pinMember,
   reachedBy,
@@ -598,6 +600,17 @@ describe('changing a space that has a chain', () => {
     expectOnlyRecords(api);
   });
 
+  it('invites someone who declined again, taking their old invitation out first', async () => {
+    const { spaceDeps, crypto, loaded } = chainedDeps();
+    const declined = loaded.members.map((m) => (m.user === THEO ? { ...m, state: 'revoked' as const } : m));
+    const input = { email: 'theo@example.co', role: 'member' as const, custom: [], grants: [] };
+    await inviteMember(spaceDeps, SPACE, input, { ...loaded, members: declined });
+    expect(crypto.changes).toEqual([
+      { action: 'remove', member: THEO },
+      { action: 'invite', member: THEO, role: 'member', custom: [], grants: [] },
+    ]);
+  });
+
   it('confirms with the fingerprint the person compared, as a record', async () => {
     const { spaceDeps, api, crypto, loaded } = chainedDeps();
     const theo = members().find((m) => m.user === THEO);
@@ -708,6 +721,35 @@ describe('changing a space that has a chain', () => {
     const removed = await offboardMember(spaceDeps, loaded, LEE, 'remove', [inInfra, inInfra, ...elsewhere]);
     expect(removed.exposed).toEqual([{ collection: INFRA, liveItems: 2 }]);
     expect(crypto.changes.map((c) => c.action)).toEqual(['remove', 'remove']);
+  });
+
+  it('leaves as one record of its own removal, and reads nothing of the space after it', async () => {
+    const { spaceDeps, api, crypto, loaded } = chainedDeps();
+    await leaveSpace(spaceDeps, loaded);
+    expect(crypto.changes).toEqual([{ action: 'remove', member: ME }]);
+    expect(api.appendChain).toHaveBeenCalledOnce();
+    // The server no longer answers for the space: a read would make a leave that worked look failed.
+    expect(crypto.calls.filter((c) => c.startsWith('verifySpaceChain'))).toHaveLength(0);
+    expect(api.remove).not.toHaveBeenCalled();
+  });
+
+  it('declines an invitation without a record: nobody in the space has this account’s key yet', async () => {
+    const { spaceDeps, api, crypto, loaded } = chainedDeps();
+    const { view } = loaded;
+    await leaveSpace(spaceDeps, { ...loaded, view: { ...view, me: { ...view.me, state: 'invited' } } });
+    expect(api.remove).toHaveBeenCalledExactlyOnceWith(SPACE, ME);
+    expect(crypto.changes).toEqual([]);
+  });
+
+  it('knows the only owner of a space', () => {
+    const base = detail();
+    const mine = { ...base.view, me: { ...base.view.me, role: 'owner' as const } };
+    const others = (over: Partial<(typeof base.members)[number]>) =>
+      base.members.map((m) => (m.user === ME ? m : { ...m, role: 'member' as const, ...(m.user === LEE ? over : {}) }));
+    expect(isOnlyOwner({ view: mine, members: others({}) })).toBe(true);
+    expect(isOnlyOwner({ view: mine, members: others({ role: 'owner', state: 'accepted' }) })).toBe(true);
+    expect(isOnlyOwner({ view: mine, members: others({ role: 'owner', state: 'confirmed' }) })).toBe(false);
+    expect(isOnlyOwner({ view: { ...mine, me: { ...mine.me, role: 'admin' } }, members: others({}) })).toBe(false);
   });
 
   it('shows the reason when the chain’s rules refuse the change, and appends nothing', async () => {

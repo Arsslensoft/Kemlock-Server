@@ -11,29 +11,40 @@ mod chain_kit;
 
 use chain_kit::{Chain, Person, Step};
 use common::{draft, memory, put, tombstone};
-use kemlock_app::SyncDelta;
-use kemlock_app::SyncOutcome;
-use kemlock_app::ports::{ItemStore, StoreError};
+use kemlock_app::ports::{Clock, ItemStore, StoreError};
 use kemlock_app::spaces::chain_project::{Batch, project};
 use kemlock_app::spaces::{
     AppendOutcome, COLLECTION_HOLDS_ITEMS, ChainAppend, ChainHead, ExternalChangeMode,
-    ExternalSource, PendingChange, PendingExternal, SpaceChainRepo, SpaceChanges, SpaceRepo,
-    StoredName, StoredRecord, StoredSeal,
+    ExternalSource, Offboard, PendingChange, PendingExternal, SpaceChainRepo, SpaceChanges,
+    SpaceRepo, StoredName, StoredRecord, StoredSeal,
 };
 use kemlock_app::sso::{GroupRule, SpaceRole as ProviderRole, SsoSettings, SsoSettingsRepo};
+use kemlock_app::{Actor, SyncDelta, SyncOutcome};
 use kemlock_crypto::space_chain::{self as sc, KeyRef, NameTarget};
 use kemlock_domain::spaces::{
     CollectionId, CollectionPermission, CustomPermissions, Grantee, Member, MemberState, Space,
     SpaceError, SpaceRole,
 };
-use kemlock_domain::{ItemDraft, ItemId, Owner, SpaceId, SyncCursor, UserId, VersionVector};
+use kemlock_domain::{
+    DeviceId, ItemDraft, ItemId, Owner, SpaceId, SyncCursor, UserId, VersionVector,
+};
 use kemlock_store_sql::SqlStore;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use time::OffsetDateTime;
 use time::macros::datetime;
 use uuid::Uuid;
 
 const NOW: OffsetDateTime = datetime!(2026-06-01 12:00:00 UTC);
+
+#[derive(Clone, Copy)]
+struct FixedClock;
+
+impl Clock for FixedClock {
+    fn now(&self) -> OffsetDateTime {
+        NOW
+    }
+}
 
 fn record(seq: u64, fill: u8, by: UserId) -> StoredRecord {
     StoredRecord {
@@ -690,6 +701,7 @@ impl Real {
         let mut records = Vec::new();
         let mut seals = Vec::new();
         let mut names = Vec::new();
+        let mut invited = BTreeSet::new();
         for step in steps {
             let applied = self
                 .state
@@ -697,6 +709,9 @@ impl Real {
                 .expect("a record that verifies");
             let parsed = sc::Record::parse(&step.record.entry).expect("a record");
             let seq = parsed.seq;
+            if let sc::Body::Invite { member, .. } = &parsed.body {
+                invited.insert(*member);
+            }
             records.push(StoredRecord {
                 seq,
                 link: applied.link,
@@ -753,6 +768,7 @@ impl Real {
             Batch {
                 seals: &seals,
                 names: &names,
+                invited: &invited,
             },
             NOW,
         );
@@ -814,6 +830,59 @@ async fn held_after_a_replacement(
     real.store(store, &[rotate]).await;
     store.hold_items(space, &[held.id]).await.expect("held");
     (space, sam, id, held, after)
+}
+
+#[tokio::test]
+async fn an_invitation_to_a_chained_space_is_declined_by_the_invitee_alone() {
+    let store = memory().await;
+    let space = SpaceId(Uuid::new_v4());
+    let (sam, ana) = (UserId(Uuid::new_v4()), UserId(Uuid::new_v4()));
+    let sam_keys = Person::new(*sam.0.as_bytes(), 1);
+    let ana_keys = Person::new(*ana.0.as_bytes(), 2);
+    let mut real = Real::new(space);
+    let steps = [
+        real.chain.create(&sam_keys, *Uuid::new_v4().as_bytes()),
+        real.chain.invite(&sam_keys, ana_keys.id, sc::Role::Member),
+    ];
+    real.store(&store, &steps).await;
+    let out = |by: UserId, who: UserId| {
+        let offboard = Offboard {
+            spaces: store.clone(),
+            events: store.clone(),
+            clock: FixedClock,
+        };
+        let actor = Actor {
+            user: by,
+            device: DeviceId::random(),
+            admin: false,
+        };
+        async move { offboard.remove(&actor, space, who).await }
+    };
+    let state = async || {
+        let loaded = SpaceRepo::load(&store, space).await.expect("loads");
+        let loaded = loaded.expect("the space exists");
+        loaded.member(ana).map(|m| m.state)
+    };
+
+    // Taking someone else out, or leaving once confirmed, takes a record.
+    assert!(out(sam, ana).await.is_err());
+    assert!(out(sam, sam).await.is_err());
+    assert_eq!(state().await, Some(MemberState::Invited));
+
+    out(ana, ana).await.expect("declined");
+    assert_eq!(state().await, Some(MemberState::Revoked));
+
+    // Records for others leave the answer; a new invitation asks again.
+    let lee = Person::new(*Uuid::new_v4().as_bytes(), 3);
+    let step = real.chain.invite(&sam_keys, lee.id, sc::Role::Member);
+    real.store(&store, &[step]).await;
+    assert_eq!(state().await, Some(MemberState::Revoked));
+    let steps = [
+        real.chain.remove(&sam_keys, ana_keys.id, Vec::new()),
+        real.chain.invite(&sam_keys, ana_keys.id, sc::Role::Member),
+    ];
+    real.store(&store, &steps).await;
+    assert_eq!(state().await, Some(MemberState::Invited));
 }
 
 #[tokio::test]

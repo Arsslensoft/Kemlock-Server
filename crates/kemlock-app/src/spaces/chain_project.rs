@@ -125,6 +125,8 @@ pub fn policies_of(policies: &sc::Policies) -> SpacePolicies {
 pub struct Batch<'a> {
     pub seals: &'a [StoredSeal],
     pub names: &'a [StoredName],
+    /// The accounts its `invite` records invite.
+    pub invited: &'a BTreeSet<sc::Id>,
 }
 
 impl Batch<'_> {
@@ -201,15 +203,21 @@ pub fn project(
             }
             continue;
         }
-        let old = old_members.get(&user).copied();
-        // The invitee's own step, "accepted", is the server's and isn't in the chain: a member the
-        // chain holds as confirmed but whose row is still `invited` hasn't consented, so they
-        // stay invited. No policy binds them and no key is sealed to them until they accept.
-        let consented = old.is_none_or(|o| o.state != MemberState::Invited);
+        // An invitation starts with nothing: what the account answered to an earlier one is over.
+        let old = old_members
+            .get(&user)
+            .copied()
+            .filter(|_| !batch.invited.contains(id));
+        // The invitee's own steps, "accepted" and "declined", are the server's and aren't in the
+        // chain: a member the chain holds as confirmed but whose row is still `invited`, or was
+        // declined, hasn't consented, so they stay that. No policy binds them and no key is sealed
+        // to them until they accept.
+        let consented =
+            old.is_none_or(|o| !matches!(o.state, MemberState::Invited | MemberState::Revoked));
         let confirmed = member.status == sc::Status::Confirmed && consented;
         let state = match (confirmed, old.map(|o| o.state)) {
             (true, _) => MemberState::Confirmed,
-            (false, Some(MemberState::Accepted)) => MemberState::Accepted,
+            (false, Some(o @ (MemberState::Accepted | MemberState::Revoked))) => o,
             (false, _) => MemberState::Invited,
         };
         let new_box = if confirmed {
@@ -254,10 +262,10 @@ pub fn project(
             state,
             invited_by: user_of(&member.invited_by),
             invited_at: old.map_or(now, |o| o.invited_at),
-            accepted_at: if state == MemberState::Invited {
-                None
-            } else {
-                old.and_then(|o| o.accepted_at).or(Some(now))
+            accepted_at: match state {
+                MemberState::Invited => None,
+                MemberState::Revoked => old.and_then(|o| o.accepted_at),
+                _ => old.and_then(|o| o.accepted_at).or(Some(now)),
             },
             sealed_space_key,
             sealed_by,
@@ -491,6 +499,7 @@ mod tests {
         let batch = Batch {
             seals: &[],
             names: &[],
+            invited: &BTreeSet::new(),
         };
         let changes = project(space, None, &[], &state, batch, now);
         assert!(changes.members.is_empty() && changes.collections.is_empty());

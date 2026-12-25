@@ -6,6 +6,7 @@ use crate::ports::{Event, StoreError};
 use kemlock_domain::privacy::{Retention, SignInEntry, SignInOutcome, StoredEvent};
 use kemlock_domain::spaces::Member;
 use kemlock_domain::{BlobId, Device, DeviceId, Item, SpaceId, User, UserId};
+use std::collections::BTreeSet;
 use std::future::{Future, ready};
 use std::net::IpAddr;
 use time::OffsetDateTime;
@@ -125,6 +126,8 @@ pub struct ErasedRows {
     pub blobs: Vec<BlobId>,
     /// This server held the account's own vault, as its home or as a replica.
     pub vault_held: bool,
+    /// Who is still in a space the account was in: their open apps show it there until they are told.
+    pub fellows: BTreeSet<UserId>,
 }
 
 pub trait AccountEraser: Send + Sync {

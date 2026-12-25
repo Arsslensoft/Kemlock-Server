@@ -628,7 +628,7 @@ fn signers(chain: &[SignedRecord], me: &Id) -> (BTreeMap<Id, u64>, Option<u64>) 
 }
 
 /// What the person does: compare with the inviter or confirmer, nothing when the chain is this
-/// account's own, or pick a confirmed Owner who signed a record since this account was admitted.
+/// account's own or holds a record it signed since it was confirmed, or pick a confirmed Owner who signed a record since this account was admitted.
 fn contact_of(
     state: &State,
     me: &Id,
@@ -640,6 +640,14 @@ fn contact_of(
         .confirmed(me)
         .and_then(|m| m.bundle.as_ref())
         .is_some_and(|b| b.to_bytes() == own_bundle);
+    // This account's own key signed a record after the one that confirmed it, on a chain it had
+    // checked then: nobody else can make such a chain, whoever is still in the space.
+    let own_signed = own_listed
+        && state
+            .confirmed(me)
+            .and_then(|m| m.confirmation.as_ref())
+            .zip(last_signed.get(me))
+            .is_some_and(|(confirmed, signed)| *signed > confirmed.seq);
     let pick = || {
         let admitted = state.members.get(me).map_or(0, |m| match m.status {
             Status::Invited => invited_seq.unwrap_or(0),
@@ -670,12 +678,14 @@ fn contact_of(
     match anchor_person(state, me) {
         // The chain's own key for this account must be the one this browser holds, or the chain
         // vouches for nothing: a server can put its own bundle under any account id.
-        FirstContact::SelfVouched if own_listed => ContactOut {
-            kind: "self",
-            person: None,
-            fingerprint: None,
-            owners: Vec::new(),
-        },
+        contact if own_signed || (own_listed && contact == FirstContact::SelfVouched) => {
+            ContactOut {
+                kind: "self",
+                person: None,
+                fingerprint: None,
+                owners: Vec::new(),
+            }
+        }
         FirstContact::SelfVouched | FirstContact::PickOwner => pick(),
         FirstContact::Compare(person) => ContactOut {
             kind: "compare",

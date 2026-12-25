@@ -528,8 +528,9 @@ export function overlayChain(
     const state: MemberDto['state'] =
       chained.status === 'confirmed'
         ? 'confirmed'
-        : server.state === 'accepted'
-          ? 'accepted'
+        : // What an invited account answered is the server's to say: it has no key in the chain yet.
+          server.state === 'accepted' || server.state === 'revoked'
+          ? server.state
           : 'invited';
     // A confirmed member's keys are the chain's. When the server lists keys of a newer version
     // (the member replaced them since), those are shown instead, and the member is to be confirmed

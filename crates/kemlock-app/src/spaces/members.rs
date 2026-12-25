@@ -8,7 +8,7 @@
 use super::authority;
 use super::error::SpacesError;
 use super::ports::{SpaceChanges, SpaceRepo};
-use super::support::{load_open, record};
+use super::support::{load_open, load_state, record};
 use crate::authenticate::Actor;
 use crate::policies::{check_join, refusal_in_spaces};
 use crate::ports::{Clock, EventLog, TwoFactorRepo};
@@ -186,6 +186,9 @@ impl<R: SpaceRepo, V: EventLog + TwoFactorRepo, C: Clock> Offboard<R, V, C> {
         space: SpaceId,
         target: UserId,
     ) -> Result<Offboarded, SpacesError> {
+        if actor.user == target && self.declines(actor, space).await? {
+            return Ok(Offboarded::default());
+        }
         let state = load_open(&self.spaces, space).await?;
         let was_confirmed = state.authorize_remove(actor.user, target)?.is_confirmed();
         // Leaving, or declining an invitation, is the member's own right in any state, so the
@@ -241,6 +244,42 @@ impl<R: SpaceRepo, V: EventLog + TwoFactorRepo, C: Clock> Offboard<R, V, C> {
         )
         .await;
         Ok(outcome)
+    }
+
+    /// Declines the actor's invitation to a space with a chain. Such a space changes by signed
+    /// records, and an account that isn't confirmed has no key in it to sign one with, so this is
+    /// the server's own step, as accepting is ("Space chain", S2): the row stays,
+    /// [declined](Member::declined), until a member who may remove them records it, or invites them
+    /// again.
+    /// `false` when there is nothing to decline here: another kind of space, or a confirmed member,
+    /// who leaves with a record.
+    async fn declines(&self, actor: &Actor, space: SpaceId) -> Result<bool, SpacesError> {
+        if !self.spaces.is_chained(space).await? {
+            return Ok(false);
+        }
+        let state = load_state(&self.spaces, space).await?;
+        let mut member = state
+            .member(actor.user)
+            .filter(|m| m.state != MemberState::Revoked)
+            .cloned()
+            .ok_or(SpacesError::NotFound)?;
+        if member.is_confirmed() {
+            return Ok(false);
+        }
+        let was = std::mem::replace(&mut member.state, MemberState::Revoked);
+        self.spaces
+            .apply(SpaceChanges {
+                base: Some(Box::new(state.clone())),
+                members: vec![member],
+                // Not confirmed, removed or invited anew since this was read.
+                members_expected: vec![(actor.user, was)],
+                ..SpaceChanges::new(space)
+            })
+            .await?;
+        let target = format!("{space}/{}", actor.user);
+        let now = self.clock.now();
+        record(&self.events, actor, "space.member.decline", target, now).await;
+        Ok(true)
     }
 
     /// The changes that follow from `target` losing their keys: their copies go, the collections

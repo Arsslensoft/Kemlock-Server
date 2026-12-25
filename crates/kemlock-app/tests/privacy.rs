@@ -20,6 +20,7 @@ use kemlock_domain::{
     BlobId, Device, DeviceId, DeviceKind, Email, ItemId, KdfParams, Role, SpaceId, User, UserId,
 };
 use privacy_fakes::FakePrivacy;
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use time::macros::datetime;
@@ -254,15 +255,24 @@ async fn erasing_an_account_removes_its_rows_and_files() {
     let privacy = FakePrivacy::new(&world.store);
     let blob = canned_rows(&privacy);
 
+    let fellow = UserId::random();
+    privacy.lock().canned.fellows = BTreeSet::from([fellow]);
+
     let sent = Sent::default();
+    let woken = Arc::new(Mutex::new(Vec::new()));
     let outcome = EraseAccount {
-        notices: Notices::with_outbox(Arc::new(sent.clone())),
+        notices: Notices::with_outbox(Arc::new(sent.clone())).with_nudge({
+            let woken = woken.clone();
+            move |who, _| woken.lock().expect("lock").push(who)
+        }),
         ..erase(&world, &privacy)
     }
     .execute(user.id, Requester::Account)
     .await
     .expect("the erasure works");
 
+    // Whoever shared a space with it is told to look again.
+    assert_eq!(*woken.lock().expect("lock"), vec![fellow]);
     // The address it had is told, once.
     let mail = sent.0.lock().expect("lock").clone();
     assert!(

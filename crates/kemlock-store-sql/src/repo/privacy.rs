@@ -806,6 +806,8 @@ async fn erase_in(
             delete_space(txn, place.space_id, me, &mut out).await?;
             continue;
         }
+        out.fellows
+            .extend(others.iter().map(|other| UserId(other.user_id)));
         let group_ids: Vec<Uuid> = groups::Entity::find()
             .filter(groups::Column::SpaceId.eq(place.space_id))
             .all(txn)

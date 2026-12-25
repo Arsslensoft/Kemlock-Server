@@ -336,6 +336,12 @@ impl Member {
         self.state == MemberState::Confirmed
     }
 
+    /// Whether they declined their invitation to a space with a chain: out, though nobody took them
+    /// out ([`Member::revoked_at`] says when someone did).
+    pub fn declined(&self) -> bool {
+        self.state == MemberState::Revoked && self.revoked_at.is_none()
+    }
+
     /// A new invitation.
     pub fn invited(
         space: SpaceId,

@@ -403,6 +403,8 @@ pub fn pending_from_changes(
                     },
                 ));
             }
+            // The server's own step, as accepting is.
+            Some(old) if member.declined() && !old.is_confirmed() => {}
             Some(old) => {
                 if member.state == MemberState::Revoked && old.state != MemberState::Revoked {
                     out.push((member.user, PendingChange::RemoveMember));
@@ -646,6 +648,19 @@ mod tests {
             pending_from_changes(&state, &changes).0,
             vec![(ana, PendingChange::RemoveMember)]
         );
+
+        // Someone invited who declines asks for no record.
+        let mut before = state.clone();
+        let mut declined = state.member(ana).cloned().expect("ana");
+        declined.state = MemberState::Revoked;
+        for row in &mut before.members {
+            if row.user == ana {
+                row.state = MemberState::Invited;
+            }
+        }
+        let mut changes = SpaceChanges::new(id);
+        changes.members = vec![declined];
+        assert_eq!(pending_from_changes(&before, &changes), (vec![], false));
 
         // The server's own step (accepting) gives nothing; a group change is "other".
         let mut accepted = state.member(ana).cloned().expect("ana");

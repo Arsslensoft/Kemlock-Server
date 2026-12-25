@@ -143,7 +143,8 @@ pub enum FirstContact {
 /// What `me` does on first contact with `state`: compare with the inviter of an invitee, or with
 /// the confirmer of a confirmed member's new device; no one for the creator, or for a member whose
 /// own current key signed a `rekey`; and pick a confirmed Owner when the person isn't a confirmed
-/// member any more, or `me` isn't a member of the chain.
+/// member any more, or `me` isn't a member of the chain. The state keeps no other record `me`
+/// signed since; a caller that has the records takes any of them as it takes a `rekey`.
 pub fn anchor_person(state: &State, me: &Id) -> FirstContact {
     let Some(member) = state.members.get(me) else {
         return FirstContact::PickOwner;

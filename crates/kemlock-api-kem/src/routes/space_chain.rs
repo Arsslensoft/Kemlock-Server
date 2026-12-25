@@ -508,6 +508,18 @@ impl From<AppendError> for Problem {
                 "collection-not-empty",
                 "The collection still holds items",
             ),
+            AppendError::NoEditorLeft(collections) => Problem::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "collection-needs-editor",
+                "Nobody else can edit a collection that holds items",
+            )
+            .detail("give another member edit on it first")
+            // The phone app shows a refusal of a record by its reason.
+            .with("reason", json!("needs-editor"))
+            .with(
+                "collections",
+                json!(collections.iter().map(|c| c.0).collect::<Vec<_>>()),
+            ),
             AppendError::SignatureRequired => {
                 Problem::from(AppError::Item(ItemError::SignatureRequired))
             }

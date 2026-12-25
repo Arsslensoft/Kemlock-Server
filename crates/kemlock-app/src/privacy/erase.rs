@@ -10,6 +10,7 @@
 
 use super::Requester;
 use super::ports::{AccountEraser, ErasedRows, ErasureFiles, PrivacyLog, PrivacySettings};
+use crate::devices::DeviceNotices;
 use crate::error::AppError;
 use crate::notices::{AccountDeletedNotice, Notice, Notices};
 use crate::platform::{Platform, random_uuid};
@@ -276,6 +277,10 @@ where
                     at: self.env.now(),
                 }))
                 .await;
+        }
+
+        for fellow in &rows.fellows {
+            self.notices.nudge_quietly(*fellow);
         }
 
         let mut files_deleted = 0u64;

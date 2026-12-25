@@ -12,6 +12,7 @@ use kemlock_domain::spaces::{
     CustomPermissions, Member, MemberState, Space, SpaceRole, SpaceState,
 };
 use kemlock_domain::{SpaceId, UserId};
+use std::collections::BTreeSet;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -103,6 +104,7 @@ fn project_with(ana: MemberState) -> SpaceChanges {
     let batch = Batch {
         seals: &seals,
         names: &[],
+        invited: &BTreeSet::new(),
     };
     project(space_id, Some(&existing), &[], &state, batch, now)
 }
@@ -117,6 +119,18 @@ fn a_member_who_has_not_accepted_stays_invited_though_the_chain_confirms_them() 
         assert!(row.sealed_space_key.is_none() && row.confirmation.is_none());
         assert!(row.accepted_at.is_none());
     }
+}
+
+#[test]
+fn a_member_who_declined_stays_declined_though_the_chain_confirms_them() {
+    let ana = UserId(Uuid::from_bytes(ANA));
+    let changes = project_with(MemberState::Revoked);
+    for row in changes.members.iter().filter(|m| m.user == ana) {
+        assert_eq!(row.state, MemberState::Revoked, "{row:?}");
+        assert!(row.sealed_space_key.is_none() && row.confirmation.is_none());
+        assert!(row.revoked_at.is_none());
+    }
+    assert!(changes.key_copies.iter().all(|copy| copy.user != ana));
 }
 
 #[test]

@@ -1,8 +1,8 @@
 // The app's singletons: the API client, the session, and the query cache.
 import { QueryClient, queryOptions } from '@tanstack/react-query';
 import { createApi } from '@/api/client';
-import { ApiError, NetworkError } from '@/api/errors';
 import { vaultCrypto } from '@/crypto-port';
+import { beforeAnotherTry, worthAnotherTry } from './retry';
 import { createSession, tabStorage } from './session';
 import { createTabSealer } from './tabSeal';
 
@@ -43,10 +43,8 @@ export const queryClient = new QueryClient({
     queries: {
       // Ciphertext and settings change rarely; refetching on focus is enough.
       staleTime: 10_000,
-      retry: (count, error) =>
-        // A 4xx is an answer. Only the network and a 5xx are worth another try.
-        (error instanceof NetworkError || (error instanceof ApiError && error.status >= 500)) &&
-        count < 2,
+      retry: worthAnotherTry,
+      retryDelay: beforeAnotherTry,
     },
   },
 });

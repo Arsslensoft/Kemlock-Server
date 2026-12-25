@@ -27,6 +27,7 @@ import {
   type SpaceDetail,
   canManageUsers,
   canReplaceKeys,
+  isOnlyOwner,
   keysAwaitReplacement,
   memberLabel,
 } from './model';
@@ -70,6 +71,8 @@ export interface SpaceActions extends StructureActions {
   revoke: (user: string) => Done;
   restore: (user: string) => void;
   remove: (user: string) => Done;
+  /** Leaves the space, or declines its invitation. */
+  leave?: () => Done;
 }
 
 export interface SpaceDetailViewProps {
@@ -359,7 +362,7 @@ function ChainNotice({
         </>
       ) : (
         <Notice tone="warn">
-          <p>{t('space.chain.contact.none')}</p>
+          <p>{t(isOnlyOwner(detail) ? 'space.chain.contact.alone' : 'space.chain.contact.none')}</p>
         </Notice>
       )}
       {digits ? (
@@ -550,7 +553,14 @@ function Progress({ progress }: { progress: ReplaceProgress | null }) {
   );
 }
 
-type Offboard = { kind: 'revoke' | 'remove'; member: MemberViewDto } | null;
+type Offboard = { kind: 'revoke' | 'remove'; member: MemberViewDto } | { kind: 'leave' | 'decline'; member?: undefined } | null;
+
+const OFFBOARD = {
+  remove: { title: 'space.remove.title', body: 'space.remove.body', button: 'space.members.remove' },
+  revoke: { title: 'space.revoke.title', body: 'space.revoke.body', button: 'space.members.revoke' },
+  leave: { title: 'space.leave.title', body: 'space.leave.body', button: 'space.leave' },
+  decline: { title: 'space.decline.title', body: 'space.decline.body', button: 'space.decline' },
+} as const;
 
 export function SpaceDetailView({
   detail: loaded,
@@ -581,7 +591,11 @@ export function SpaceDetailView({
   const [inviting, setInviting] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const offboarding = useAsk<NonNullable<Offboard>>((target) =>
-    target.kind === 'remove' ? actions.remove(target.member.user) : actions.revoke(target.member.user),
+    target.kind === 'remove'
+      ? actions.remove(target.member.user)
+      : target.kind === 'revoke'
+        ? actions.revoke(target.member.user)
+        : actions.leave?.(),
   );
   const offboard = offboarding.target;
 
@@ -616,6 +630,7 @@ export function SpaceDetailView({
   const me = view.me;
   // Someone invited has their role from the start and may use it once confirmed: until then the server refuses.
   const manage = me.state === 'confirmed' && canManageUsers(me);
+  const onlyOwner = isOnlyOwner(detail);
   const pendingKeys =
     view.space.keysPendingSince !== null || view.collections.some((c) => c.staleSince !== null);
   const title =
@@ -647,6 +662,12 @@ export function SpaceDetailView({
         <div className="actions">
           {onReport && !waiting && detail.readable && canRunSpaceReport(view, view.groups) ? (
             <Button onPress={onReport}>{t('reports.space.openReport')}</Button>
+          ) : null}
+          {/* Whoever doesn't want to join has nothing to compare first */}
+          {waiting && me.state !== 'confirmed' && actions.leave ? (
+            <Button variant="danger" isDisabled={busy} onPress={() => offboarding.ask({ kind: 'decline' })}>
+              {t('space.decline')}
+            </Button>
           ) : null}
           {manage && !waiting ? (
             <Button variant="primary" onPress={() => setInviting((open) => !open)}>
@@ -788,7 +809,9 @@ export function SpaceDetailView({
                   items: exposed.reduce((sum, e) => sum + e.liveItems, 0),
                 })}
           </p>
-          {offboarded.outcome.keysPending ? <p>{t('space.offboarded.keys')}</p> : null}
+          {offboarded.outcome.keysPending && !replaced && (pendingKeys || keysAwaitReplacement(detail)) ? (
+            <p>{t('space.offboarded.keys')}</p>
+          ) : null}
         </Notice>
       ) : null}
 
@@ -846,7 +869,9 @@ export function SpaceDetailView({
                     </td>
                     <td>
                       <span className={member.state === 'confirmed' && !member.erased ? 'tag ok' : 'tag warn'}>
-                        {member.erased ? t('space.members.erasedState') : t(`space.state.${member.state}`)}
+                        {member.erased
+                          ? t('space.members.erasedState')
+                          : t(chained && member.state === 'revoked' ? 'space.state.declined' : `space.state.${member.state}`)}
                       </span>
                       {member.needsReconfirmation ? (
                         <span className="tag warn">{t('space.members.reconfirm')}</span>
@@ -860,6 +885,16 @@ export function SpaceDetailView({
                         {isMe && member.state === 'invited' ? (
                           <Button size="small" variant="primary" isDisabled={busy} onPress={actions.accept}>
                             {t('space.members.accept')}
+                          </Button>
+                        ) : null}
+                        {isMe && actions.leave && !onlyOwner ? (
+                          <Button
+                            size="small"
+                            variant="danger"
+                            isDisabled={busy}
+                            onPress={() => offboarding.ask({ kind: member.state === 'confirmed' ? 'leave' : 'decline' })}
+                          >
+                            {t(member.state === 'confirmed' ? 'space.leave' : 'space.decline')}
                           </Button>
                         ) : null}
                         {!isMe && manage && unverified && !member.erased ? (
@@ -909,7 +944,7 @@ export function SpaceDetailView({
                             )}
                           </>
                         ) : null}
-                        {!isMe && manage && !member.erased && member.state === 'revoked' ? (
+                        {!isMe && manage && !chained && !member.erased && member.state === 'revoked' ? (
                           <Button
                             size="small"
                             aria-label={t('space.members.restoreFor', { name })}
@@ -958,6 +993,7 @@ export function SpaceDetailView({
         {detail.trust?.kind === 'verified' && manage ? (
           <p className="hint">{t('space.chain.unsupported')}</p>
         ) : null}
+        {onlyOwner && members.length > 1 ? <p className="hint">{t('space.leave.onlyOwner')}</p> : null}
         {inviting && manage && !waiting ? (
           <InviteForm
             detail={detail}
@@ -981,17 +1017,13 @@ export function SpaceDetailView({
         onOpenChange={(open) => {
           if (!open) offboarding.close();
         }}
-        title={
-          offboard?.kind === 'remove'
-            ? t('space.remove.title', { name: offboard ? memberLabel(members, offboard.member.user) : '' })
-            : t('space.revoke.title', { name: offboard ? memberLabel(members, offboard.member.user) : '' })
-        }
-        confirmLabel={offboard?.kind === 'remove' ? t('space.members.remove') : t('space.members.revoke')}
+        title={t(OFFBOARD[offboard?.kind ?? 'remove'].title, { name: offboard?.member ? memberLabel(members, offboard.member.user) : '' })}
+        confirmLabel={t(OFFBOARD[offboard?.kind ?? 'remove'].button)}
         pending={busy}
         error={offboarding.tried && error ? t(error.id, error.values) : undefined}
         onConfirm={() => void offboarding.confirm()}
       >
-        <p>{offboard?.kind === 'remove' ? t('space.remove.body') : t('space.revoke.body')}</p>
+        <p>{t(OFFBOARD[offboard?.kind ?? 'remove'].body)}</p>
       </ConfirmDialog>
     </>
   );

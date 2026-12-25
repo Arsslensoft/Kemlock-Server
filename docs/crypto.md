@@ -2435,6 +2435,12 @@ still use:
 
 Such a record is invalid. What happens to items is in "Using the state".
 
+So the last member with edit on a collection that holds items can't be let go before someone else has
+edit on it: its marked key could never be replaced. The server refuses the records that would do it
+(`422` `collection-needs-editor`, its `reason` `needs-editor`, with the `collections`), whichever
+kind they are, unless the collection's key was marked before them. It isn't a rule of the chain, and
+a replica applying its home's records doesn't check it.
+
 ### Authority
 
 Every record but `create` is signed by a member who is `confirmed` in the state before it, with a
@@ -2565,13 +2571,15 @@ once per space and device, before the device trusts the chain.
 - An invitee's device: `P` is the inviter, the `by` of the `invite` that is in effect for this
   account. If the inviter is no longer a confirmed member, `P` is a confirmed Owner the person picks.
 - A confirmed member's new device: `P` is the confirmer, the `by` of the record that last confirmed
-  this account. A device whose own account's current key signed a `rekey` after that one (the state
-  keeps the `seq` of the member's last `rekey`) needs no comparison: its own key vouches for the
-  chain. Other records the account signed since don't count, because the state doesn't keep them.
+  this account. A device whose own account's current key signed a record after that one, a `rekey`
+  included, needs no comparison: its own key vouches for the chain. The account signed it on a chain
+  one of its devices had checked, every record holds the link of the one before it, and nobody else
+  can sign with that key. So the last one in a space, with nobody left to compare with, still opens
+  it on a new device.
 - The creator's device made `create` itself and is its own anchor.
 
 So a client's answer is one of three, never a bare "none": **no comparison** (the creator's device, or
-an account whose own current key signed a `rekey`), **compare with `P`**, or **pick an Owner**. "Pick an
+an account whose own current key signed a record since), **compare with `P`**, or **pick an Owner**. "Pick an
 Owner" also covers an account the chain doesn't have, a removed member, and a confirmed member nobody
 confirmed who isn't the creator; it is never read as "no comparison". Even for the first, the client
 checks that the bundle the chain records for its own account is the one it holds itself: a chain that
@@ -2687,8 +2695,12 @@ made as a chain wherever the client can build one.
 - S2. The server changes its own state of a space (members, roles, permissions, confirmations,
   collections, groups, grants, key versions, sealed keys, names, policies, the recovery key) only by
   accepting chain records, in the same transaction that appends them, so its state is always the
-  derived state of its chain. Its "accepted" step of an invitation is its own and isn't in the chain;
-  its revoke and remove are both `remove`, and its restore is a new `invite`.
+  derived state of its chain. Its "accepted" step of an invitation is its own and isn't in the chain,
+  and so is "declined": an account that isn't confirmed has no key in the chain to sign its own
+  `remove` with. A member who declined is in the chain as invited until someone removes them; the
+  server lists them as `revoked` to those who may manage users, lists the space to them no more, and
+  confirms them only after a new `invite` that they accept. Its revoke and remove are both `remove`,
+  and its restore is a new `invite`.
 - S3. With each record that commits seals or names, it keeps the boxes and sealed names the record
   committed, by `seq`.
 - S4. A collection id and a group id belong to one space on a server. Clients choose them, so the

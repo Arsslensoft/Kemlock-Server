@@ -259,6 +259,7 @@
 
   "signIn.title": "Sign in",
   "signIn.lede": "One account for the web vault, Klavidor and Amethystora Vault.",
+  "signIn.deleted": "Your account and everything in it are deleted.",
   "signIn.ended": "You were signed out. That happens after a long time away, or when this session is ended from another device or by an administrator.",
   "signIn.or": "or",
   "signIn.ssoNamed": "Sign in with {provider}",

@@ -3,13 +3,15 @@
 use crate::convert::{to_i64, utc};
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
-use crate::tables::signed_manifests;
+use crate::tables::{signed_manifests, users};
 use kemlock_app::manifests::ManifestRepo;
 use kemlock_app::ports::StoreError;
 use kemlock_domain::Owner;
 use kemlock_domain::manifest::SignedManifest;
 use sea_orm::ActiveValue::{NotSet, Set};
-use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
+};
 
 impl ManifestRepo for SqlStore {
     async fn manifest(&self, owner: Owner) -> Result<Option<SignedManifest>, StoreError> {
@@ -53,6 +55,11 @@ async fn put_on<C: ConnectionTrait>(
     conn: &C,
     manifest: &SignedManifest,
 ) -> Result<bool, StoreError> {
+    // No foreign key says so: a space's list outlives the account that signed it last.
+    let signer = users::Entity::find_by_id(manifest.signer.0).count(conn);
+    if signer.await.store()? == 0 {
+        return Err(StoreError::NotFound);
+    }
     let counter = to_i64(manifest.counter, "manifest counter")?;
     let replacement = signed_manifests::ActiveModel {
         owner: NotSet,

@@ -6,6 +6,7 @@ import { createSpacesApi } from '@/api/spaces';
 import { defaultStores } from '@/spaces/anchors';
 import { defaultBoxStore } from '@/spaces/boxstore';
 import type { ChainedSpaceStore } from '@/spaces/chainedSync';
+import { sharingChainReads } from '@/spaces/chainReads';
 import { spaceCrypto } from '@/spaces/crypto';
 import type { ItemDto } from '@/api/types';
 import type { AcceptedList } from '@/manifest/keeper';
@@ -42,7 +43,7 @@ export const vaultHooks: {
 } = {};
 
 export const spaceDeps: SpaceDeps = {
-  api: createSpacesApi(api),
+  api: sharingChainReads(createSpacesApi(api)),
   crypto: spaceCrypto,
   // A key replacement seals the space's critical sites again under the new key with these.
   reports: createSpaceReportsApi(api),
