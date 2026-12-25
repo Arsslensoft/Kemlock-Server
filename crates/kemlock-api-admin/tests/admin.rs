@@ -23,7 +23,7 @@ use kemlock_app::ports::{Clock, DeviceRepo};
 use kemlock_app::ports::{TwoFactorMethod, TwoFactorRepo};
 use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
 use kemlock_domain::spaces::{CustomPermissions, Member, MemberState, Space, SpaceRole};
-use kemlock_domain::{Email, SpaceId, UserId};
+use kemlock_domain::{Email, Owner, SpaceId, UserId};
 use rig::{Rig, slug};
 use serde_json::{Value, json};
 use time::Duration;
@@ -862,6 +862,7 @@ async fn signing_an_account_out_ends_its_session() {
     let sam = rig.user("sam@kemlock.test").await;
     assert_eq!(sam.get("/kem/v1/sync").await.status, StatusCode::OK);
     let token = root.step_up(&rig).await;
+    let mut nudges = rig.app.hub.subscribe();
     let reply = root
         .write(
             "POST",
@@ -871,6 +872,8 @@ async fn signing_an_account_out_ends_its_session() {
         )
         .await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
+    // Sam's open devices are told to look, so they don't stay in until their next read.
+    assert_eq!(nudges.try_recv().expect("a nudge"), Owner::User(sam.id));
     let after = sam.get("/kem/v1/sync").await;
     assert_eq!(after.status, StatusCode::UNAUTHORIZED, "{:?}", after.json());
     // No device keeps the key it could sign back in with (a replica's device-key sign-in).
@@ -898,6 +901,7 @@ async fn disabling_signs_the_account_out_and_enabling_clears_the_flag() {
     let root = rig.admin(ADMIN).await;
     let sam = rig.user("sam@kemlock.test").await;
     let token = root.step_up(&rig).await;
+    let mut nudges = rig.app.hub.subscribe();
 
     let disabled = root
         .write(
@@ -908,6 +912,7 @@ async fn disabling_signs_the_account_out_and_enabling_clears_the_flag() {
         )
         .await;
     assert_eq!(disabled.status, StatusCode::NO_CONTENT);
+    assert_eq!(nudges.try_recv().expect("a nudge"), Owner::User(sam.id));
     assert_eq!(
         sam.get("/kem/v1/sync").await.status,
         StatusCode::UNAUTHORIZED

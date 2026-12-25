@@ -28,7 +28,7 @@ use kemlock_app::ports::TokenSigner;
 use kemlock_app::sso::RequireSso;
 use kemlock_app::{Sessions, TokenPair, b64url};
 use kemlock_domain::unlock::{ApprovalId, DeviceKeyCopy, KeyProtection};
-use kemlock_domain::{DeviceId, DeviceKind, Email};
+use kemlock_domain::{DeviceId, DeviceKind, Email, Owner};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -582,6 +582,8 @@ impl<S: Store + DevicesStore, P: Crypto, K: TokenSigner + Clone + 'static> Api<S
         api.sign_out_device()
             .execute(&authed.actor, DeviceId(request.device_id))
             .await?;
+        // The device that was signed out asks for changes at once, and learns that its session is over
+        api.hub.wake(Owner::User(authed.actor.user));
         Ok(StatusCode::NO_CONTENT)
     }
 }

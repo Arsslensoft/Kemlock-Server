@@ -34,6 +34,9 @@ const optionalString = z
 interface NextSearch {
   next?: string;
 }
+interface SignInSearch extends NextSearch {
+  ended?: boolean;
+}
 interface PasswordSearch {
   email?: string;
   next?: string;
@@ -60,6 +63,8 @@ interface NewItemSearch {
 }
 
 const nextSearch = z.object({ next: optionalString });
+/** `ended`: the session ended under the person, and the page says so. */
+const signInSearch = nextSearch.extend({ ended: z.boolean().optional().catch(undefined) });
 /** `kit`: straight to the Recovery Kit, for someone who has just signed in where nothing else opens it. */
 const unlockSearch = z.object({ next: optionalString, kit: z.boolean().optional().catch(undefined) });
 const passwordSearch = z.object({ email: optionalString, next: optionalString });
@@ -203,7 +208,7 @@ function leaveWhenUnlocked({ context, search }: { context: RouterContext; search
 const signIn = createRoute({
   getParentRoute: () => rootRoute,
   path: '/sign-in',
-  validateSearch: (search): NextSearch => nextSearch.parse(search),
+  validateSearch: (search): SignInSearch => signInSearch.parse(search),
   beforeLoad: (args) => {
     leaveWhenUnlocked(args);
     // Signed in with the vault shut: the master password opens it, there is no one to sign in.

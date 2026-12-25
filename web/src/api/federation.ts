@@ -305,11 +305,11 @@ export function shortId(id: string): string {
   return id.replace(/^(?:user|space):/, '').slice(0, 8);
 }
 
-/** The host of an address (`https://vault.example.co:443/x` is `vault.example.co`). */
+/** The host of an address (`https://vault.example.co:443/x` is `vault.example.co`), with a port other than 443: two servers may share a host. */
 export function hostName(address: string | undefined): string {
   if (!address) return '';
   const bare = address.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split('/')[0] ?? '';
-  return bare.replace(/:\d+$/, '');
+  return bare.replace(/:443$/, '');
 }
 
 // ---- Wire to view -------------------------------------------------------------------------
@@ -446,11 +446,13 @@ function consistencyOf(peers: WirePeer[]): ConsistencyEntry[] {
   for (const peer of peers) {
     const compared = peer.status?.vaults.filter((vault) => vault.inStep !== null) ?? [];
     if (compared.length === 0) continue;
+    const ok = compared.every((vault) => vault.inStep === true);
     entries.push({
       at: Math.max(...compared.map((vault) => vault.at)),
       peerId: peer.id,
-      vaults: compared.map((vault) => shortId(vault.vault)),
-      ok: compared.every((vault) => vault.inStep === true),
+      // When some differ, those are the ones to name
+      vaults: (ok ? compared : compared.filter((vault) => vault.inStep !== true)).map((vault) => vault.vault),
+      ok,
     });
   }
   return entries.sort((a, b) => b.at - a.at);

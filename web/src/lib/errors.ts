@@ -123,6 +123,8 @@ export function describeError(error: unknown): Described {
         return { id: 'error.stale' };
       case 'forbidden':
         return { id: 'error.forbidden' };
+      case 'account-disabled':
+        return { id: 'error.accountDisabled' };
       case 'web-vault-disabled':
         return { id: 'error.webVaultDisabled' };
       // Signed item writes: the account's keys changed since this browser unlocked, or the vault

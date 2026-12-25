@@ -11,7 +11,7 @@ describe('where a refused refresh sends the person', () => {
   it('to the sign-in, keeping the page they were on', () => {
     expect(sessionEndedTarget(at('/vault/abc', {}, '?x=1'))).toEqual({
       to: '/sign-in',
-      search: { next: '/vault/abc?x=1' },
+      search: { next: '/vault/abc?x=1', ended: true },
     });
     expect(sessionEndedTarget(at('/admin/users'))?.search.next).toBe('/admin/users');
   });

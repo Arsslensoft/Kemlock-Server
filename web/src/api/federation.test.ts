@@ -105,7 +105,7 @@ describe('the helpers', () => {
   });
 
   it('names a server by its host and a vault by its short id', () => {
-    expect(hostName('https://vault.example.co:8443/x')).toBe('vault.example.co');
+    expect(hostName('https://vault.example.co:8443/x')).toBe('vault.example.co:8443');
     expect(hostName('vps.example.org:443')).toBe('vps.example.org');
     expect(hostName(undefined)).toBe('');
     expect(shortId(FAMILY)).toBe('44444444');
@@ -333,8 +333,8 @@ describe('overviewOf', () => {
       }),
     );
     expect(view.consistency).toEqual([
-      { at: 4_000, peerId: OFFICE, vaults: ['44444444', '55555555'], ok: false },
-      { at: 3_000, peerId: HOME, vaults: ['44444444'], ok: true },
+      { at: 4_000, peerId: OFFICE, vaults: [SIDE], ok: false },
+      { at: 3_000, peerId: HOME, vaults: [FAMILY], ok: true },
     ]);
   });
 });

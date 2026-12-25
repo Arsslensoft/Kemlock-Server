@@ -503,6 +503,7 @@ async fn a_password_change_that_says_nothing_signs_the_other_devices_out() {
     body.as_object_mut()
         .expect("an object")
         .remove("signOutOthers");
+    let mut nudges = rig.app.hub.subscribe();
 
     let changed = sam
         .call("PUT", "/kem/v1/account/password", Some(body))
@@ -515,6 +516,8 @@ async fn a_password_change_that_says_nothing_signs_the_other_devices_out() {
         changed.body
     );
     assert!(rig.mailbox.told_password(EMAIL, true));
+    // The others are told to look, so they close at once.
+    assert!(nudges.try_recv().is_ok());
 }
 
 #[tokio::test]

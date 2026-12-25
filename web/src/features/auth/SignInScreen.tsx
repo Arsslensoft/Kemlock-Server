@@ -126,7 +126,7 @@ export default function SignIn() {
   const t = useT();
   const navigate = useNavigate();
   const router = useRouter();
-  const { next } = route.useSearch();
+  const { next, ended } = route.useSearch();
   const { config } = route.useRouteContext();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ReturnType<typeof describeError>>();
@@ -215,6 +215,11 @@ export default function SignIn() {
         <h1>{t('signIn.title')}</h1>
         <p className="lede">{t('signIn.lede')}</p>
       </div>
+      {ended && !offered ? (
+        <Notice tone="info">
+          <p>{t('signIn.ended')}</p>
+        </Notice>
+      ) : null}
       <EmailForm onSubmit={(email) => void choose(email)} pending={pending} error={error} />
       {offered ? (
         <div className="stack">

@@ -182,7 +182,7 @@ export function peer(patch: Partial<Peer> = {}): Peer {
     lagSeconds: null,
     lagChanges: null,
     lastChangeAt: NOW - 12,
-    lastChangeVault: 'Example Co',
+    lastChangeVault: 'v1',
     pinnedAt: NOW - 30 * 86_400,
     sendLogs: false,
     pullLogs: false,
@@ -205,7 +205,7 @@ export const OVERVIEW: FederationOverview = {
     { id: 'v1', name: 'Family', kind: 'space', members: 4, ownerEmail: null, federated: true, homeId: 'a'.repeat(32), epoch: 1, replicas: [SELF.serverId], sizeBytes: 112_000_000, waitingChanges: 1, waitingNote: 'One change is waiting: adding jordan@example.org as a member.', request: null },
     { id: 'v2', name: 'Side projects', kind: 'space', members: 3, ownerEmail: null, federated: false, homeId: SELF.serverId, epoch: 1, replicas: [], sizeBytes: 6_000_000, waitingChanges: 0, waitingNote: null, request: { by: 'Alex Chen', at: NOW - 2 * 86_400 } },
   ],
-  consistency: [{ at: NOW - 3600, peerId: '02020202020202020202020202020202', vaults: ['Example Co'], ok: true }],
+  consistency: [{ at: NOW - 3600, peerId: '02020202020202020202020202020202', vaults: ['v1'], ok: true }],
 };
 
 export const SESSION: PairingSession = {

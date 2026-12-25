@@ -31,7 +31,7 @@ use kemlock_app::b64url;
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::spaces::SpaceRepo;
 use kemlock_app::sso::{SsoRepos, TxtLookup};
-use kemlock_domain::{CustomFieldId, FieldType, SpaceId, UserId};
+use kemlock_domain::{CustomFieldId, FieldType, Owner, SpaceId, UserId};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -401,9 +401,12 @@ where
         writer: Writer,
         Path(id): Path<String>,
     ) -> Result<StatusCode, ApiError> {
+        let user = UserId(uuid(&id)?);
         env.users()
-            .sign_out(&writer.actor, Some(writer.ip), UserId(uuid(&id)?))
+            .sign_out(&writer.actor, Some(writer.ip), user)
             .await?;
+        // Its open apps and pages ask for changes at once, and learn that their session is over
+        env.api.hub.wake(Owner::User(user));
         Ok(StatusCode::NO_CONTENT)
     }
 
@@ -413,9 +416,12 @@ where
         writer: Writer,
         Path(id): Path<String>,
     ) -> Result<StatusCode, ApiError> {
+        let user = UserId(uuid(&id)?);
         env.users()
-            .disable(&writer.actor, Some(writer.ip), UserId(uuid(&id)?))
+            .disable(&writer.actor, Some(writer.ip), user)
             .await?;
+        // Its open apps and pages ask for changes at once, and learn that their session is over
+        env.api.hub.wake(Owner::User(user));
         Ok(StatusCode::NO_CONTENT)
     }
 
@@ -451,9 +457,12 @@ where
         writer: Writer,
         Path(id): Path<String>,
     ) -> Result<StatusCode, ApiError> {
+        let user = UserId(uuid(&id)?);
         env.users()
-            .reset_two_step(&writer.actor, Some(writer.ip), UserId(uuid(&id)?))
+            .reset_two_step(&writer.actor, Some(writer.ip), user)
             .await?;
+        // Its open apps and pages ask for changes at once, and learn that their session is over
+        env.api.hub.wake(Owner::User(user));
         Ok(StatusCode::NO_CONTENT)
     }
 
@@ -463,9 +472,12 @@ where
         writer: Writer,
         Path(id): Path<String>,
     ) -> Result<StatusCode, ApiError> {
+        let user = UserId(uuid(&id)?);
         env.users()
-            .delete(&writer.actor, Some(writer.ip), UserId(uuid(&id)?))
+            .delete(&writer.actor, Some(writer.ip), user)
             .await?;
+        // Its open apps and pages ask for changes at once, and learn that their session is over
+        env.api.hub.wake(Owner::User(user));
         Ok(StatusCode::NO_CONTENT)
     }
 

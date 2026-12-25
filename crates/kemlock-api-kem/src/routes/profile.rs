@@ -55,7 +55,7 @@ use kemlock_app::two_step::email_follows;
 use kemlock_crypto::bundle::Bundle;
 use kemlock_crypto::first_password::{self, FirstPassword};
 use kemlock_crypto::sig1;
-use kemlock_domain::{DeviceId, UserId};
+use kemlock_domain::{DeviceId, Owner, UserId};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use time::format_description::well_known::Rfc3339;
@@ -862,6 +862,8 @@ where
     // signed out the stamp is new, so this device's own tokens ended with the write too, and the
     // answer carries new ones; if they can't be made it signs in again with the new password.
     let tokens = if changed.others_signed_out {
+        // They ask for changes at once, and learn that their session is over
+        api.hub.wake(Owner::User(user));
         other_devices(&api)
             .renew(&authed.actor, &changed.account, &authed.jkt)
             .await
