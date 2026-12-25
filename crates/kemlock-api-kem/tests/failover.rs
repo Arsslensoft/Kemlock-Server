@@ -10,8 +10,8 @@ use common::*;
 use kemlock_api_kem::testing::DpopSigner;
 use kemlock_app::b64url;
 use kemlock_app::federation_view::{
-    BoxFut, CancelOutcome, FederationView, PeerHealthView, PeerStatus, ResumeOutcome, ServerEntry,
-    ServerRole, SharedView, SiblingSet, VaultServers, WaitingChanges,
+    BoxFut, CancelOutcome, EarlierRecord, FederationView, PeerHealthView, PeerStatus,
+    ResumeOutcome, ServerEntry, ServerRole, SharedView, SiblingSet, VaultServers, WaitingChanges,
 };
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{
@@ -28,7 +28,7 @@ struct FakeView {
     unaccepted: Mutex<Vec<ServerId>>,
     vaults: HashMap<Owner, VaultServers>,
     /// The promotion records before the current one, per vault.
-    earlier: HashMap<Owner, Vec<Vec<u8>>>,
+    earlier: HashMap<Owner, Vec<EarlierRecord>>,
     /// Vaults added once an account exists, whose id the test learns at sign-in.
     late_vaults: Mutex<HashMap<Owner, VaultServers>>,
     siblings: Mutex<HashMap<Owner, Vec<SiblingSet>>>,
@@ -54,7 +54,10 @@ struct FakeView {
 }
 
 impl FederationView for FakeView {
-    fn earlier_promotions(&self, vault: Owner) -> BoxFut<'_, Result<Vec<Vec<u8>>, StoreError>> {
+    fn earlier_promotions(
+        &self,
+        vault: Owner,
+    ) -> BoxFut<'_, Result<Vec<EarlierRecord>, StoreError>> {
         Box::pin(async move { Ok(self.earlier.get(&vault).cloned().unwrap_or_default()) })
     }
 
@@ -265,7 +268,13 @@ async fn config_lists_the_earlier_promotions_of_a_space_only() {
     for vault in [space, user] {
         view.vaults
             .insert(vault, servers_of(vault, 3, Some(vec![7; 12])));
-        view.earlier.insert(vault, vec![vec![6; 12]]);
+        let earlier = |identity_key| EarlierRecord {
+            record: vec![6; 12],
+            new_home: kemlock_domain::ServerId(uuid::Uuid::from_u128(9)),
+            identity_key,
+        };
+        view.earlier
+            .insert(vault, vec![earlier(Some(vec![5; 8])), earlier(None)]);
     }
     view.vaults
         .insert(once, servers_of(once, 2, Some(vec![7; 12])));
@@ -277,9 +286,13 @@ async fn config_lists_the_earlier_promotions_of_a_space_only() {
         ))
         .await
         .json();
+    let (promotion, server) = (b64url::encode(&[6; 12]), uuid::Uuid::from_u128(9));
     assert_eq!(
         json["vaults"][0]["earlierPromotions"],
-        json!([b64url::encode(&[6; 12])])
+        json!([
+            {"promotion": promotion, "serverId": server, "identityKey": b64url::encode(&[5; 8])},
+            {"promotion": promotion, "serverId": server},
+        ])
     );
     for listed in [&json["vaults"][1], &json["vaults"][2]] {
         assert!(listed.get("earlierPromotions").is_none(), "{listed}");

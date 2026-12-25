@@ -344,6 +344,35 @@ impl<S: FedStore> Replica<S> {
         Ok(new)
     }
 
+    /// The server a promotion made `vault`'s home, and its identity key when this server still
+    /// holds one that verifies the record: its own, a peer's (paired or not any more) or one it
+    /// learned for this vault. A client is given no other key to check the record with.
+    pub async fn promotion_signer(
+        &self,
+        vault: Owner,
+        record: &[u8],
+    ) -> Result<(ServerId, Option<Vec<u8>>)> {
+        let new_home = crate::home::peek_promotion(record)?.new_home;
+        let held = if new_home == self.server_id() {
+            Some(self.identity().public.as_bytes().to_vec())
+        } else if let Some(peer) = self.store.get_peer(new_home).await? {
+            Some(peer.identity_key)
+        } else {
+            self.store
+                .learned_keys()
+                .await?
+                .into_iter()
+                .find(|learned| learned.vault == vault && learned.server == new_home)
+                .map(|learned| learned.key)
+        };
+        let verified = held.filter(|bytes| {
+            SigPublicKey::from_any_bytes(bytes).is_ok_and(|key| {
+                crate::home::open_promotion(record, &HashMap::from([(new_home, key)])).is_ok()
+            })
+        });
+        Ok((new_home, verified))
+    }
+
     /// The keys that may sign the changes this server accepts for `vault`: those of the peers it is
     /// paired with, those it learned for this vault for servers it isn't paired with, and its own,
     /// since its own changes come back through relays. A peer that was revoked, or that is known at
@@ -439,6 +468,51 @@ mod tests {
                 .expect("accept");
         }
         Chain { a, b, c, vault }
+    }
+
+    #[tokio::test]
+    async fn a_promotion_is_given_with_the_key_that_verifies_it_while_that_key_is_held() {
+        let t = chain().await;
+        let a = t.a.server_id();
+        let record = crate::home::PromotionRecord {
+            vault: t.vault,
+            epoch: 2,
+            new_home: a,
+            previous_home: t.b.server_id(),
+            issued_at: NOW,
+            replicas: vec![t.b.server_id()],
+        };
+        let envelope = record.sign(&t.a.identity().signing).expect("sign").encode();
+        let key = t.a.identity().public.as_bytes().to_vec();
+        // Its own, and a peer's.
+        for server in [&t.a, &t.b] {
+            assert_eq!(
+                server.promotion_signer(t.vault, &envelope).await,
+                Ok((a, Some(key.clone())))
+            );
+        }
+        // C never paired with A.
+        assert_eq!(
+            t.c.promotion_signer(t.vault, &envelope).await,
+            Ok((a, None))
+        );
+        // A key that doesn't verify the record is not given for it.
+        let forged = record.sign(&t.b.identity().signing).expect("sign").encode();
+        assert_eq!(t.b.promotion_signer(t.vault, &forged).await, Ok((a, None)));
+        // A peer that is revoked keeps its row and key; one that is removed leaves neither.
+        t.b.store
+            .set_peer_state(a, PeerState::Revoked)
+            .await
+            .expect("revoked");
+        assert_eq!(
+            t.b.promotion_signer(t.vault, &envelope).await,
+            Ok((a, Some(key)))
+        );
+        t.b.store.remove_peer(a).await.expect("removed");
+        assert_eq!(
+            t.b.promotion_signer(t.vault, &envelope).await,
+            Ok((a, None))
+        );
     }
 
     #[test]

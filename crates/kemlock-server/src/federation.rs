@@ -24,8 +24,8 @@ use kemlock_api_kem::extract::Authed;
 use kemlock_api_kem::{Api, JwsTokenSigner, Problem};
 use kemlock_app::admin::StepUp;
 use kemlock_app::federation_view::{
-    BoxFut, CancelOutcome, FederationView, PeerHealthView, PeerStatus, ResumeOutcome, ServerEntry,
-    ServerRole, SharedView, SiblingSet, VaultServers, WaitingChanges,
+    BoxFut, CancelOutcome, EarlierRecord, FederationView, PeerHealthView, PeerStatus,
+    ResumeOutcome, ServerEntry, ServerRole, SharedView, SiblingSet, VaultServers, WaitingChanges,
 };
 use kemlock_app::notices::SignInHint;
 use kemlock_app::ports::{Event, EventLog, ServerInfo, StoreError, Zeroizing};
@@ -541,8 +541,26 @@ impl FederationView for View {
         Box::pin(async move { Ok(self.runner.not_accepted(vault)) })
     }
 
-    fn earlier_promotions(&self, vault: Owner) -> BoxFut<'_, Result<Vec<Vec<u8>>, StoreError>> {
-        Box::pin(async move { VaultRepo::earlier_promotions(self.replica.store(), vault).await })
+    fn earlier_promotions(
+        &self,
+        vault: Owner,
+    ) -> BoxFut<'_, Result<Vec<EarlierRecord>, StoreError>> {
+        Box::pin(async move {
+            let mut earlier = Vec::new();
+            for record in VaultRepo::earlier_promotions(self.replica.store(), vault).await? {
+                let (new_home, identity_key) = self
+                    .replica
+                    .promotion_signer(vault, &record)
+                    .await
+                    .map_err(|e| StoreError::Backend(e.to_string()))?;
+                earlier.push(EarlierRecord {
+                    record,
+                    new_home,
+                    identity_key,
+                });
+            }
+            Ok(earlier)
+        })
     }
 
     fn siblings(&self, owner: Owner) -> BoxFut<'_, Result<Vec<SiblingSet>, StoreError>> {

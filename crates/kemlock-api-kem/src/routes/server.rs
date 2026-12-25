@@ -3,7 +3,8 @@
 use super::guard;
 use super::view::MaybeView;
 use crate::dto::{
-    ConfigResponse, SetupFinishRequest, SetupVerifyRequest, SetupVerifyResponse, VaultServersDto,
+    ConfigResponse, EarlierPromotionDto, SetupFinishRequest, SetupVerifyRequest,
+    SetupVerifyResponse, VaultServersDto,
 };
 use crate::extract::{Authed, Body, ClientIp, SecureConnection};
 use crate::openapi::{ApiDoc, CommonAnswers};
@@ -78,7 +79,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
                             .await
                             .map_err(|e| Problem::from(AppError::from(e)))?
                             .iter()
-                            .map(|envelope| kemlock_app::b64url::encode(envelope))
+                            .map(EarlierPromotionDto::from_view)
                             .collect();
                     }
                     vaults.push(listed);

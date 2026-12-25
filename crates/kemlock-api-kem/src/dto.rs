@@ -2,7 +2,7 @@
 //! bodies refuse unknown fields.
 
 use crate::problem::Problem;
-use kemlock_app::federation_view::{SiblingSet, VaultServers};
+use kemlock_app::federation_view::{EarlierRecord, SiblingSet, VaultServers};
 use kemlock_app::{AppError, DeviceInfo, JoinPolicy, ServerBasics, b64url};
 use kemlock_domain::spaces::CollectionId;
 use kemlock_domain::{
@@ -67,6 +67,30 @@ pub struct ServerEntryDto {
     pub role: String,
 }
 
+/// A promotion before the one a space's vault holds now.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EarlierPromotionDto {
+    /// The signed promotion record, base64url.
+    pub promotion: String,
+    /// The server it made the home.
+    pub server_id: Uuid,
+    /// That server's identity key, base64url; left out when this server no longer holds one that
+    /// verifies the record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_key: Option<String>,
+}
+
+impl EarlierPromotionDto {
+    pub fn from_view(earlier: &EarlierRecord) -> Self {
+        EarlierPromotionDto {
+            promotion: b64url::encode(&earlier.record),
+            server_id: earlier.new_home.0,
+            identity_key: earlier.identity_key.as_deref().map(b64url::encode),
+        }
+    }
+}
+
 /// A federated vault's servers in failover order.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -82,7 +106,7 @@ pub struct VaultServersDto {
     /// For a space that moved more than once: the records before `promotion`, oldest first,
     /// which its chain's `fence`s name. Left out when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub earlier_promotions: Vec<String>,
+    pub earlier_promotions: Vec<EarlierPromotionDto>,
 }
 
 impl VaultServersDto {

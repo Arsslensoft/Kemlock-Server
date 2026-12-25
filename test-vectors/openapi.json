@@ -1553,6 +1553,32 @@
         ],
         "type": "object"
       },
+      "EarlierPromotionDto": {
+        "description": "A promotion before the one a space's vault holds now.",
+        "properties": {
+          "identityKey": {
+            "description": "That server's identity key, base64url; left out when this server no longer holds one that\nverifies the record.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "promotion": {
+            "description": "The signed promotion record, base64url.",
+            "type": "string"
+          },
+          "serverId": {
+            "description": "The server it made the home.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "promotion",
+          "serverId"
+        ],
+        "type": "object"
+      },
       "EditCollectionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -7298,7 +7324,7 @@
           "earlierPromotions": {
             "description": "For a space that moved more than once: the records before `promotion`, oldest first,\nwhich its chain's `fence`s name. Left out when there are none.",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/EarlierPromotionDto"
             },
             "type": "array"
           },

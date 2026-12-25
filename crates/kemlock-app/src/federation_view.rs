@@ -70,6 +70,17 @@ pub struct SiblingSet {
     pub siblings: Vec<Item>,
 }
 
+/// A promotion before the one a vault holds now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EarlierRecord {
+    /// The signed promotion record.
+    pub record: Vec<u8>,
+    /// The server it made the home.
+    pub new_home: ServerId,
+    /// That server's identity key, when this server still holds one that verifies the record.
+    pub identity_key: Option<Vec<u8>>,
+}
+
 /// Whether a peer server answers, as this server's probes of it say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PeerStatus {
@@ -273,7 +284,10 @@ pub trait FederationView: Send + Sync {
     /// The signed promotion records of `vault` before the one it holds now, oldest first, as far
     /// as this server kept them: what a space's chain that missed one names in its `fence`
     /// (docs/crypto.md, "`fence`").
-    fn earlier_promotions(&self, _vault: Owner) -> BoxFut<'_, Result<Vec<Vec<u8>>, StoreError>> {
+    fn earlier_promotions(
+        &self,
+        _vault: Owner,
+    ) -> BoxFut<'_, Result<Vec<EarlierRecord>, StoreError>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 }
