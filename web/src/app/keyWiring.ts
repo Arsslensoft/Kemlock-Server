@@ -3,6 +3,7 @@
 // from main.tsx, so it is tested with the real crypto port: what crosses here is bytes on one side
 // and base64url on the other.
 import { decodeB64 } from '@/lib/b64url';
+import { setStranded } from '@/lib/stranded';
 import type { CryptoPort } from '@/crypto-port';
 import { localReady, OtherAccountError, resealAgain, setKeyWatch, setResealFinisher } from '@/local/gate';
 import { resealJournal } from '@/local/resealJournal';
@@ -17,24 +18,6 @@ export interface KeyWiringDeps extends PersistenceDeps {
   loadFinisher?: (() => Promise<{ finishReseal(account: string): Promise<void> }>) | undefined;
 }
 
-// A replacement is left to finish and its code can't be had, as after a server upgrade under an
-// open page: the sealed stores refuse until a reload, so the page says so (./Root.tsx).
-let stranded = false;
-const listeners = new Set<() => void>();
-
-function setStranded(next: boolean): void {
-  if (stranded === next) return;
-  stranded = next;
-  for (const listener of listeners) listener();
-}
-
-export const isStranded = (): boolean => stranded;
-
-export function subscribeStranded(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => void listeners.delete(listener);
-}
-
 /** Wires it all to `deps.session`; returns what takes the subscriptions off again. */
 export function wireKeys(deps: KeyWiringDeps): () => void {
   const {
@@ -45,7 +28,7 @@ export function wireKeys(deps: KeyWiringDeps): () => void {
     journal = resealJournal,
     loadFinisher = () => import('@/local/finishReseal'),
   } = deps;
-  setStranded(false);
+  setStranded('reseal', false);
   const stopSealing = keepRootSealed(deps);
 
   // A key replacement that a reload or a lock cut short is finished as the vault opens again,
@@ -53,14 +36,15 @@ export function wireKeys(deps: KeyWiringDeps): () => void {
   setResealFinisher(async (account) => {
     // Nothing cut short is nothing to download, and nothing to say if another tab has finished it.
     if (!(await journal.pending(account))) {
-      setStranded(false);
+      setStranded('reseal', false);
       return undefined;
     }
     const finisher = await loadFinisher().catch((error: unknown) => {
-      setStranded(true);
+      // As after a server upgrade under an open page: the sealed stores refuse until a reload
+      setStranded('reseal', true);
       throw error;
     });
-    setStranded(false);
+    setStranded('reseal', false);
     return () => finisher.finishReseal(account);
   });
 

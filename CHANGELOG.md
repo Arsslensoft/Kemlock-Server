@@ -55,6 +55,8 @@ merged changes by their commit titles. This file keeps the summary that people r
   careless copying: the person's devices still hold the key.
 - **A tab left open while the server was updated opens its pages.** It said "Unable to preload CSS", and
   "Try again" said it again. The page loads itself anew once, and stays signed in.
+  Unlocking such a tab said "Something went wrong" however often you tried; it now says that Klavidor was
+  updated and offers to reload.
 - **A new space or a saved item no longer pulls you back.** If you opened another page while it was still
   being made or saved, the web vault moved you to it a moment later.
 - **A space stays usable after a member deletes their account.** When they were the last to save its
