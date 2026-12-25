@@ -23,6 +23,43 @@ merged changes by their commit titles. This file keeps the summary that people r
   other server while the two could not reach each other, those changes and files come home first,
   and only then is the copy deleted. A copy with Sends that were made there is kept until they are
   deleted, and both consoles say so.
+- **Stopping the copy of a vault deletes it on the other server.** That server is told, at once or
+  when it is back, and deletes its copy; an offer not yet accepted can no longer be. If it had made
+  itself the vault's home meanwhile, both consoles say that two servers call themselves the home.
+- **Ending a pairing is told to the other side.** Unpair, which asks the other server to delete, is
+  offered for every paired server, and the console says what it answered. The other console says who
+  ended the pairing. One that could not be told shows that it is turned away, not "offline", and a
+  server that is no longer paired is no longer shown as "Online" with changes waiting.
+- **New devices, rights, members and sign-outs reach the other servers within seconds**, as items
+  do. They waited for the next visit, up to 5 minutes: a device that had just signed in could not
+  sign in at the other server if the first one went down.
+- A vault just accepted on the other server gets its items at once, not up to a minute later.
+- **`KEMLOCK_OPERATOR_NAME` names you to paired servers.** It was ignored there, so every server said
+  "Run by you" and the warnings about another organization never appeared. A server with no name now
+  shows as not named.
+- **A server that has not accepted a vault is no longer shown as holding it.** It says "Not accepted
+  there yet" or "Declined there" on the Federation page and on "Where your vault is stored", not
+  "Replica" and "Online".
+- **The Overview names what waits on the Federation page**: vaults to accept, requests to become a
+  vault's home, and vaults with two homes. It said "Nothing needs a look".
+- The Federation page no longer says Send links never leave this server: the Send links of a personal
+  vault go where the vault is copied.
+- **Spaces are shown by name, not by an id.** "Where your vault is stored" uses each space's own name.
+  The console, which can't read it, says "Space of" and an owner's address, and no longer says a space
+  it does not hold has 0 members.
+- A server's name keeps its port: two servers on one host were both "localhost".
+- On a replica, a change only the home can make (such as a grant) says so and names the home, not
+  "Something went wrong".
+- When servers are paired, the mail that invites someone to a space says which account signs in: the
+  one on this server. To an account whose home is another server, with no password here, it says so.
+- The console says what "Hand over home" does.
+- The buttons of the console's tables stay on screen on a phone and on a laptop, and the storage
+  page's states line up on the right.
+- "Cipher suites" of a paired server lists cipher suites only, not `sig1`, `sig2` and `x-kemlock-...`.
+- **Choosing fewer servers for a vault says which copy is deleted**, also when other servers keep
+  one. Send links that were copied to a server stop opening there when it stops receiving the vault.
+- After a restore from a backup, the server drops the requests to delete copies that the backup still
+  had waiting. Stop copying a vault again if that is still wanted. Erasures of deleted accounts stay.
 
 ## [0.5.1] - 2026-12-25
 
@@ -74,39 +111,6 @@ the phone and the browser extension at the same time.
 
 ### Fixed
 
-- **Stopping the copy of a vault deletes it on the other server.** That server is told, at once or
-  when it is back, and deletes its copy; an offer not yet accepted can no longer be. If it had made
-  itself the vault's home meanwhile, both consoles say that two servers call themselves the home.
-- **Ending a pairing is told to the other side.** Unpair, which asks the other server to delete, is
-  offered for every paired server, and the console says what it answered. The other console says who
-  ended the pairing. One that could not be told shows that it is turned away, not "offline", and a
-  server that is no longer paired is no longer shown as "Online" with changes waiting.
-- **New devices, rights, members and sign-outs reach the other servers within seconds**, as items
-  do. They waited for the next visit, up to 5 minutes: a device that had just signed in could not
-  sign in at the other server if the first one went down.
-- A vault just accepted on the other server gets its items at once, not up to a minute later.
-- **`KEMLOCK_OPERATOR_NAME` names you to paired servers.** It was ignored there, so every server said
-  "Run by you" and the warnings about another organization never appeared. A server with no name now
-  shows as not named.
-- **A server that has not accepted a vault is no longer shown as holding it.** It says "Not accepted
-  there yet" or "Declined there" on the Federation page and on "Where your vault is stored", not
-  "Replica" and "Online".
-- **The Overview names what waits on the Federation page**: vaults to accept, requests to become a
-  vault's home, and vaults with two homes. It said "Nothing needs a look".
-- The Federation page no longer says Send links never leave this server: the Send links of a personal
-  vault go where the vault is copied.
-- **Spaces are shown by name, not by an id.** "Where your vault is stored" uses each space's own name.
-  The console, which can't read it, says "Space of" and an owner's address, and no longer says a space
-  it does not hold has 0 members.
-- A server's name keeps its port: two servers on one host were both "localhost".
-- On a replica, a change only the home can make (such as a grant) says so and names the home, not
-  "Something went wrong".
-- When servers are paired, the mail that invites someone to a space says which account signs in: the
-  one on this server. To an account whose home is another server, with no password here, it says so.
-- The console says what "Hand over home" does.
-- The buttons of the console's tables stay on screen on a phone and on a laptop, and the storage
-  page's states line up on the right.
-- "Cipher suites" of a paired server lists cipher suites only, not `sig1`, `sig2` and `x-kemlock-...`.
 - **"Passwords hidden" hides them in the web vault too.** Someone given a collection of a space with that
   permission saw and copied its passwords there with one click; the extension and the phone app always
   hid them. The web vault now shows and copies neither the password nor a hidden custom field, keeps both
