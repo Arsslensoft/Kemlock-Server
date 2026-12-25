@@ -63,6 +63,26 @@ pub(super) async fn other_home(
     Ok(None)
 }
 
+/// Makes `home` the server that speaks for the account copy `user`, in the caller's transaction.
+pub(super) async fn move_copy(
+    txn: &DatabaseTransaction,
+    user: UserId,
+    home: ServerId,
+) -> Result<(), StoreError> {
+    replicated_accounts::Entity::update_many()
+        .col_expr(replicated_accounts::Column::Home, Expr::value(home.0))
+        // The server a copy was said to come from has no claim on it where it goes now.
+        .col_expr(
+            replicated_accounts::Column::Origin,
+            Expr::value(Option::<Uuid>::None),
+        )
+        .filter(replicated_accounts::Column::UserId.eq(user.0))
+        .exec(txn)
+        .await
+        .store()?;
+    Ok(())
+}
+
 /// The home of `vault`, where it has a federation row.
 async fn home_of(txn: &DatabaseTransaction, vault: Owner) -> Result<Option<ServerId>, StoreError> {
     let (owner_type, owner_id) = owner_parts(vault);
@@ -101,17 +121,7 @@ impl SqlStore {
         lock_meta(&txn).await?;
         if let Some(home) = other_home(&txn, user, peer, me).await? {
             let personal = home_of(&txn, Owner::User(user)).await?;
-            replicated_accounts::Entity::update_many()
-                .col_expr(replicated_accounts::Column::Home, Expr::value(home.0))
-                // The server a copy was said to come from has no claim on it where it goes now.
-                .col_expr(
-                    replicated_accounts::Column::Origin,
-                    Expr::value(Option::<Uuid>::None),
-                )
-                .filter(replicated_accounts::Column::UserId.eq(user.0))
-                .exec(&txn)
-                .await
-                .store()?;
+            move_copy(&txn, user, home).await?;
             if personal != Some(peer) {
                 txn.commit().await.store()?;
                 return Ok(false);

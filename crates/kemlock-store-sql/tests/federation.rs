@@ -174,6 +174,20 @@ async fn vault_settings_cursors_and_home_records_round_trip() {
             .await
             .expect("again")
     );
+    // Two passes writing one index at once: one writes it, the others are told it is held.
+    let same = record(4, 1, HomeStatus::Quarantined);
+    let (first, second, third) = tokio::join!(
+        store.put_home_record(&same),
+        store.put_home_record(&same),
+        store.put_home_record(&same),
+    );
+    let written = [first, second, third].map(|r| r.expect("not an error"));
+    assert_eq!(written.iter().filter(|w| **w).count(), 1, "{written:?}");
+    store
+        .delete_home_records(vault, &[4])
+        .await
+        .expect("tidied");
+
     assert!(
         store
             .put_home_record(&record(2, 1, HomeStatus::Quarantined))

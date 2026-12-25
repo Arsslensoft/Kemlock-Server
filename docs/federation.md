@@ -1002,7 +1002,9 @@ sent it and to itself, and that it is at most 5 minutes old. It then deletes wha
 that peer, and forgets the peer: the vaults the peer is the home of (a space with everything in it;
 for a personal vault the account copy, its items, devices and sessions), the account copies that
 came from the peer, the attachment files of those vaults, the offers the peer made and the event log
-entries it sent. A vault or an account that lives on the receiver is never touched. It answers
+entries it sent. A vault or an account that lives on the receiver is never touched, and neither is a
+copied account that holds anything in a personal vault no server copies here: the peer never had
+it, so that account stays, still marked as a copy of the peer, until an admin erases it. It answers
 `Forgotten` with the counts. The unpairing server removes the peer from the replica order of its
 vaults (a vault left with no replica is Local again), forgets it, and the answer of the route says
 whether the peer was asked and what it said it deleted. **The peer can't be forced to:** a peer that
@@ -1173,8 +1175,10 @@ the home lacks, until the queue is resumed.
 The server acts only for the vault's home as it holds it, and only for its current epoch or a later
 one. It drops the offer of that peer, so an offer not yet accepted can't be accepted any more, and
 deletes an accepted copy as an unpairing does: a space whole, a personal vault with the copied
-account, and the copied accounts of that home that were only there for this vault. Sends copied
-with the vault go too, also when the account stays for a space. The vault's home and epoch are read
+account, and the copied accounts of that home that were only there for this vault. An account that
+holds anything in a personal vault of its own that no server copies here (an item, a file or a Send)
+is never one of those: the space goes and the account stays. Sends copied with the vault go too,
+also when the account stays for a space, and the copied account then follows that space's home. The vault's home and epoch are read
 again under the lock that deletes, so a promotion that got in between stops it. Nothing is
 remembered as erased, so the vault can be offered again. It answers `OfferStatus` with `declined`,
 which completes the entry. Anything else keeps the entry, to be sent again at each visit; a server

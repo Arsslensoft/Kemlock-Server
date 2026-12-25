@@ -6,7 +6,7 @@
 //! `self.writer()` while the transaction is open would wait for itself.
 
 use super::federation::holds_uncovered;
-use super::federation_forget::other_home;
+use super::federation_forget::{move_copy, other_home};
 use super::items::lock_meta;
 use crate::convert::{corrupt, utc};
 use crate::error::{StoreResult, is_unique_violation, map_db};
@@ -1181,6 +1181,12 @@ pub(crate) async fn withdraw_replica_vault(
                 _ => {
                     delete_owner_data(txn, owner_type, owner_id, me, &mut rows).await?;
                     drop_copied_sends(txn, owner_id, None, &mut rows).await?;
+                    // The home of one of those spaces speaks for the copy now, as on unpairing.
+                    if copy
+                        && let Some(next) = other_home(txn, UserId(owner_id), home, me).await?
+                    {
+                        move_copy(txn, UserId(owner_id), next).await?;
+                    }
                 }
             }
         }
@@ -1220,7 +1226,9 @@ pub(crate) async fn withdraw_replica_vault(
                         .await
                         .store()?
                         .is_some();
-                if !from_home || needed {
+                // What the person saved here in a vault of their own goes nowhere else, so an
+                // account that holds any of it stays when the space goes.
+                if !from_home || needed || holds_own_data(txn, user).await? {
                     continue;
                 }
                 if let Some(model) = users::Entity::find_by_id(user).one(txn).await.store()? {
@@ -1243,6 +1251,27 @@ pub(crate) async fn withdraw_replica_vault(
         blobs: rows.blobs,
         accounts,
     }))
+}
+
+/// Whether the personal vault of `user` holds anything here: an item or one of its other
+/// versions, an attachment or a Send. Ask only of a vault no other server copies here.
+async fn holds_own_data(txn: &DatabaseTransaction, user: Uuid) -> Result<bool, StoreError> {
+    let owner = Owner::User(UserId(user));
+    let owner_type = i16::from(Owner::TYPE_USER);
+    Ok(holds_uncovered(txn, owner, &VersionVector::new()).await?
+        || attachments::Entity::find()
+            .filter(attachments::Column::OwnerType.eq(owner_type))
+            .filter(attachments::Column::OwnerId.eq(user))
+            .one(txn)
+            .await
+            .store()?
+            .is_some()
+        || sends::Entity::find()
+            .filter(sends::Column::OwnerId.eq(user))
+            .one(txn)
+            .await
+            .store()?
+            .is_some())
 }
 
 /// Drops what is queued for other servers about a vault that leaves this one though nobody
@@ -1430,9 +1459,10 @@ impl SqlStore {
                 .store()?;
         }
         if let When::StillOf(peer) = when
-            && other_home(&txn, user.id, peer, self.origin())
+            && (other_home(&txn, user.id, peer, self.origin())
                 .await?
                 .is_some()
+                || holds_data_the_peer_never_had(&txn, user.id.0).await?)
         {
             txn.rollback().await.store()?;
             return Ok(None);
@@ -1484,6 +1514,20 @@ impl SqlStore {
             }
         }
     }
+}
+
+/// Whether the account copy `user` holds things in a personal vault no other server copies
+/// here: the server its account came from never had them, so they don't go with it.
+async fn holds_data_the_peer_never_had(
+    txn: &DatabaseTransaction,
+    user: Uuid,
+) -> Result<bool, StoreError> {
+    let copied = vault_federation::Entity::find_by_id((i16::from(Owner::TYPE_USER), user))
+        .one(txn)
+        .await
+        .store()?
+        .is_some();
+    Ok(!copied && holds_own_data(txn, user).await?)
 }
 
 /// Whether no admin but `user` could sign in: none, or each disabled or due to be erased.

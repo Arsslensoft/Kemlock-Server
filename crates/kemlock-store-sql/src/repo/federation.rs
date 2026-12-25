@@ -1587,11 +1587,16 @@ impl VaultRepo for SqlStore {
         if exists {
             return Ok(false);
         }
-        home_records::Entity::insert(home_records::active(stored)?)
+        // Another pass may have written this index since the read above: the key says so.
+        match home_records::Entity::insert(home_records::active(stored)?)
             .exec(self.writer())
             .await
-            .store()?;
-        Ok(true)
+            .store()
+        {
+            Ok(_) => Ok(true),
+            Err(StoreError::Duplicate) => Ok(false),
+            Err(err) => Err(err),
+        }
     }
 
     async fn home_records(

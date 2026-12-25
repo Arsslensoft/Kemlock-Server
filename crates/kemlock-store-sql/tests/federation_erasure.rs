@@ -2016,3 +2016,107 @@ async fn a_withdrawn_space_goes_with_the_account_copies_that_were_only_here_for_
             .is_some()
     );
 }
+
+/// An account that is here only as a member of a space homed at `home`, with nothing of its own.
+async fn member_copy(store: &SqlStore, home: ServerId) -> (UserId, SpaceId) {
+    let id = UserId::random();
+    assert_eq!(
+        store
+            .apply_member_account(
+                Owner::Space(SpaceId::random()),
+                home,
+                &copy_of(id, &unique_email("ada")),
+            )
+            .await,
+        Ok(MemberApply::Applied)
+    );
+    (id, space_homed_at(store, home, id).await)
+}
+
+/// Three such accounts, each in a space of its own: one saved an item in its own vault here, one
+/// made a Send here, one did neither.
+async fn member_copies(store: &SqlStore, home: ServerId) -> ([(UserId, SpaceId); 3], ItemId, SendId) {
+    let saved = member_copy(store, home).await;
+    let sent = member_copy(store, home).await;
+    let bare = member_copy(store, home).await;
+    let item = ItemId::random();
+    put(store, draft(item, Owner::User(saved.0), None, 1)).await;
+    let send = note(sent.0);
+    SendRepo::add_send(store, &send)
+        .await
+        .expect("a Send");
+    ([saved, sent, bare], item, send.id)
+}
+
+async fn kept_with_what_they_saved(store: &SqlStore, users: [UserId; 3], item: ItemId, send: SendId) {
+    let [saved, sent, bare] = users;
+    assert!(UserRepo::by_id(store, saved).await.expect("read").is_some());
+    assert!(ItemStore::get(store, item).await.expect("read").is_some());
+    assert!(UserRepo::by_id(store, sent).await.expect("read").is_some());
+    assert!(SendSync::send_row(store, send).await.expect("read").is_some());
+    assert_eq!(UserRepo::by_id(store, bare).await, Ok(None));
+}
+
+#[tokio::test]
+async fn a_withdrawn_space_takes_no_account_that_saved_something_of_its_own() {
+    let store = memory().await;
+    let home = ServerId::random();
+    let (members, item, send) = member_copies(&store, home).await;
+
+    for (_, space) in members {
+        gone(
+            VaultErasure::withdraw_vault(
+                &store,
+                Owner::Space(space),
+                home,
+                1,
+                &VersionVector::new(),
+            )
+            .await,
+        );
+        assert_eq!(store.get_vault(Owner::Space(space)).await, Ok(None));
+    }
+
+    kept_with_what_they_saved(&store, members.map(|(user, _)| user), item, send).await;
+}
+
+#[tokio::test]
+async fn unpairing_takes_no_account_that_saved_something_of_its_own() {
+    let store = memory().await;
+    let home = ServerId::random();
+    let (members, item, send) = member_copies(&store, home).await;
+
+    store.forget_peer(home).await.expect("forgotten");
+
+    for (_, space) in members {
+        assert_eq!(store.get_vault(Owner::Space(space)).await, Ok(None));
+    }
+    kept_with_what_they_saved(&store, members.map(|(user, _)| user), item, send).await;
+}
+
+#[tokio::test]
+async fn a_withdrawn_copy_that_stays_for_a_space_follows_that_space_s_home() {
+    let store = memory().await;
+    let (home, other) = (ServerId::random(), ServerId::random());
+    let (ada, _) = copy_with_a_send(&store, home, other).await;
+
+    gone(
+        VaultErasure::withdraw_vault(&store, Owner::User(ada), home, 1, &VersionVector::new())
+            .await,
+    );
+
+    // The space's home speaks for the account now: before, only the home that withdrew did.
+    let account = copy_of(ada, &unique_email("ada"));
+    assert_eq!(
+        store
+            .apply_member_account(Owner::Space(SpaceId::random()), other, &account)
+            .await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(
+        store
+            .apply_member_account(Owner::Space(SpaceId::random()), home, &account)
+            .await,
+        Ok(MemberApply::Refused)
+    );
+}
