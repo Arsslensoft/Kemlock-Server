@@ -5,11 +5,12 @@ import { api, queryClient, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import { floorStore, spaceDeps, vaultHooks } from '@/features/spaces/deps';
 import { createVaultChainedSpaceStore, createVaultSyncCoordinator } from '@/spaces/chainedSync';
-import { shownCollectionsKey, writableCollectionsKey } from '@/features/spaces/refresh';
+import { type SpaceAccess, loadSpaceAccess } from '@/features/spaces/access';
+import { spaceAccessKey } from '@/features/spaces/refresh';
 import { isOpenedUnsigned, openedReadOnlyReason } from '@/features/spaces/boxes';
-import { createSpaceKeyLoader, loadWritableCollections } from '@/features/spaces/keys';
+import { createSpaceKeyLoader } from '@/features/spaces/keys';
 import { duplicatesViewStore } from '@/features/duplicates/viewState';
-import { type CollectionAccess, isListed, isPasswordHidden, loadCollectionAccess } from '@/features/reports/hidden';
+import { isListed, isPasswordHidden } from '@/features/reports/hidden';
 import { requestsAfterSave, requestsAfterSync } from '@/features/reports/requestsAfterSave';
 import { manifestKeeper, spaceHeld, writeChecker } from '@/manifest/instance';
 import { checkSpaceChain } from '@/features/spaces/chain';
@@ -438,7 +439,7 @@ export function clearVault(): void {
   // What the person had narrowed the lists to is theirs, not the next person's at this browser.
   vaultFilterStore.reset();
   duplicatesViewStore.reset();
-  queryClient.removeQueries({ queryKey: writableCollectionsKey });
+  queryClient.removeQueries({ queryKey: spaceAccessKey });
   queryClient.removeQueries({ queryKey: unlistedKey });
   queryClient.removeQueries({ queryKey: keptKey });
   queryClient.removeQueries({ queryKey: vaultKey });
@@ -490,13 +491,24 @@ export function useKindCounts(): SidebarCounts {
   );
 }
 
+/** How soon a read of the spaces that didn't get through is tried again. */
+const ACCESS_AGAIN_MS = 15_000;
+
+/** What the person may do in every space (features/spaces/access.ts), read once for all that asks. */
+const accessQuery = {
+  queryKey: spaceAccessKey,
+  queryFn: () => loadSpaceAccess(spaceDeps, queryClient.getQueryData<SpaceAccess>(spaceAccessKey)),
+  staleTime: 60_000,
+  refetchInterval: ({ state }: { state: { data: SpaceAccess | undefined; status: string } }) =>
+    state.status === 'error' || state.data?.partial === true ? ACCESS_AGAIN_MS : false,
+} as const;
+const writableOf = (access: SpaceAccess) => access.writable;
+const shownOf = (access: SpaceAccess) => access.shown;
+const heldOf = (access: SpaceAccess) => access.held;
+
 /** The collections of the account's spaces that a new item may be saved to. */
 export function useWritableCollections() {
-  return useQuery({
-    queryKey: writableCollectionsKey,
-    queryFn: () => loadWritableCollections(spaceDeps),
-    staleTime: 60_000,
-  });
+  return useQuery({ ...accessQuery, select: writableOf });
 }
 
 /**
@@ -508,15 +520,6 @@ export function useCanWrite(): (item: VaultItem) => boolean {
   const collections = useWritableCollections();
   return useMemo(() => (item) => canWriteItem(item, collections.data), [collections.data]);
 }
-
-const accessQuery = {
-  queryKey: shownCollectionsKey,
-  queryFn: () => loadCollectionAccess(spaceDeps),
-  staleTime: 60_000,
-  retry: false,
-} as const;
-const shownOf = (access: CollectionAccess) => access.shown;
-const heldOf = (access: CollectionAccess) => access.held;
 
 /** The collections of the account's spaces whose passwords this person may read. */
 export function useShownCollections() {

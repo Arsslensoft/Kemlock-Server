@@ -8,12 +8,14 @@ import { restoreSession } from '@/app/persistence';
 import { createAppRouter } from '@/app/router';
 import { forgetEndedSession, lockVault, signOut } from '@/app/actions';
 import { startAutoLock } from '@/app/autoLock';
-import { startLive } from '@/app/live';
+import { spaced, startLive } from '@/app/live';
 import { startSessionCheck } from '@/app/sessionCheck';
 import { startOtherSessionsCleanup } from '@/app/otherSessionsCleanup';
 import { createDevicesApi } from '@/api/devices';
 import { hasDeviceId } from '@/lib/device';
 import { createPoliciesApi } from '@/api/policies';
+import type { SpaceAccess } from '@/features/spaces/access';
+import { spaceAccessKey } from '@/features/spaces/refresh';
 import { hasUnsavedItemForm } from '@/features/vault/forms/unsaved';
 import { sessionEndedTarget } from '@/app/sessionEnded';
 import { takeInviteToken } from '@/features/invite/token';
@@ -115,14 +117,22 @@ void restored.then(() =>
 startSessionCheck({ open: () => session.getState().status === 'unlocked', ping: () => api.accountKeys() });
 
 // What another device changes shows here at once: the vault, and the lists a sign-in request, a
-// space (with what may be written and read in it) or an emergency contact changes. Only what is on screen is
-// read again.
-const LIVE = /^(vault|devices|spaces|writable-collections|shown-collections|security,emergency)(,|$)/;
+// space or an emergency contact changes. Only what is on screen is read again. What may be done in the
+// spaces takes requests for each of them, and most changes are to items: with changes coming in one after
+// the other it is read again now and then, the less often the more spaces there are.
+const LIVE = /^(vault|devices|spaces|security,emergency)(,|$)/;
+const readAccess = spaced(
+  () => queryClient.invalidateQueries({ queryKey: spaceAccessKey }),
+  () => Math.max(10_000, 2_000 * (queryClient.getQueryData<SpaceAccess>(spaceAccessKey)?.spaces ?? 0)),
+);
 startLive({
   open: () => session.getState().status === 'unlocked',
   subscribe: (listener) => session.subscribe(listener),
   connect: () => api.live(),
-  sync: () => queryClient.invalidateQueries({ predicate: ({ queryKey }) => LIVE.test(queryKey.join()) }),
+  sync: () => {
+    readAccess();
+    return queryClient.invalidateQueries({ predicate: ({ queryKey }) => LIVE.test(queryKey.join()) });
+  },
 });
 
 createRoot(root).render(

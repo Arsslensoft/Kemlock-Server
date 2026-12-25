@@ -15,7 +15,7 @@ merged changes by their commit titles. This file keeps the summary that people r
 - **The web vault follows the other devices at once.** While it is open it holds a live connection,
   as the phone app and the browser extension do: a login added on the phone shows within a second or
   so, not at the next read half a minute later. Behind a proxy that lets no WebSocket through, the
-  read every 30 seconds goes on as before.
+  read every 30 seconds goes on as before. Changes close behind each other are read together.
 - **A warning when your vault has only one way in.** An account made by single sign-on has no master
   password, so only its signed-in devices can open its vault. The web vault now says so until there
   is a Recovery Kit or a passkey that opens the vault.
@@ -47,6 +47,8 @@ merged changes by their commit titles. This file keeps the summary that people r
   careless copying: the person's devices still hold the key.
 - **A tab left open while the server was updated opens its pages.** It said "Unable to preload CSS", and
   "Try again" said it again. The page loads itself anew once, and stays signed in.
+- A space that couldn't be read for a moment, or a server that asked for a pause, no longer takes the
+  space out of "Save to" and turns off "Restore" until the page is opened anew.
 - **A change to who may open what in a space shows at once**, and so do an accepted invitation and a
   removal. An open page went by the old permission for up to a minute, and the phone until its next
   sync.

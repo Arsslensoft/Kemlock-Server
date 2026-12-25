@@ -13,14 +13,14 @@ describe('locking the vault', () => {
     session.signedIn({ email: 'sam@example.co', userId: 'u', deviceId: 'd', admin: false });
     session.unlocked();
     queryClient.setQueryData(['vault'], []);
-    queryClient.setQueryData(['writable-collections'], []);
+    queryClient.setQueryData(['space-access'], { writable: [] });
     queryClient.setQueryData(['spaces'], [{ name: 'decrypted' }]);
     queryClient.setQueryData(['spaces', 'one'], { name: 'decrypted' });
     queryClient.setQueryData(['sends'], [{ linkKey: 'secret' }]);
     queryClient.setQueryData(['config'], { setup: 'complete' });
     queryClient.setQueryData(['placement'], { ready: true });
     await lockVault();
-    for (const key of [['vault'], ['writable-collections'], ['spaces'], ['spaces', 'one'], ['sends']]) {
+    for (const key of [['vault'], ['space-access'], ['spaces'], ['spaces', 'one'], ['sends']]) {
       expect(queryClient.getQueryData(key), key.join('/')).toBeUndefined();
     }
     expect(queryClient.getQueryData(['config'])).toEqual({ setup: 'complete' });

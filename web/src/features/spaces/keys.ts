@@ -15,6 +15,14 @@ import type { SpaceDeps } from './model';
 
 const EDIT: CollectionPermission[] = ['edit', 'edit-hide-passwords', 'manage'];
 
+/** The space's chain couldn't be read just now: that says nothing of its keys, and the next try may. */
+export class SpaceUnreachableError extends Error {
+  constructor() {
+    super("the space can't be reached");
+    this.name = 'SpaceUnreachableError';
+  }
+}
+
 /**
  * Opens the space key and every collection key sealed to this account, and returns the space.
  * A space with a chain opens them through it (at the chain's version, under its commitments) and
@@ -32,10 +40,12 @@ export async function openSpaceKeys(deps: SpaceDeps, spaceId: string): Promise<S
 export async function openSpaceKeysRead(
   deps: SpaceDeps,
   spaceId: string,
+  read?: SpaceViewDto,
 ): Promise<{ view: SpaceViewDto; readOnly: string[] }> {
-  const view = await deps.api.get(spaceId);
+  const view = read ?? (await deps.api.get(spaceId));
   const me = signedInAccount(deps, view.me.user);
   const trust = await checkSpaceChain(deps, spaceId, me);
+  if (trust.kind === 'unverified' && trust.reason === 'unreachable') throw new SpaceUnreachableError();
   if (trust.kind === 'unverified' || trust.kind === 'first-contact') {
     throw new Error("the space can't be checked");
   }
@@ -162,51 +172,43 @@ export function canEditCollection(
 }
 
 /**
- * The collections of the spaces this account belongs to that it holds a key for and may edit, with
- * their names opened. A space whose keys do not open is left out, not an error.
+ * The collections of a space (`read`, as the server gives it) that this account holds a key for and may
+ * edit, with their names opened. Throws when the space's keys don't open.
  */
-export async function loadWritableCollections(deps: SpaceDeps): Promise<WritableCollection[]> {
-  const summaries = await deps.api.list();
+export async function writableIn(deps: SpaceDeps, read: SpaceViewDto): Promise<WritableCollection[]> {
+  const spaceId = read.space.id;
+  const { view, readOnly } = await openSpaceKeysRead(deps, spaceId, read);
+  // Nothing is written while a restored server's brought-back member is in the space.
+  if (spaceWritesHeld(spaceId)) return [];
+  // A read-only space key (unsigned, untrusted sealer, or former member) offers nothing for writing.
+  if (readOnly.includes('space') || openedReadOnlyReason(spaceId) !== undefined) return [];
+  const held = new Set(view.collectionKeys.map((copy) => copy.collection));
+  const name = (kind: 'space' | 'collection', id: string, sealed: string) =>
+    deps.crypto.openName({
+      spaceId,
+      keyVersion: view.space.keyVersion,
+      kind,
+      id,
+      ciphertext: decodeB64(sealed),
+    });
+  const spaceName = await name('space', spaceId, view.space.name);
   const out: WritableCollection[] = [];
-  for (const summary of summaries) {
-    if (summary.member.state !== 'confirmed' || !summary.member.sealedSpaceKey) continue;
-    const spaceId = summary.space.id;
-    try {
-      const { view, readOnly } = await openSpaceKeysRead(deps, spaceId);
-      // Nothing is written while a restored server's brought-back member is in the space.
-      if (spaceWritesHeld(spaceId)) continue;
-      // A read-only space key (unsigned, untrusted sealer, or former member) offers nothing for writing.
-      if (readOnly.includes('space') || openedReadOnlyReason(spaceId) !== undefined) continue;
-      const held = new Set(view.collectionKeys.map((copy) => copy.collection));
-      const name = (kind: 'space' | 'collection', id: string, sealed: string) =>
-        deps.crypto.openName({
-          spaceId,
-          keyVersion: view.space.keyVersion,
-          kind,
-          id,
-          ciphertext: decodeB64(sealed),
-        });
-      const spaceName = await name('space', spaceId, view.space.name);
-      for (const collection of view.collections) {
-        if (!held.has(collection.id) || !canEditCollection(view, view.groups, collection.id)) continue;
-        // A key opened read-only (unsigned, untrusted sealer, or former member) is not offered for writing.
-        if (
-          readOnly.includes(`collection:${collection.id}`) ||
-          openedReadOnlyReason(spaceId, collection.id) !== undefined
-        ) {
-          continue;
-        }
-        out.push({
-          spaceId,
-          spaceName,
-          collectionId: collection.id,
-          collectionName: await name('collection', collection.id, collection.name),
-          hidesPasswords: collectionHidesPasswords(view, view.groups, collection.id),
-        });
-      }
-    } catch {
-      // This space's keys did not open here: it offers nothing, and the others still do.
+  for (const collection of view.collections) {
+    if (!held.has(collection.id) || !canEditCollection(view, view.groups, collection.id)) continue;
+    // A key opened read-only (unsigned, untrusted sealer, or former member) is not offered for writing.
+    if (
+      readOnly.includes(`collection:${collection.id}`) ||
+      openedReadOnlyReason(spaceId, collection.id) !== undefined
+    ) {
+      continue;
     }
+    out.push({
+      spaceId,
+      spaceName,
+      collectionId: collection.id,
+      collectionName: await name('collection', collection.id, collection.name),
+      hidesPasswords: collectionHidesPasswords(view, view.groups, collection.id),
+    });
   }
   return out;
 }

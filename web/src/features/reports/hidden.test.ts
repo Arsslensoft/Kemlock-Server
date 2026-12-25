@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { CollectionDto, GrantDto, MemberDto, SpaceSummaryDto, SpaceViewDto } from '@/api/spaces';
-import { isListed, isPasswordHidden, loadCollectionAccess, shownCollections } from './hidden';
+import { describe, expect, it } from 'vitest';
+import type { CollectionDto, GrantDto, MemberDto } from '@/api/spaces';
+import { isListed, isPasswordHidden, shownCollections } from './hidden';
 
 const me = (role: MemberDto['role']) => ({ user: 'u1', role, state: 'confirmed' }) as MemberDto;
 const grant = (grantee: string, permission: GrantDto['permission'], collection = 'c1'): GrantDto => ({ collection, grantee, permission });
@@ -67,24 +67,6 @@ describe('isPasswordHidden', () => {
   it('judges an item with no collection by the rule for an unknown one', () => {
     expect(isPasswordHidden({ owner: 'space:s1' }, new Set(['s1:c1', 's1:']))).toBe(false);
     expect(isPasswordHidden({ owner: 'space:s1' }, new Set(['s1:c1']))).toBe(true);
-  });
-});
-
-describe('loadCollectionAccess', () => {
-  const summary = (id: string, state: MemberDto['state']) => ({ space: { id }, member: { state } }) as unknown as SpaceSummaryDto;
-
-  it('joins the confirmed spaces, and leaves out a space the person is not a member of yet', async () => {
-    const views: Record<string, SpaceViewDto> = {
-      s1: view('member', [grant('user:u1', 'view')]) as unknown as SpaceViewDto,
-      s2: view('member', [grant('user:u1', 'view', 'c2'), grant('user:u1', 'view-hide-passwords')]) as unknown as SpaceViewDto,
-    };
-    const get = vi.fn(async (id: string) => ({ ...views[id], groups }) as SpaceViewDto);
-    const api = { list: async () => [summary('s1', 'confirmed'), summary('s2', 'confirmed'), summary('s3', 'invited')], get };
-    const { shown, held } = await loadCollectionAccess({ api } as never);
-    expect([...shown].sort()).toEqual(['s1:', 's1:c1', 's2:', 's2:c2']);
-    expect([...held].sort()).toEqual(['s1:c1', 's2:c1', 's2:c2']);
-    expect(get).not.toHaveBeenCalledWith('s3');
-    expect(isPasswordHidden({ owner: 'space:s3', collectionId: 'c1' }, shown)).toBe(true);
   });
 });
 

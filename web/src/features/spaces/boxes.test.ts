@@ -35,7 +35,8 @@ import {
   memberView,
   spaceView,
 } from './fixtures';
-import { loadWritableCollections, openSpaceKeys } from './keys';
+import { loadSpaceAccess } from './access';
+import { openSpaceKeys } from './keys';
 import type { SpaceDeps } from './model';
 
 const BOX = utf8('collection-box');
@@ -659,7 +660,7 @@ describe('unchained confirmation replay and unpinned sealer restriction', () => 
     );
 
     // Neither the space nor collection is offered for item writes: both opened read-only (`unsigned`).
-    expect(await loadWritableCollections(deps)).toEqual([]);
+    expect((await loadSpaceAccess(deps)).writable).toEqual([]);
     expect(crypto.calls).toContain(`openSpace:${SPACE}:unsigned`);
     expect(crypto.calls).toContain(`openCollection:${FINANCE}:unsigned`);
     expect(crypto.calls).not.toContain(`openSpace:${SPACE}`);
@@ -669,7 +670,7 @@ describe('unchained confirmation replay and unpinned sealer restriction', () => 
     // Once Lee is explicitly pinned in this browser, the same boxes open writable.
     await deps.pins?.save(ME, LEE, await fingerprintTextOf(lee));
     crypto.calls.length = 0;
-    const writable = await loadWritableCollections(deps);
+    const writable = (await loadSpaceAccess(deps)).writable;
     expect(writable.map((entry) => entry.collectionId)).toEqual([FINANCE]);
     expect(crypto.calls).toContain(`openSpace:${SPACE}`);
     expect(crypto.calls).toContain(`openCollection:${FINANCE}`);

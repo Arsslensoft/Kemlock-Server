@@ -370,7 +370,8 @@ export function createManifestKeeper(deps: KeeperDeps) {
   const leftOut = new Map<string, string[]>();
   const agreed = new Map<string, Set<string>>();
   let complete = false;
-  let dirty = false;
+  /** The owners something changed for since their last check. */
+  const dirty = new Set<string>();
   let lastVerify = 0;
   /** Bumped by `reset`: work that began before it drops what it found. */
   let epoch = 0;
@@ -686,22 +687,28 @@ export function createManifestKeeper(deps: KeeperDeps) {
   const isHeld = async (owner: string): Promise<boolean> =>
     owner.startsWith('space:') && deps.held !== undefined && (await deps.held(owner.slice('space:'.length)));
 
-  async function runVerify(): Promise<void> {
+  /** Checks every owner (`all`), or only those something changed for. */
+  async function runVerify(all: boolean): Promise<void> {
     const account = deps.accountId();
     if (!account || !complete) return;
     const mine = epoch;
-    // A change that lands while this runs makes the next sync check again.
-    dirty = false;
-    let member: Set<string> | null = null;
-    try {
-      const listed = await deps.spaces?.();
-      if (listed) member = new Set(listed.map((id) => `space:${id}`));
-    } catch {
-      // No list: spaces that served items are checked, and a missing manifest says nothing.
-    }
     const own = `user:${account}`;
-    const owners = new Set([own, ...(member ?? [...ledgers.keys()])]);
-    if (member) for (const owner of results.keys()) if (!owners.has(owner)) results.delete(owner);
+    // A change that lands while this runs makes the next sync check again.
+    const changed = new Set(dirty);
+    dirty.clear();
+    if (!all && changed.size === 0) return;
+    let member: Set<string> | null = null;
+    if (all || [...changed].some((owner) => owner !== own)) {
+      try {
+        const listed = await deps.spaces?.();
+        if (listed) member = new Set(listed.map((id) => `space:${id}`));
+      } catch {
+        // No list: spaces that served items are checked, and a missing manifest says nothing.
+      }
+    }
+    const every = new Set([own, ...(member ?? [...ledgers.keys()])]);
+    if (member) for (const owner of results.keys()) if (!every.has(owner)) results.delete(owner);
+    const owners = all ? every : [...changed].filter((owner) => every.has(owner));
     for (const owner of owners) {
       try {
         if (await isHeld(owner)) {
@@ -714,7 +721,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
       }
       if (mine !== epoch) return;
     }
-    lastVerify = now();
+    if (all) lastVerify = now();
     publishWarning();
   }
 
@@ -908,7 +915,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
       cancelTimer?.();
       cancelTimer = undefined;
       complete = false;
-      dirty = false;
+      dirty.clear();
       lastVerify = 0;
       setWarning(NO_WARNING);
     },
@@ -961,7 +968,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
                 signed: have.signed === true || served.signed === true,
                 ...(served.mine ? { mine: true } : {}),
               });
-              dirty = true;
+              dirty.add(dto.owner);
             }
             return;
           }
@@ -972,7 +979,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
             ? { revision: have.revision, hash: have.hash }
             : have?.kept;
         ledger.set(dto.id, !served.opened && !served.deleted && took ? { ...served, kept: took } : served);
-        dirty = true;
+        dirty.add(dto.owner);
       });
     },
 
@@ -1057,7 +1064,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
             publishWarning();
           }
           pending.add(dto.owner);
-          dirty = true;
+          dirty.add(dto.owner);
         });
         if (pending.size > 0 && mine === epoch) planPublish();
       });
@@ -1184,15 +1191,16 @@ export function createManifestKeeper(deps: KeeperDeps) {
     },
 
     /**
-     * Checks the ledger against the manifests, when something changed or it has been a while (or
-     * `force`). Never throws: a server that can't be reached leaves the last answer standing.
+     * Checks the ledger against the manifests: of the owners something changed for, and of every one
+     * when it has been a while (or `force`). Never throws: a server that can't be reached leaves the
+     * last answer standing.
      */
     verify(force = false): Promise<void> {
       if (!complete) return Promise.resolve();
-      if (!force && !dirty && now() - lastVerify < VERIFY_EVERY_MS) return Promise.resolve();
       return serially(async () => {
+        // What a sync has just served counts as a change once it is in the ledger, not before.
         await ledgerTail;
-        await runVerify();
+        await runVerify(force || now() - lastVerify >= VERIFY_EVERY_MS);
       }).catch(() => undefined);
     },
 

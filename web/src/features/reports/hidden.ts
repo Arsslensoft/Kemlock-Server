@@ -4,9 +4,8 @@
 // `password: null` for it, so it is neither compared for reuse nor sent to Pwned Passwords. The rest of the
 // vault neither shows nor copies it, nor the item's hidden custom fields, and keeps the item in its space.
 import type { GroupDto, SpaceViewDto } from '@/api/spaces';
-import type { SpaceDeps } from '@/features/spaces/model';
 import { type VaultItem, spaceOf } from '@/features/vault/vault';
-import { hidesPasswordsFrom, holdsCollection } from './spaceAccess';
+import { hidesPasswordsFrom } from './spaceAccess';
 
 /**
  * The `spaceId:collectionId` of every collection of a space whose passwords the person may read, and
@@ -25,27 +24,6 @@ export function shownCollections(
   }
   if (!hidesPasswordsFrom(view, groups, undefined)) shown.add(`${space}:`);
   return shown;
-}
-
-/** What the person may open of their confirmed spaces, as `spaceId:collectionId` keys. */
-export interface CollectionAccess {
-  /** The collections whose passwords they may read (`shownCollections`). */
-  shown: Set<string>;
-  /** The collections they hold a grant of, whatever it allows. */
-  held: Set<string>;
-}
-
-export async function loadCollectionAccess(deps: Pick<SpaceDeps, 'api'>): Promise<CollectionAccess> {
-  const shown = new Set<string>();
-  const held = new Set<string>();
-  for (const summary of await deps.api.list()) {
-    if (summary.member.state !== 'confirmed') continue;
-    const space = summary.space.id;
-    const view = await deps.api.get(space);
-    for (const key of shownCollections(space, view, view.groups)) shown.add(key);
-    for (const { id } of view.collections) if (holdsCollection(view, view.groups, id)) held.add(`${space}:${id}`);
-  }
-  return { shown, held };
 }
 
 /**
