@@ -1,16 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppendChainRequest, SpacesApi } from '@/api/spaces';
+import type { AppendChainRequest, SpaceSummaryDto, SpacesApi } from '@/api/spaces';
 import { SHARED_MS, forgetChainReads, sharingChainReads } from './chainReads';
 
 const chain = vi.fn<SpacesApi['chain']>();
 const appendChain = vi.fn<SpacesApi['appendChain']>();
-const api = sharingChainReads({ chain, appendChain } as unknown as SpacesApi);
+const list = vi.fn<SpacesApi['list']>();
+const api = sharingChainReads({ chain, appendChain, list } as unknown as SpacesApi);
 
 beforeEach(() => {
   vi.useFakeTimers();
   forgetChainReads();
   chain.mockReset().mockImplementation(async () => []);
   appendChain.mockReset().mockResolvedValue({ link: 'x', seq: 1 });
+  list.mockReset().mockResolvedValue([
+    { space: { id: 's1' }, chainHead: { link: 'x', seq: 3 } },
+    { space: { id: 's2' }, chainHead: null },
+  ] as SpaceSummaryDto[]);
 });
 afterEach(() => vi.useRealTimers());
 
@@ -55,5 +60,30 @@ describe('reads of a chain close to each other', () => {
     await expect(api.chain('s1', 3)).rejects.toThrow('offline');
     await api.chain('s1', 3);
     expect(chain).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the last record of a chain', () => {
+  it('is told for all the spaces by one list, also one the page asked for itself', async () => {
+    await api.list();
+    expect(await api.headOf('s1')).toEqual({ link: 'x', seq: 3 });
+    expect(await api.headOf('s2')).toBeUndefined();
+    expect(await api.headOf('s3')).toBeUndefined();
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it('is asked for again a moment later, and once something changed', async () => {
+    await api.headOf('s1');
+    vi.advanceTimersByTime(SHARED_MS);
+    await api.headOf('s1');
+    expect(list).toHaveBeenCalledTimes(2);
+    forgetChainReads();
+    await api.headOf('s1');
+    expect(list).toHaveBeenCalledTimes(3);
+  });
+
+  it('is not known while the list can\'t be read', async () => {
+    list.mockRejectedValueOnce(new Error('offline'));
+    expect(await api.headOf('s1')).toBeUndefined();
   });
 });

@@ -69,6 +69,7 @@ merged changes by their commit titles. This file keeps the summary that people r
 - The phone app and the browser extension read only the spaces a change touched. Someone in ten spaces used
   up the requests their device may make with the third change in a minute. The server's list of spaces
   now names the last record of each one's signed changes, from which the apps tell.
+  The web vault tells from it too: with thirteen spaces one new login made it ask 40 times, now 11.
 - An error at the top of a page stays in view while you scroll, and after you delete your account the
   sign-in page says so.
 - A space that couldn't be read for a moment, or a server that asked for a pause, no longer takes the

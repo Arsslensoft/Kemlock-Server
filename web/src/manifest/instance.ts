@@ -1,7 +1,6 @@
 // The app's manifest keeper: the real API, the real worker, this browser's IndexedDB.
 import { createBundlesApi } from '@/api/bundles';
 import { createManifestsApi } from '@/api/manifests';
-import { createSpacesApi } from '@/api/spaces';
 import { onLeaving } from '@/app/forget';
 import { api, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
@@ -16,7 +15,7 @@ import { type WriteVerdict, createWriteChecker } from './writes';
 
 const accountId = () => session.getState().userId;
 
-const spacesApi = createSpacesApi(api);
+const spacesApi = spaceDeps.api;
 const spaceSigner = createSpaceSigner({
   spaces: spacesApi,
   crypto: vaultCrypto,

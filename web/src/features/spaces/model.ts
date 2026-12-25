@@ -17,7 +17,6 @@ import type {
   SpaceRole,
   SpaceSummaryDto,
   SpaceViewDto,
-  SpacesApi,
 } from '@/api/spaces';
 import { isApiError } from '@/api/errors';
 import { SpaceWritesHeldError } from '@/lib/errors';
@@ -42,6 +41,7 @@ import type { SpaceCrypto } from '@/spaces/crypto';
 import { openSpaceKeys } from './keys';
 import { resealSpaceReportMeta } from '@/features/reports/spaceReportStore';
 import {
+  type ChainDeps,
   type SpaceTrust,
   checkSpaceChain,
   nameVersionOf,
@@ -61,7 +61,7 @@ import {
 import { MemberNotVerified, type Recipient, checkBundle, verifiedRecipient } from './verify';
 
 export interface SpaceDeps {
-  api: SpacesApi;
+  api: ChainDeps['api'];
   crypto: SpaceCrypto;
   newId?: () => string;
   /** Where this browser keeps the anchors of the chains it verified; its IndexedDB when left out. */

@@ -67,7 +67,48 @@ describe('loadSpaceAccess', () => {
     const { deps, get } = rig({ s1: views.s1 });
     get.mockRejectedValue(busy());
     const access = await loadSpaceAccess(deps);
-    expect(access).toEqual({ writable: [], shown: new Set(), held: new Set(), spaces: 1, partial: true });
+    expect(access).toEqual({ writable: [], shown: new Set(), held: new Set(), spaces: 1, heads: new Map(), partial: true });
+  });
+
+  describe('with the last record of each chain in the list', () => {
+    const at = (id: string, seq: number) => ({ ...summary(id), chainHead: { seq, link: `l${seq}` } });
+    const again = async (list: SpaceSummaryDto[], written?: (id: string) => WritableCollection[]) => {
+      const { deps, get } = rig(views, list);
+      if (written) vi.mocked(writableIn).mockImplementation(async (_deps, read) => written(read.space.id));
+      const last = await loadSpaceAccess(deps);
+      get.mockClear();
+      return { deps, get, last };
+    };
+
+    it('reads only the space whose chain has another one', async () => {
+      const list = [at('s1', 1), at('s2', 1)];
+      const { deps, get, last } = await again(list, (id) => (id === 's1' ? [place(id)] : []));
+      expect(await loadSpaceAccess(deps, last)).toEqual(last);
+      expect(get).not.toHaveBeenCalled();
+      list[0] = at('s1', 2);
+      expect((await loadSpaceAccess(deps, last)).writable).toEqual([place('s1')]);
+      expect(get.mock.calls).toEqual([['s1']]);
+    });
+
+    it('reads one again that has no chain, that holds a collection back, or that could not be read', async () => {
+      const { deps, get, last } = await again([at('s1', 1), summary('s2')], () => []);
+      await loadSpaceAccess(deps, last);
+      expect(get.mock.calls).toEqual([['s1'], ['s2']]);
+      get.mockRejectedValue(busy());
+      const missed = await loadSpaceAccess(deps, last);
+      get.mockClear();
+      await loadSpaceAccess(deps, missed);
+      expect(get.mock.calls).toEqual([['s1'], ['s2']]);
+    });
+
+    it('drops what was known of a space the list no longer has', async () => {
+      const list = [at('s1', 1), at('s2', 1)];
+      const { deps, last } = await again(list, (id) => (id === 's1' ? [place(id)] : []));
+      list.shift();
+      const access = await loadSpaceAccess(deps, last);
+      expect(access).toMatchObject({ writable: [], spaces: 1 });
+      expect([...access.held].sort()).toEqual(['s2:c1', 's2:c2']);
+    });
   });
 
   it('forgets a space the person has just left, and offers nothing where the keys do not open', async () => {
