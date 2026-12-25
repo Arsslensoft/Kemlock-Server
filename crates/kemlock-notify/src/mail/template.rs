@@ -393,13 +393,18 @@ fn two_step_changed(notice: &TwoStepChangedNotice, brand: &Branding) -> Rendered
             ),
         )
     } else {
+        let (done, to_from) = if notice.on {
+            ("added", "to")
+        } else {
+            ("removed", "from")
+        };
         (
             format!(
                 "On {}, {what} was {verb} as a second step of your account.",
                 when(notice.at)
             ),
             format!(
-                "A second step was {verb} on your {} account",
+                "A second step was {done} {to_from} your {} account",
                 brand.app_name
             ),
         )
@@ -1025,7 +1030,7 @@ mod tests {
         );
         assert_eq!(
             r.subject,
-            "A second step was turned off on your Klavidor account"
+            "A second step was removed from your Klavidor account"
         );
         assert!(r.text.contains("Duo was turned off"), "{}", r.text);
         assert!(r.text.contains("2026-11-26 09:05 UTC"));
@@ -1073,7 +1078,7 @@ mod tests {
         let totp = render_for("totp", true);
         assert_eq!(
             totp.subject,
-            "A second step was turned on on your Klavidor account"
+            "A second step was added to your Klavidor account"
         );
         assert!(
             totp.text.contains("an authenticator app was turned on"),
