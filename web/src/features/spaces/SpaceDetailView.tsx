@@ -612,7 +612,8 @@ export function SpaceDetailView({
   const waiting = detail.trust?.kind === 'first-contact';
   const members = waiting ? [] : detail.members;
   const me = view.me;
-  const manage = canManageUsers(me);
+  // Someone invited has their role from the start and may use it once confirmed: until then the server refuses.
+  const manage = me.state === 'confirmed' && canManageUsers(me);
   const pendingKeys =
     view.space.keysPendingSince !== null || view.collections.some((c) => c.staleSince !== null);
   const title =

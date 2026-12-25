@@ -454,6 +454,11 @@
 .card:not(.pad) > .hint:not(.panel-body) {
   padding: 0 20px 14px;
 }
+/* Below a table it's no part of the last row. */
+.card:not(.pad) > .table-wrap + .hint:not(.panel-body) {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
 /* So does a boxed message, which would otherwise reach the card's own edges. */
 .card:not(.pad, .adm-pad) > .notice {
   margin: 0 20px 14px;
@@ -671,6 +676,10 @@
 .tbl tbody tr:hover td {
   background: var(--hover-wash);
 }
+/* A row's buttons end where the card's do, whatever their number. */
+.tbl.folds td:last-child > .actions {
+  justify-content: flex-end;
+}
 /* A switch's few words stay on one line; the table scrolls sideways before they break. */
 .tbl .switch {
   white-space: nowrap;
@@ -826,6 +835,13 @@
 /* A short form in a wide card: its boxes stop where a line is still easy to read. */
 .narrow-form {
   max-width: 560px;
+}
+/* Inside a card, only the boxes stop: the line above the form reaches both edges, as every other does. */
+.panel-body.narrow-form {
+  max-width: none;
+}
+.panel-body.narrow-form > * {
+  max-width: 520px;
 }
 .input.fit {
   width: auto;
@@ -1386,6 +1402,9 @@ html[style*='scrollbar-gutter']:has(.overlay) {
   .tbl.folds .actions > .btn,
   .tbl.folds .actions > .btn.p {
     flex: none;
+  }
+  .tbl.folds td:last-child > .actions {
+    justify-content: flex-start;
   }
   .tbl.folds td:last-child:has(.actions:empty) {
     display: none;
