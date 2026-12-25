@@ -45,6 +45,7 @@ use kemlock_federation::{
     Pairings, PeerRunner, Replica, ServerProfile, WsConnector, unix_now,
 };
 use kemlock_store_sql::SqlStore;
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -396,6 +397,23 @@ where
 // ---- what the Klavidor API reads ----
 
 /// What the view reads of the replication job, without naming the connector it was built with.
+/// The peers that answered the offer of `vault` without accepting it, at their last visit.
+fn without_a_copy(
+    peers: HashMap<ServerId, kemlock_federation::job::PeerStatus>,
+    vault: Owner,
+) -> Vec<ServerId> {
+    peers
+        .into_iter()
+        .filter(|(_, status)| {
+            status.vaults.iter().any(|seen| {
+                seen.vault == vault
+                    && matches!(seen.offer, Some(OfferState::Pending | OfferState::Declined))
+            })
+        })
+        .map(|(peer, _)| peer)
+        .collect()
+}
+
 trait RunnerOps: Send + Sync {
     fn health(&self, peer: ServerId) -> PeerHealthView;
     fn reconcile_soon(&self, peer: ServerId, vault: Owner);
@@ -408,16 +426,7 @@ impl<C: Connector + 'static> RunnerOps for PeerRunner<SqlStore, C> {
     }
 
     fn not_accepted(&self, vault: Owner) -> Vec<ServerId> {
-        self.status()
-            .into_iter()
-            .filter(|(_, status)| {
-                status.vaults.iter().any(|seen| {
-                    seen.vault == vault
-                        && matches!(seen.offer, Some(OfferState::Pending | OfferState::Declined))
-                })
-            })
-            .map(|(peer, _)| peer)
-            .collect()
+        without_a_copy(self.status(), vault)
     }
 
     fn health(&self, peer: ServerId) -> PeerHealthView {
@@ -867,6 +876,110 @@ mod tests {
         assert_eq!(operator_name(&|_| None), DEFAULT_OPERATOR);
         // 128 bytes at most, never half a letter.
         assert_eq!(named(&"é".repeat(100)), "é".repeat(64));
+    }
+
+    #[test]
+    fn a_peer_has_no_copy_while_its_offer_is_waiting_or_declined() {
+        let vault = Owner::User(UserId::random());
+        use kemlock_federation::job::VaultStatus;
+        let answered = |of: Owner, offer: Option<OfferState>| kemlock_federation::job::PeerStatus {
+            vaults: vec![VaultStatus {
+                vault: of,
+                at: 1,
+                offer,
+                pulled: Default::default(),
+                home_applied: 0,
+                home_quarantined: 0,
+                behind: false,
+                files_fetched: 0,
+                files_deferred: 0,
+                sends_copied: 0,
+                events_pulled: 0,
+                tags_pulled: 0,
+                unverified: 0,
+                in_step: None,
+                note: None,
+                active: true,
+            }],
+            ..Default::default()
+        };
+        let [waits, declined, accepted, silent, other] = [(); 5].map(|()| ServerId::random());
+        let mut found = without_a_copy(
+            HashMap::from([
+                (waits, answered(vault, Some(OfferState::Pending))),
+                (declined, answered(vault, Some(OfferState::Declined))),
+                (accepted, answered(vault, Some(OfferState::Accepted))),
+                (silent, answered(vault, None)),
+                (
+                    other,
+                    answered(Owner::User(UserId::random()), Some(OfferState::Pending)),
+                ),
+            ]),
+            vault,
+        );
+        found.sort();
+        let mut expected = vec![waits, declined];
+        expected.sort();
+        assert_eq!(found, expected);
+    }
+
+    struct NoRunner;
+
+    impl RunnerOps for NoRunner {
+        fn health(&self, _peer: ServerId) -> PeerHealthView {
+            PeerHealthView::unknown()
+        }
+        fn reconcile_soon(&self, _peer: ServerId, _vault: Owner) {}
+        fn not_accepted(&self, _vault: Owner) -> Vec<ServerId> {
+            Vec::new()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_sign_in_hint_names_the_server_an_account_lives_on() {
+        use kemlock_federation::Suite;
+        use kemlock_federation::home::VaultFederation;
+        use kemlock_federation::testing::identity;
+        let now = unix_now();
+        let store = SqlStore::connect("sqlite::memory:").await.expect("a store");
+        let me = identity(1, now, &Suite::IMPLEMENTED);
+        let them = identity(2, now, &Suite::IMPLEMENTED);
+        let replica = Arc::new(Replica::new(store, Arc::new(me)));
+        let view = View {
+            replica: replica.clone(),
+            runner: Arc::new(NoRunner),
+        };
+        let (mine, theirs) = (replica.server_id(), them.server);
+        let (here, away) = (UserId::random(), UserId::random());
+        for (user, home, other) in [(here, mine, theirs), (away, theirs, mine)] {
+            VaultRepo::put_vault(
+                replica.store(),
+                &VaultFederation::federated(Owner::User(user), home, vec![other]),
+            )
+            .await
+            .expect("settings");
+        }
+
+        // A server with no paired peer has nothing to say.
+        assert_eq!(view.sign_in_hint(away).await, Ok(SignInHint::Usual));
+        replica
+            .pin_peer(&them.descriptor, now)
+            .await
+            .expect("paired");
+        let address = PeerRepo::get_peer(replica.store(), theirs)
+            .await
+            .expect("read")
+            .and_then(|peer| peer.addresses.first().cloned());
+
+        assert_eq!(
+            view.sign_in_hint(away).await,
+            Ok(SignInHint::HomeElsewhere(address))
+        );
+        assert_eq!(view.sign_in_hint(here).await, Ok(SignInHint::ThisServer));
+        assert_eq!(
+            view.sign_in_hint(UserId::random()).await,
+            Ok(SignInHint::ThisServer)
+        );
     }
 
     #[test]
