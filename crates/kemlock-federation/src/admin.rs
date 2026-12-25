@@ -1287,6 +1287,14 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
                 names.push(name);
             }
         }
+        // The lists also name what a server does beyond the protocol (`x-...`) and which server
+        // signatures it reads (`sig1`, `sig2`): those are no suites. The places below still count
+        // from each list as it is, so a suite's place is unchanged: they come after the suites.
+        names.retain(|name| {
+            !name.starts_with("x-")
+                && name != crate::suite::SIG1_CAPABILITY
+                && name != crate::suite::SIG2_CAPABILITY
+        });
         let place = |list: &[String], name: &str| {
             list.iter()
                 .position(|n| n == name)

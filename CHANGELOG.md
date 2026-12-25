@@ -94,6 +94,7 @@ the phone and the browser extension at the same time.
 - **Spaces are shown by name, not by an id.** "Where your vault is stored" uses each space's own name.
   The console, which can't read it, says "Space of" and an owner's address, and no longer says a space
   it does not hold has 0 members.
+- "Cipher suites" of a paired server lists cipher suites only, not `sig1`, `sig2` and `x-kemlock-...`.
 - **"Passwords hidden" hides them in the web vault too.** Someone given a collection of a space with that
   permission saw and copied its passwords there with one click; the extension and the phone app always
   hid them. The web vault now shows and copies neither the password nor a hidden custom field, keeps both
