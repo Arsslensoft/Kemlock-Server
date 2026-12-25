@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useState } from 'react';
-import { type AddressChange, type FedVault, type FederationOverview, type KeyRotation, type Peer, type PeerState, type ShareableVault, isCopyFromAnotherServer } from '@/api/admin';
+import { type AddressChange, type FedVault, type FederationOverview, type KeyRotation, type Peer, type PeerState, type ShareableVault, type UnpairReport, isCopyFromAnotherServer } from '@/api/admin';
 import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
@@ -14,13 +14,16 @@ import { type AdminNav, useAdminNav } from './nav';
 import { useReauth } from './reauth';
 import { CheckBox, ErrorNotice, LoadFailed, Loading, PageHead, Toggle } from './ui';
 
-const STATE: Record<PeerState, MessageId> = {
+// `unpaired`: a vault names a server this one is not paired with.
+const STATE: Record<PeerState | 'unpaired', MessageId> = {
   online: 'admin.fed.state.online',
   degraded: 'admin.fed.state.degraded',
   offline: 'admin.fed.state.offline',
   'catching-up': 'admin.fed.state.catchingUp',
   revoked: 'admin.fed.state.revoked',
   contested: 'admin.fed.state.contested',
+  refused: 'admin.fed.state.refused',
+  unpaired: 'admin.fed.state.unpaired',
 };
 
 /** The promotions held for a vault: every one the server lists, or the one older servers show. */
@@ -116,8 +119,10 @@ export interface FederationViewProps {
   onAcceptRehome?: (vault: FedVault) => void;
   /** Trusts a contested peer again. */
   onClearContest?: (peer: Peer) => void;
-  /** Unpairs a contested peer, to pair it again with a new code. */
+  /** Ends the pairing with a peer, asking it to delete when it is still trusted. */
   onUnpair?: (peer: Peer) => void;
+  /** What the last unpairing did. */
+  unpaired?: { name: string; report: UnpairReport };
   /** The vaults homed here that no other server holds yet. */
   shareable?: ShareableVault[] | undefined;
   /** Sets which servers copy a vault, in the order apps turn to them; none makes it local again. */
@@ -149,6 +154,7 @@ export function FederationView({
   onAcceptRehome,
   onClearContest,
   onUnpair,
+  unpaired,
   shareable,
   onSetCopies,
   labelsOf,
@@ -164,14 +170,18 @@ export function FederationView({
   const [unpairing, setUnpairing] = useState<Peer | null>(null);
   // The vault whose copies are being chosen, or "new" for one no other server holds yet.
   const [copying, setCopying] = useState<FedVault | 'new' | null>(null);
-  const nameOf = (id: string) => (id === self.serverId ? self.name : (peers.find((p) => p.serverId === id)?.name ?? id.slice(0, 8)));
+  const ended = overview.ended ?? [];
+  const nameOf = (id: string) =>
+    id === self.serverId
+      ? self.name
+      : (peers.find((p) => p.serverId === id)?.name ?? ended.find((e) => e.peerId === id)?.name ?? id.slice(0, 8));
   /** A vault as the table below names it: the server knows it by an id only. */
   const vaultName = (id: string) => {
     const vault = vaults.find((v) => v.id === id);
     return vault?.name ?? vault?.ownerEmail ?? shortId(id);
   };
-  const stateOf = (id: string): PeerState =>
-    id === self.serverId ? self.state : (peers.find((p) => p.serverId === id)?.state ?? 'online');
+  const stateOf = (id: string): PeerState | 'unpaired' =>
+    id === self.serverId ? self.state : (peers.find((p) => p.serverId === id)?.state ?? 'unpaired');
   /** What accepting an offer for a vault already held changes: the admin accepts these by name. */
   const changesOf = (vault: FedVault) => {
     const terms = vault.request?.newVault ? undefined : vault.request?.terms;
@@ -190,6 +200,7 @@ export function FederationView({
   const moved = (addressChanges ?? []).filter((change) => !firstCall(change));
   const waits = (peer: Peer) => peer.state === 'offline' && toAllow.some((change) => change.peerId === peer.serverId);
   const offline = peers.filter((p) => p.state === 'offline' && !waits(p));
+  const refusing = peers.filter((p) => p.state === 'refused');
   const promoted = vaults.find((v) => v.id === promoting);
   // A server that was told to delete its copy and kept it, and one that stopped copying here
   // while this server kept the vault: both are for the admin to settle.
@@ -243,6 +254,38 @@ export function FederationView({
           </p>
         </div>
       ))}
+
+      {refusing.map((peer) => (
+        <div className="adm-banner bad" role="status" key={peer.serverId}>
+          <p>
+            <b>{t('admin.fed.refused', { name: peer.name })}</b> {t('admin.fed.refusedBody', { name: peer.name })}
+          </p>
+        </div>
+      ))}
+
+      {ended
+        .filter((e) => e.byPeer)
+        .map((e) => (
+          <div className="adm-banner" role="status" key={e.peerId}>
+            <p>
+              <b>{t('admin.fed.ended', { name: e.name })}</b> {t('admin.fed.endedBody', { name: e.name })}
+            </p>
+          </div>
+        ))}
+
+      {unpaired ? (
+        <div className="adm-banner" role="status">
+          <p>
+            {unpaired.report.asked
+              ? t('admin.fed.unpaired.asked', {
+                  name: unpaired.name,
+                  vaults: unpaired.report.peerDeleted?.vaults ?? 0,
+                  items: unpaired.report.peerDeleted?.items ?? 0,
+                })
+              : t('admin.fed.unpaired.notAsked', { name: unpaired.name })}
+          </p>
+        </div>
+      ) : null}
 
       {keptBy.map(({ vault, peerId, kept }) => (
         <div className={kept === 'home' ? 'adm-banner bad' : 'adm-banner'} role={kept === 'home' ? 'alert' : 'status'} key={`${vault.id} ${peerId}`}>
@@ -423,7 +466,7 @@ export function FederationView({
                           {t('admin.fed.mismatch.open')}
                         </Button>
                       ) : null}
-                      {peer.state === 'revoked' && onUnpair ? (
+                      {peer.state !== 'contested' && onUnpair ? (
                         <Button
                           size="small"
                           variant="danger"
@@ -894,9 +937,14 @@ export function FederationView({
         }}
       >
         <p>
-          {t(unpairing?.state === 'revoked' ? 'admin.fed.unpair.revokedBody' : 'admin.fed.contested.unpair.body', {
-            peer: unpairing?.name ?? '',
-          })}
+          {t(
+            unpairing?.state === 'revoked'
+              ? 'admin.fed.unpair.revokedBody'
+              : unpairing?.state === 'contested'
+                ? 'admin.fed.contested.unpair.body'
+                : 'admin.fed.unpair.body',
+            { peer: unpairing?.name ?? '' },
+          )}
         </p>
       </ConfirmDialog>
     </>
@@ -1035,6 +1083,7 @@ export default function Federation() {
         onRefuseAddresses={(change) => refuseAddresses.mutate(change)}
         onClearContest={(peer) => clearContest.mutate(peer)}
         onUnpair={(peer) => unpair.mutate(peer)}
+        unpaired={unpair.data && unpair.variables ? { name: unpair.variables.name, report: unpair.data } : undefined}
         shareable={shareable.data}
         onSetCopies={(owner, replicas) => copies.mutate({ owner, replicas })}
         busy={

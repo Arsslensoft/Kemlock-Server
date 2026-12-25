@@ -76,6 +76,8 @@ export interface WirePeerStatus {
   lastError: string | null;
   /** Hex of the identity key a peer offered that was not the pinned one. */
   keyMismatch: string | null;
+  /** The peer answers and turns this server away (absent from older servers). */
+  refused?: boolean;
   vaults: WireVaultStatus[];
 }
 
@@ -178,6 +180,8 @@ export interface WireOverview {
   pairings: WireAwaiting[];
   vaults: WireVault[];
   offers: WireOffer[];
+  /** Pairings that ended since the server started (absent from older servers). */
+  ended?: Array<{ peer: string; address: string; byPeer: boolean; at: number }>;
 }
 
 export interface WireHomeRecord {
@@ -345,6 +349,7 @@ function peerState(peer: WirePeer): PeerState {
   if (peer.state === 'revoked') return 'revoked';
   if (peer.state === 'contested') return 'contested';
   const status = peer.status;
+  if (status?.refused) return 'refused';
   if (peer.health === 'offline') return 'offline';
   if (status?.downSince !== null && status?.downSince !== undefined) return 'offline';
   if (peer.health === 'degraded') return 'degraded';
@@ -484,6 +489,7 @@ export function overviewOf(wire: WireOverview): FederationOverview {
     peers,
     vaults: vaultsOf(wire),
     consistency: consistencyOf(wire.peers),
+    ended: (wire.ended ?? []).map((e) => ({ peerId: e.peer, name: hostName(e.address) || shortId(e.peer), byPeer: e.byPeer, at: e.at })),
   };
 }
 

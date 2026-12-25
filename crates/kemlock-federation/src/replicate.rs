@@ -25,7 +25,7 @@ use crate::home::{self, HomeRecord, Policy, PromotionRecord, VaultFederation, Ve
 use crate::identity::LocalIdentity;
 use crate::keyrecs::KeyStore;
 use crate::message::{MAX_LEAVES, MAX_PAGE, MAX_PAGES_PER_VISIT, Request, Response, code};
-use crate::notes::{Kept, Notes};
+use crate::notes::{Ended, Kept, Notes};
 use crate::outbox::Withholding;
 use crate::ports::{
     ApplyOutcome, Exported, HomeStatus, Peer, PeerRepo, PeerState, ReplicaStore, StoredHomeRecord,
@@ -296,6 +296,34 @@ impl<S: FedStore> Replica<S> {
     /// answer said. `None` when it has not answered since this server started.
     pub fn kept_by(&self, peer: ServerId, vault: Owner) -> Option<Kept> {
         self.notes().kept.get(&(peer, vault)).copied()
+    }
+
+    /// The pairings that ended since this server started.
+    pub fn ended_pairings(&self) -> Vec<(ServerId, Ended)> {
+        self.notes()
+            .ended
+            .iter()
+            .map(|(peer, ended)| (*peer, ended.clone()))
+            .collect()
+    }
+
+    /// Notes that the pairing with `peer` is ending, before the peer's row goes.
+    pub(crate) async fn note_ended(&self, peer: ServerId, by_peer: bool, at: u64) -> Result<()> {
+        let address = self
+            .store
+            .get_peer(peer)
+            .await?
+            .and_then(|p| p.addresses.into_iter().next())
+            .unwrap_or_default();
+        self.notes().end(
+            peer,
+            Ended {
+                address,
+                by_peer,
+                at,
+            },
+        );
+        Ok(())
     }
 
     /// The servers that stopped copying `vault` to this one, which kept it.

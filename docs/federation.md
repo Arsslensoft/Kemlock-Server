@@ -1009,6 +1009,17 @@ is down, that refuses or that is run by someone else keeps what it has, and the 
 which the console shows before and after, says so. Removing a peer without asking
 it (`DELETE /admin/v1/federation/peers/{id}`) forgets it the same way, in one transaction.
 
+A revoked or contested peer is not asked, since its key can't be trusted. A paired one is, from the
+peers list as from its security page.
+
+**What each console shows afterwards.** The server that was asked says who ended the pairing, and
+both can still name the other until they restart (a note in memory, `ended` in the overview).
+Vaults the ended peer is the home of, or a replica of, show it as not paired, and nothing counts as
+waiting for it. A server that was not told (it was down, or the peer was revoked) finds its sessions
+closed without a reply to its hello. It shows that peer as refusing it (`status.refused`), not as
+offline. A server whose clock is far off or that has too many sessions open closes the same way, so
+the console says "may have".
+
 **Identity key rotation and revocation.** A new identity key is accepted only through a rotation
 signed by the old key (or by pairing again), and a stolen key is revoked with a record that goes to
 every peer. Both are envelopes whose body is deterministic CBOR:

@@ -154,6 +154,7 @@ impl<S: FedStore> Replica<S> {
         // What it wrote in the vaults that stay is still to be checked by servers added later.
         self.keep_former_key(peer).await?;
         // The peer unpaired us: it is not a peer any more.
+        self.note_ended(peer, true, now).await?;
         self.store.remove_peer(peer).await?;
         tracing::info!(%peer, vaults = gone.vaults, items = gone.items, "an unpaired peer's data was deleted");
         Ok(Response::Forgotten {
@@ -264,6 +265,11 @@ mod tests {
         assert_eq!(report, PeerReport::default());
         // B no longer has A as a peer; it would refuse a second ask.
         assert_eq!(b.store.get_peer(a.server_id()).await.expect("get"), None);
+        // B can say which server ended it, and that the other side did.
+        let ended = b.ended_pairings();
+        assert_eq!(ended.len(), 1);
+        assert_eq!(ended[0].0, a.server_id());
+        assert!(ended[0].1.by_peer);
         assert!(a.ask_to_forget(&mut channel, b.server_id()).await.is_err());
     }
 

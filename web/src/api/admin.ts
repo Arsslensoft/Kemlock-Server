@@ -503,7 +503,7 @@ export interface UpdateRequestRequest {
 
 // ---- Federation ---------------------------------------------------------------------------
 
-export type PeerState = 'online' | 'degraded' | 'offline' | 'catching-up' | 'revoked' | 'contested';
+export type PeerState = 'online' | 'degraded' | 'offline' | 'catching-up' | 'revoked' | 'contested' | 'refused';
 export type PeerOperator = 'own' | 'other';
 
 /** A server's identity as the console shows it. `identityKey` is the `sig1` public key, base64url. */
@@ -603,6 +603,15 @@ export interface FederationOverview {
   peers: Peer[];
   vaults: FedVault[];
   consistency: ConsistencyEntry[];
+  /** Pairings that ended since the server started (absent from older servers). */
+  ended?: Array<{ peerId: string; name: string; byPeer: boolean; at: number }>;
+}
+
+/** What unpairing did: whether the other server could be asked, and what it says it deleted. */
+export interface UnpairReport {
+  asked: boolean;
+  peerDeleted: { vaults: number; items: number; accounts: number } | null;
+  detail: string | null;
 }
 
 export interface PromoteRequest {
@@ -1086,7 +1095,7 @@ export function createAdminApi(api: AdminTransport) {
       act('DELETE', `/federation/peers/${encodeURIComponent(peerId)}/contest`, undefined, grant),
     /** `POST /admin/v1/federation/peers/{id}/unpair`: stops copying and asks the peer to delete. Needs a step-up token. */
     unpairPeer: (peerId: string, grant?: string) =>
-      act('POST', `/federation/peers/${encodeURIComponent(peerId)}/unpair`, undefined, grant),
+      post<UnpairReport>(`/federation/peers/${encodeURIComponent(peerId)}/unpair`, undefined, grant),
     /** `GET /admin/v1/federation/rotations`: peer key rotations held for the admin to accept or refuse. */
     rotations: () =>
       get<Array<Omit<KeyRotation, 'peerId'> & { peer: string }>>('/federation/rotations').then((all) =>

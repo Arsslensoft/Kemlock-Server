@@ -25,10 +25,32 @@ impl Kept {
     }
 }
 
+/// A pairing that ended since this server started, so the console can still name the server and
+/// say which side ended it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ended {
+    /// The first address it was paired at.
+    pub address: String,
+    /// The other server ended it, and asked this one to delete.
+    pub by_peer: bool,
+    /// Unix seconds.
+    pub at: u64,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Notes {
     /// The peers that answered a withdrawal by keeping the vault, and why.
     pub(crate) kept: HashMap<(ServerId, Owner), Kept>,
     /// The servers that stopped copying a vault here that this server kept.
     pub(crate) stopped: HashSet<(ServerId, Owner)>,
+    pub(crate) ended: HashMap<ServerId, Ended>,
+}
+
+impl Notes {
+    /// The pairing with `peer` ended: what was noted of its vaults is moot.
+    pub(crate) fn end(&mut self, peer: ServerId, ended: Ended) {
+        self.kept.retain(|(held, _), _| *held != peer);
+        self.stopped.retain(|(held, _)| *held != peer);
+        self.ended.insert(peer, ended);
+    }
 }

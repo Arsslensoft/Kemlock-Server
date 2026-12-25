@@ -6,11 +6,12 @@ use axum::http::request::Parts;
 use axum::http::{Method, Request, StatusCode, header};
 use kemlock_api_fed::{AdminActor, AdminGate, AdminState, GateRefusal, admin_router, pair_router};
 use kemlock_app::federation_view::BoxFut;
-use kemlock_domain::{ServerId, UserId};
+use kemlock_domain::{ItemId, Owner, ServerId, UserId};
+use kemlock_federation::home::VaultFederation;
 use kemlock_federation::memory::MemoryStore;
 use kemlock_federation::message::{Request as FedRequest, Response as FedResponse};
-use kemlock_federation::ports::Peer;
-use kemlock_federation::testing::identity;
+use kemlock_federation::ports::{Peer, VaultRepo as _};
+use kemlock_federation::testing::{draft, identity};
 use kemlock_federation::{
     Channel, Connector, FedError, Federation, PairingLink, Pairings, PeerRunner, Replica, Suite,
     unix_now,
@@ -336,6 +337,35 @@ async fn two_servers_pair_through_their_admin_routes() {
     assert_eq!(peers[0]["switches"], json!({"send": false, "pull": false}));
     let (_, left) = admin(&a.app, Method::GET, "/admin/v1/federation/pairings", None).await;
     assert_eq!(left, json!([]));
+
+    // A keeps a copy of a vault of B's, with a change B has not had yet.
+    let vault = Owner::User(UserId::random());
+    let (a_id, b_id) = (a.replica.server_id(), b.replica.server_id());
+    a.replica
+        .store()
+        .put_vault(&VaultFederation::federated(vault, b_id, vec![a_id]))
+        .await
+        .expect("settings");
+    a.replica
+        .store()
+        .put(draft(ItemId::random(), vault, None, 1, 1_000))
+        .expect("an item");
+    let (_, before) = admin(&a.app, Method::GET, "/admin/v1/federation", None).await;
+    assert_eq!(before["vaults"][0]["waitingChanges"], 1, "{before}");
+
+    // Once the pairing has ended, nothing waits for B, and A can still name it.
+    let remove = format!("/admin/v1/federation/peers/{}", b_id.0);
+    let (status, _) = admin(&a.app, Method::DELETE, &remove, None).await;
+    assert!(status.is_success(), "{status}");
+    let (_, after) = admin(&a.app, Method::GET, "/admin/v1/federation", None).await;
+    assert_eq!(after["vaults"][0]["waitingChanges"], 0, "{after}");
+    assert_eq!(after["ended"][0]["peer"], b_id.0.to_string());
+    assert_eq!(after["ended"][0]["byPeer"], false);
+    let address = after["ended"][0]["address"].as_str();
+    assert!(
+        address.is_some_and(|at| at.contains("example.org")),
+        "{after}"
+    );
 }
 
 #[tokio::test]

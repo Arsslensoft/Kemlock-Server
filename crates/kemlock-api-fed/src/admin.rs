@@ -455,6 +455,8 @@ struct StatusDto {
     /// Hex of the identity key a peer offered that wasn't the pinned one: "Possible man in the
     /// middle".
     key_mismatch: Option<String>,
+    /// The peer is up and closed the last session without answering: it turns this server away.
+    refused: bool,
     vaults: Vec<VaultStatusDto>,
 }
 
@@ -725,6 +727,22 @@ struct OverviewDto {
     pairings: Vec<AwaitingDto>,
     vaults: Vec<VaultDto>,
     offers: Vec<OfferDto>,
+    /// The pairings that ended since this server started.
+    ended: Vec<EndedDto>,
+}
+
+/// A server this one was paired with.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+struct EndedDto {
+    #[schema(value_type = String)]
+    peer: ServerId,
+    /// The first address it was paired at.
+    address: String,
+    /// It ended the pairing and asked this server to delete what it held because of it.
+    by_peer: bool,
+    /// Unix seconds.
+    at: u64,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -773,6 +791,7 @@ fn status_dto(s: &PeerStatus) -> StatusDto {
         down_since: s.down_since,
         last_error: s.last_error.clone(),
         key_mismatch: s.key_mismatch.as_deref().map(hex::encode),
+        refused: s.refused,
         vaults: s.vaults.iter().map(vault_status_dto).collect(),
     }
 }
@@ -1009,6 +1028,18 @@ where
             .await?
             .iter()
             .map(vault_dto)
+            .collect(),
+        ended: state
+            .federation
+            .ended()
+            .await?
+            .into_iter()
+            .map(|(peer, ended)| EndedDto {
+                peer,
+                address: ended.address,
+                by_peer: ended.by_peer,
+                at: ended.at,
+            })
             .collect(),
         offers: state
             .federation

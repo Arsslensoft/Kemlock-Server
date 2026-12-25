@@ -73,6 +73,10 @@ the phone and the browser extension at the same time.
 - **Stopping the copy of a vault deletes it on the other server.** That server is told, at once or
   when it is back, and deletes its copy; an offer not yet accepted can no longer be. If it had made
   itself the vault's home meanwhile, both consoles say that two servers call themselves the home.
+- **Ending a pairing is told to the other side.** Unpair, which asks the other server to delete, is
+  offered for every paired server, and the console says what it answered. The other console says who
+  ended the pairing. One that could not be told shows that it is turned away, not "offline", and a
+  server that is no longer paired is no longer shown as "Online" with changes waiting.
 - **"Passwords hidden" hides them in the web vault too.** Someone given a collection of a space with that
   permission saw and copied its passwords there with one click; the extension and the phone app always
   hid them. The web vault now shows and copies neither the password nor a hidden custom field, keeps both

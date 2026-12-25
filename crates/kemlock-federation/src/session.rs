@@ -38,6 +38,10 @@ pub trait Transport: Send {
 /// The most frames a client sends in any [`PACE_WINDOW`]: a server drops a session that sends it
 /// more than 1,000 in a minute, so a long visit waits instead.
 const PACE_FRAMES: usize = 900;
+/// What a transport says when the other end closed the session.
+pub(crate) const CLOSED: &str = "the session was closed";
+/// What a session fails with when the server closed it without answering the hello.
+pub(crate) const HUNG_UP: &str = "the peer answered, then closed the session";
 const PACE_WINDOW: Duration = Duration::from_secs(61);
 
 #[derive(Debug)]
@@ -186,7 +190,12 @@ impl<S: FedStore> Replica<S> {
             .ok_or(FedError::UnknownPeer)?;
         let pinned = stored.key()?;
         let (initiator, hello) = Initiator::start(&self.identity(), descriptor, &pinned, now)?;
-        let reply = transport.exchange(hello).await?;
+        // A server that read the hello and closed without a reply turns this one away: it ended
+        // or revoked the pairing, or refuses the hello (clocks far apart, too many sessions).
+        let reply = transport.exchange(hello).await.map_err(|e| match e {
+            FedError::Frame(why) if why == CLOSED => FedError::Remote(HUNG_UP.to_owned()),
+            other => other,
+        })?;
         let session = initiator.finish(&reply, now, self.padding)?;
         Ok(SecureChannel::new(session, transport))
     }
@@ -493,5 +502,32 @@ mod tests {
     #[test]
     fn the_clock_reads_a_plausible_time() {
         assert!(unix_now() > 1_700_000_000);
+    }
+
+    /// A server that closes on the hello, as one does for a peer it ended the pairing with.
+    struct HangsUp;
+
+    impl Transport for HangsUp {
+        async fn exchange(&mut self, _message: Vec<u8>) -> Result<Vec<u8>> {
+            Err(FedError::Frame(CLOSED))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_that_closes_on_the_hello_is_told_apart_from_one_that_is_down() {
+        let (ia, ib) = (
+            identity(1, unix_now(), &Suite::IMPLEMENTED),
+            identity(2, unix_now(), &Suite::IMPLEMENTED),
+        );
+        let a = Replica::new(MemoryStore::new(ia.server), Arc::new(ia.clone()));
+        a.pin_peer(&ib.descriptor, unix_now()).await.expect("pin");
+        let refused = a
+            .connect(ib.server, &ib.descriptor, HangsUp, unix_now())
+            .await
+            .map(|_| ());
+        assert!(
+            matches!(&refused, Err(FedError::Remote(why)) if why == HUNG_UP),
+            "{refused:?}"
+        );
     }
 }

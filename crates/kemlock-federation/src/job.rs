@@ -178,6 +178,8 @@ pub struct PeerStatus {
     /// The identity key the peer offered when it wasn't the pinned one: "Possible man in the
     /// middle".
     pub key_mismatch: Option<Vec<u8>>,
+    /// The peer is up and closed the last session without answering: it turns this server away.
+    pub refused: bool,
     pub consecutive_failures: u32,
     pub vaults: Vec<VaultStatus>,
 }
@@ -670,6 +672,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         status.consecutive_failures = status.consecutive_failures.saturating_add(1);
         status.down_since.get_or_insert(now);
         status.last_error = Some(error.to_string());
+        status.refused = matches!(error, FedError::Remote(why) if why == crate::session::HUNG_UP);
         if let FedError::KeyMismatch { offered } = error {
             status.key_mismatch = Some(offered.clone());
         }
@@ -741,6 +744,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             status.consecutive_failures = 0;
             status.last_error = None;
             status.key_mismatch = None;
+            status.refused = false;
             was_down || status.last_success.is_none()
         };
         let mut runs = self.vault_runs(peer, now).await?;

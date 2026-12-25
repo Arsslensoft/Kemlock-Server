@@ -292,6 +292,40 @@ describe('FederationView', () => {
     expect(onUnpair).toHaveBeenCalledWith(expect.objectContaining({ name: 'Old box' }));
   });
 
+  it('offers to unpair a paired peer, saying it is asked to delete', async () => {
+    const onUnpair = vi.fn();
+    view({ ...OVERVIEW, peers: [peer({ name: 'Old box' })] }, { onUnpair });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Unpair Old box to pair it again with a new code' }));
+    const dialog = screen.getByRole('dialog', { name: 'Unpair Old box?' });
+    expect(within(dialog).getByText(/this server asks it to delete/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Unpair' }));
+    expect(onUnpair).toHaveBeenCalledWith(expect.objectContaining({ name: 'Old box' }));
+  });
+
+  it('says who ended a pairing, and shows its vaults as not paired, not online', () => {
+    const [, mine] = OVERVIEW.vaults;
+    if (!mine) throw new Error('the fixture changed');
+    const gone = 'e'.repeat(32);
+    view({
+      ...OVERVIEW,
+      peers: [],
+      vaults: [{ ...mine, homeId: gone, replicas: [], request: null }],
+      ended: [{ peerId: gone, name: 'b.example.org', byPeer: true, at: NOW - 60 }],
+    });
+    expect(screen.getByText('b.example.org ended the pairing.')).toBeInTheDocument();
+    const vaults = within(screen.getByRole('region', { name: 'Vaults on this server, table' }));
+    expect(vaults.getByText('Not paired')).toBeInTheDocument();
+    expect(vaults.queryByText('Online')).toBeNull();
+  });
+
+  it('says a server that turns this one away is not offline', () => {
+    view({ ...OVERVIEW, peers: [peer({ name: 'Old box', state: 'refused' })] });
+    expect(screen.getByText('Refuses this server')).toBeInTheDocument();
+    expect(screen.getByText('Old box is up and turns this server away.')).toBeInTheDocument();
+    expect(screen.queryByText(/has been offline/)).toBeNull();
+  });
+
   it('shows a revoked peer as revoked', () => {
     view({ ...OVERVIEW, peers: [peer({ state: 'revoked' })] });
     expect(screen.getByText('Revoked')).toBeInTheDocument();

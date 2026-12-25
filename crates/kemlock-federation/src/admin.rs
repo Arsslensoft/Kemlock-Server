@@ -24,7 +24,7 @@ use crate::keyrecs::{
     HeldRotationView, IdentityRotator, PendingAddresses, revocation_record, rotation_record,
 };
 use crate::net::Http;
-use crate::notes::Kept;
+use crate::notes::{Ended, Kept};
 use crate::pairing::Fingerprint;
 use crate::ports::{HomeStatus, LogSwitches, Peer, PeerState, StoredHomeRecord};
 use crate::replicate::{FedStore, Replica};
@@ -607,9 +607,26 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
     /// Forgets a peer and what was kept of it; our vaults lose it from their replica order.
     pub async fn remove_peer(&self, peer: ServerId) -> Result<bool> {
         self.replica.keep_former_key(peer).await?;
+        self.replica.note_ended(peer, false, unix_now()).await?;
         let removed = self.replica.store().remove_peer(peer).await?;
         self.runner.forget(peer);
         Ok(removed)
+    }
+
+    /// The pairings that ended since this server started, of servers not paired again.
+    pub async fn ended(&self) -> Result<Vec<(ServerId, Ended)>> {
+        let paired: HashSet<ServerId> = self
+            .replica
+            .store()
+            .list_peers()
+            .await?
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        let mut ended = self.replica.ended_pairings();
+        ended.retain(|(peer, _)| !paired.contains(peer));
+        ended.sort_by_key(|(peer, ended)| (ended.at, *peer));
+        Ok(ended)
     }
 
     /// The vaults federation knows of here: every one with a federation row.
@@ -671,7 +688,15 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
             return Ok(worst);
         }
         for server in settings.order() {
-            if server == me {
+            // Nothing waits for a server the pairing with has ended: it gets no more of it.
+            if server == me
+                || self
+                    .replica
+                    .store()
+                    .get_peer(server)
+                    .await?
+                    .is_none_or(|p| p.state != PeerState::Paired)
+            {
                 continue;
             }
             let waiting = self.waiting_for(server, settings.owner).await?;
