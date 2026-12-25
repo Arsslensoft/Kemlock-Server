@@ -381,6 +381,17 @@ describe('SpaceDetailView', () => {
     expect(row).toHaveClass('editing');
   });
 
+  it('renames a collection with Enter too', async () => {
+    const props = view();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Rename Infrastructure' }));
+    const box = screen.getByLabelText('New name for Infrastructure');
+    expect(box).toHaveFocus();
+    await user.clear(box);
+    await user.type(box, 'Servers{Enter}');
+    expect(props.actions.renameCollection).toHaveBeenCalledExactlyOnceWith(INFRA, 'Servers');
+  });
+
   it('asks before deleting a collection and only then deletes it', async () => {
     const props = view();
     const user = userEvent.setup();

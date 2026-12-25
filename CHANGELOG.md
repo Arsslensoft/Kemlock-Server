@@ -105,6 +105,10 @@ merged changes by their commit titles. This file keeps the summary that people r
   switched files off for everyone. A 0 set by the environment still switches them off, and the page
   now says so. If you saved a 0 to switch files off, set it in the environment instead, as
   `KEMLOCK_USER_ATTACHMENT_LIMIT=0`.
+- **Every page of the web vault prints.** After Account security had been opened, any other page
+  printed blank. A page also looks the same whichever page came before it: the fingerprints on the
+  pairing pages, and the headings of cards, changed with what had been opened earlier.
+- **A space's report leads back to the space**, and a collection can be renamed with the Enter key.
 - **Settings: a value that can't be used is marked where you type it**, with what to type instead, and
   a save that fails says so in the card you saved. It said "Something went wrong" at the top of the
   page. A backup folder outside the data folder, a push relay without `https://` and a contact that is

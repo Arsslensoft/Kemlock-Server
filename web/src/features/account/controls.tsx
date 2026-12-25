@@ -14,6 +14,7 @@ export function TextInput({
   min,
   max,
   placeholder,
+  autoFocus,
 }: {
   label: string;
   value: string;
@@ -27,6 +28,8 @@ export function TextInput({
   max?: number;
   /** An example of what to type. */
   placeholder?: string;
+  /** For a box a press just opened. */
+  autoFocus?: boolean;
 }) {
   const id = useId();
   const input = {
@@ -37,6 +40,7 @@ export function TextInput({
     min,
     max,
     placeholder,
+    autoFocus,
     autoComplete: 'off',
     spellCheck: false,
     onChange: (event: ChangeEvent<HTMLInputElement>) => onChange(event.target.value),

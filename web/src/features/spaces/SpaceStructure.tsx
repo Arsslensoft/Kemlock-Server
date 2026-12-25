@@ -68,45 +68,49 @@ function CollectionsCard({
         detail.collections.map((collection) => {
           const title = collection.title ?? t('space.collection.locked');
           const parentTitle = detail.collections.find((c) => c.id === collection.parent)?.title;
-          return (
-            <div className={renaming?.id === collection.id ? 'row editing' : 'row'} key={collection.id}>
-              <div className="grow">
-                {renaming?.id === collection.id ? (
+          if (renaming?.id === collection.id) {
+            const next = renaming.name.trim();
+            return (
+              <form
+                className="row editing"
+                key={collection.id}
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (busy || next === '') return;
+                  void succeeded(actions.renameCollection(collection.id, next)).then((ok) => {
+                    if (ok) setRenaming(null);
+                  });
+                }}
+              >
+                <div className="grow">
                   <TextInput
                     label={t('space.collections.renameFor', { name: title })}
                     value={renaming.name}
                     onChange={(value) => setRenaming({ id: collection.id, name: value })}
                     placeholder={t('ph.collection')}
+                    autoFocus
                   />
-                ) : (
-                  <div>{title}</div>
-                )}
-                {parentTitle && renaming?.id !== collection.id ? (
+                </div>
+                <Button onPress={() => setRenaming(null)}>{t('action.cancel')}</Button>
+                <Button type="submit" variant="primary" isDisabled={busy || next === ''}>
+                  {t('action.save')}
+                </Button>
+              </form>
+            );
+          }
+          return (
+            <div className="row" key={collection.id}>
+              <div className="grow">
+                <div>{title}</div>
+                {parentTitle ? (
                   <div className="hint">{t('space.collections.inside', { name: parentTitle })}</div>
                 ) : null}
               </div>
               {collection.staleSince !== null ? (
                 <span className="tag warn">{t('space.keysPending')}</span>
               ) : null}
-              {renaming?.id === collection.id ? (
-                <>
-                  <Button size="small" onPress={() => setRenaming(null)}>
-                    {t('action.cancel')}
-                  </Button>
-                  <Button
-                    size="small"
-                    variant="primary"
-                    isDisabled={busy || renaming.name.trim() === ''}
-                    onPress={() => {
-                      void succeeded(actions.renameCollection(collection.id, renaming.name.trim())).then((ok) => {
-                        if (ok) setRenaming(null);
-                      });
-                    }}
-                  >
-                    {t('action.save')}
-                  </Button>
-                </>
-              ) : manage ? (
+              {manage ? (
                 <>
                   <Button
                     size="small"
