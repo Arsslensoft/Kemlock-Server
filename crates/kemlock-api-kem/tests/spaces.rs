@@ -2652,3 +2652,114 @@ async fn a_spaces_siblings_go_to_those_who_get_the_item_and_only_an_editor_drops
         ]
     );
 }
+
+impl Beside {
+    /// Puts `versions` versions of `size` bytes beside item `n` of `owner`.
+    fn hold(&self, owner: Owner, n: u128, versions: u64, size: usize) {
+        let item = ItemId(Uuid::from_u128(n));
+        let version = |seq| Item {
+            id: item,
+            owner,
+            kind: ItemKind::try_from("login".to_owned()).expect("a kind"),
+            format: ItemFormat::Kem1,
+            revision: Revision(1),
+            key_version: 1,
+            ciphertext: Some(vec![0x5a; size]),
+            item_key: Some(vec![0x5b; 60]),
+            deleted_at: None,
+            updated_at: time::OffsetDateTime::UNIX_EPOCH,
+            change: ChangeId {
+                origin: ServerId::random(),
+                seq,
+                hlc: Hlc(1),
+            },
+            signature: None,
+        };
+        let set = SiblingSet {
+            item,
+            siblings: (1..=versions).map(version).collect(),
+        };
+        self.sets.lock().expect("lock").push((owner, set));
+    }
+
+    fn drop_set(&self, n: u128) {
+        let item = ItemId(Uuid::from_u128(n));
+        self.sets
+            .lock()
+            .expect("lock")
+            .retain(|(_, set)| set.item != item);
+    }
+}
+
+/// The items whose sets the last page of a full sync lists, in order, and the answer's length.
+async fn listed_beside(person: &Person) -> (Vec<u128>, usize) {
+    let synced = person.get("/kem/v1/sync").await;
+    assert_eq!(synced.status, StatusCode::OK);
+    let json = synced.json();
+    assert_eq!(json["more"], false);
+    let listed = json["siblings"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|set| {
+            let id = set["itemId"].as_str().expect("an id");
+            Uuid::parse_str(id).expect("a UUID").as_u128()
+        })
+        .collect();
+    (listed, json.to_string().len())
+}
+
+#[tokio::test]
+async fn an_answers_siblings_keep_within_what_the_apps_read() {
+    const KIB: usize = 1024;
+    /// What the apps read of one answer.
+    const APPS_READ: usize = 8 * 1024 * 1024;
+    let view = std::sync::Arc::new(Beside::default());
+    let mut rig = Rig::new();
+    let shared: SharedView = view.clone();
+    rig.router = rig.router.clone().layer(axum::Extension(shared));
+    let sam = rig.person("sam@example.org").await;
+    let (space, everyone) = make_space(&sam).await;
+    let (own, theirs) = (Owner::User(sam.id), Owner::Space(SpaceId(space)));
+
+    // More versions than the apps read of one set, and three of 1.2 MiB, 800 KiB and 100 KiB.
+    view.hold(theirs, 1, 65, 10);
+    view.hold(theirs, 4, 1, 100 * KIB);
+    view.hold(theirs, 3, 2, 400 * KIB);
+    view.hold(theirs, 2, 3, 400 * KIB);
+    // The account's own come first, whatever their ids.
+    view.hold(own, 9, 1, 500 * KIB);
+    assert_eq!(listed_beside(&sam).await.0, vec![9, 2, 4]);
+    // The one left out has its turn once an earlier one is resolved.
+    view.drop_set(2);
+    assert_eq!(listed_beside(&sam).await.0, vec![9, 3, 4]);
+
+    // A set over the budget by itself waits for the others, then goes alone.
+    view.sets.lock().expect("lock").clear();
+    view.hold(theirs, 5, 3, 900 * KIB);
+    view.hold(theirs, 6, 1, 100);
+    assert_eq!(listed_beside(&sam).await.0, vec![6]);
+    view.drop_set(6);
+    assert_eq!(listed_beside(&sam).await.0, vec![5]);
+
+    // One no answer could hold is never listed, and none is cut short.
+    view.drop_set(5);
+    view.hold(theirs, 7, 7, 1024 * KIB);
+    let (listed, length) = listed_beside(&sam).await;
+    assert_eq!(listed, Vec::<u128>::new());
+    assert!(length < APPS_READ, "{length}");
+
+    // What the page's own items take is not there for the sets.
+    view.drop_set(7);
+    for _ in 0..4 {
+        let id = Uuid::new_v4();
+        let mut item = space_item(space, Some(everyone), id, 1);
+        item["ciphertext"] = json!(b64(&vec![1; 1000 * KIB]));
+        let created = sam.put_new(id, item).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    }
+    view.hold(theirs, 8, 2, 1000 * KIB);
+    let (listed, length) = listed_beside(&sam).await;
+    assert_eq!(listed, Vec::<u128>::new());
+    assert!(length < APPS_READ, "{length}");
+}

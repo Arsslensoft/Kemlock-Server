@@ -1013,7 +1013,10 @@ pub struct SyncResponse {
     /// Items that two servers wrote apart: the versions held beside the item `items` lists (the
     /// head). Merge them with the item and write the result, then post to
     /// `/items/{id}/siblings/resolve`. Always present; listed on the last page (`more` false) and
-    /// empty on the ones before and on a server with no federation.
+    /// empty on the ones before and on a server with no federation. Not every set need be there:
+    /// the account's own vault's come first, then each space's, by item, up to 2 MiB of ciphertext
+    /// (a larger set goes alone) and what keeps the answer under 8 MiB. A set is whole or absent,
+    /// and one of more than 64 versions is never listed. One left out comes with a later answer.
     pub siblings: Vec<SiblingSetDto>,
 }
 

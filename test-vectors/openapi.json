@@ -6975,7 +6975,7 @@
             "type": "boolean"
           },
           "siblings": {
-            "description": "Items that two servers wrote apart: the versions held beside the item `items` lists (the\nhead). Merge them with the item and write the result, then post to\n`/items/{id}/siblings/resolve`. Always present; listed on the last page (`more` false) and\nempty on the ones before and on a server with no federation.",
+            "description": "Items that two servers wrote apart: the versions held beside the item `items` lists (the\nhead). Merge them with the item and write the result, then post to\n`/items/{id}/siblings/resolve`. Always present; listed on the last page (`more` false) and\nempty on the ones before and on a server with no federation. Not every set need be there:\nthe account's own vault's come first, then each space's, by item, up to 2 MiB of ciphertext\n(a larger set goes alone) and what keeps the answer under 8 MiB. A set is whole or absent,\nand one of more than 64 versions is never listed. One left out comes with a later answer.",
             "items": {
               "$ref": "#/components/schemas/SiblingSetDto"
             },

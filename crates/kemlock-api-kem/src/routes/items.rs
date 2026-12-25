@@ -18,7 +18,7 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use kemlock_app::federation_view::{FederationView, Resolution};
+use kemlock_app::federation_view::{FederationView, Resolution, SiblingSet};
 use kemlock_app::ports::{ItemStore, StoreError, TokenSigner, UserRepo};
 use kemlock_app::signed_writes::SetSignedWrites;
 use kemlock_app::spaces::sync_owners::owners_of;
@@ -58,6 +58,14 @@ fn expected_revision(headers: &HeaderMap) -> Result<Option<Revision>, Problem> {
         )),
     }
 }
+
+/// The most ciphertext the sibling sets of one answer carry together, and the most versions of one
+/// set: the apps read no set of more, and refuse the whole page that holds one.
+const MAX_SIBLING_BYTES: usize = 2 * 1024 * 1024;
+const MAX_SIBLING_VERSIONS: usize = 64;
+/// The most bytes the items, the cursor and the sibling sets of one answer take together. The apps
+/// read no answer over 8 MiB; the rest is for what wraps them.
+const MAX_SIBLING_ANSWER_BYTES: usize = 8 * 1024 * 1024 - 256 * 1024;
 
 /// The longest cursor repeated as an ETag. A cursor grows with the spaces and servers it covers,
 /// and a header of many KiB is refused by proxies; the body has the cursor whatever its length.
@@ -467,22 +475,26 @@ where
                     .into_iter()
                     .collect()
             };
+            let items: Vec<ItemDto> = page
+                .items
+                .iter()
+                .map(|i| {
+                    ItemDto::from_item(i)
+                        .in_collection(collections.get(&i.id).copied())
+                        .held(page.held.contains(&i.id))
+                })
+                .collect();
             // Listed on the last page, once, so a device that has just synced a head sees what
             // sits beside it.
             let siblings = match view {
-                Some(view) if !more => siblings_for(env, &*view, caller.actor().user).await?,
+                Some(view) if !more => {
+                    let taken = (items.as_slice(), cursor.as_str());
+                    siblings_for(env, &*view, caller.actor().user, taken).await?
+                }
                 _ => Vec::new(),
             };
             let mut response = Json(SyncResponse {
-                items: page
-                    .items
-                    .iter()
-                    .map(|i| {
-                        ItemDto::from_item(i)
-                            .in_collection(collections.get(&i.id).copied())
-                            .held(page.held.contains(&i.id))
-                    })
-                    .collect(),
+                items,
                 cursor,
                 more,
                 siblings,
@@ -498,11 +510,13 @@ where
 
 /// The siblings of everything the account syncs: its own vault and each space it is confirmed in.
 /// The same owners as the items, so nobody is sent a version of an item they aren't sent, and each
-/// version of a space's item names the item's collection, as the item does.
+/// version of a space's item names the item's collection, as the item does. Only as many as the
+/// answer has room for beside `taken`, its items and cursor ([`sets_that_fit`]).
 async fn siblings_for<S, P, K, R>(
     env: &Env<S, P, K, R>,
     view: &dyn FederationView,
     user: UserId,
+    taken: (&[ItemDto], &str),
 ) -> Result<Vec<SiblingSetDto>, Problem>
 where
     S: Store,
@@ -530,10 +544,60 @@ where
             .into_iter()
             .collect()
     };
-    Ok(sets
-        .iter()
-        .map(|set| SiblingSetDto::from_set(set).in_collection(collections.get(&set.item).copied()))
-        .collect())
+    if sets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (items, cursor) = taken;
+    let room = MAX_SIBLING_ANSWER_BYTES.saturating_sub(encoded_len(items) + cursor.len());
+    Ok(sets_that_fit(sets, &collections, room))
+}
+
+/// The bytes `value` takes in an answer.
+fn encoded_len<T: serde::Serialize + ?Sized>(value: &T) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len())
+}
+
+/// The sets that go in an answer with `room` bytes left for them: the account's own vault's first,
+/// then each space's, by item. The order doesn't change, so a set left out comes round once those
+/// before it are resolved. Only whole sets: a released app resolves without naming versions, which
+/// would drop any it was never shown. A set over [`MAX_SIBLING_BYTES`] by itself goes alone, once
+/// no other is listed.
+fn sets_that_fit(
+    mut sets: Vec<SiblingSet>,
+    collections: &BTreeMap<ItemId, CollectionId>,
+    room: usize,
+) -> Vec<SiblingSetDto> {
+    sets.retain(|set| set.siblings.len() <= MAX_SIBLING_VERSIONS);
+    // An account's own vault sorts before every space.
+    sets.sort_by_key(|set| (set.siblings.first().map(|i| i.owner), set.item));
+    let listed_as = |set: &SiblingSet| {
+        SiblingSetDto::from_set(set).in_collection(collections.get(&set.item).copied())
+    };
+    let (mut listed, mut bytes, mut left) = (Vec::new(), 0, room);
+    for set in &sets {
+        let ciphertext: usize = set
+            .siblings
+            .iter()
+            .filter_map(|version| version.ciphertext.as_ref().map(Vec::len))
+            .sum();
+        if bytes + ciphertext > MAX_SIBLING_BYTES {
+            continue;
+        }
+        let dto = listed_as(set);
+        let size = encoded_len(&dto);
+        if size <= left {
+            (bytes, left) = (bytes + ciphertext, left - size);
+            listed.push(dto);
+        }
+    }
+    if listed.is_empty() {
+        listed.extend(
+            sets.iter()
+                .map(listed_as)
+                .find(|dto| encoded_len(dto) <= room),
+        );
+    }
+    listed
 }
 
 /// The problem for a store that wouldn't resolve: a head already sent to a peer can no longer
