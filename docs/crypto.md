@@ -2459,8 +2459,11 @@ oldest first (left out when there are none; a server keeps the last 8):
 ```
 
 `serverId` is the server the record made the home, and `identityKey` that server's key: its own, a
-peer's, or one it learned for this vault, and only one that verifies the record. It is left out when
-the server holds no such key any more (the peer was removed, say), and then nothing is signed.
+paired peer's, or one it learned for this vault, and only one that verifies the record. A revoked
+key checks nothing, as for changes ("Records signed by a replaced key" in `docs/federation.md`), so
+the key of a revoked peer, or of a contested one until its admin trusts it again, is never given. It
+is left out when the server holds no such key (the peer was removed, say), and then nothing is
+signed.
 
 Before it signs, the client checks each record itself: the envelope is deterministic CBOR, its
 signature verifies under `"federation-promotion"` with the identity key of the server it names as the
@@ -2477,6 +2480,18 @@ two yet.
 
 The identity keys come from the same server as the record. A client that pinned a server's key
 earlier checks the record with the pinned one.
+
+**Known limit.** The web vault, which alone signs a `fence`, pins no server's key: it checks a
+record with the key the same answer names. So the signature shows that the record and the key agree,
+not that either is true, and a server that lies about a move can make its own key for it. What
+stands against that is the Owner, who says when to sign, and what a `fence` can do: it raises the
+epoch and names a home, and nothing else.
+
+**Known limit.** A promotion record is signed once, by the key its new home had then. When that
+server rotates or revokes its identity key before an Owner has signed the `fence`, no key this
+server lists verifies the record: nothing is signed, and the space's members, rights and keys can't
+change. This server does not hand out a replaced key in its place, since a client would trust it
+only because this server names it. Sign the moves a server has waiting before rotating its key.
 
 ### Epochs
 

@@ -546,7 +546,9 @@ until an Owner's client confirms the move with a `fence` naming this record (doc
 "`fence`"), one for each epoch the chain is behind, when the Owner asks it to. `/config` gives a
 device the current record as `promotion` and, for a space, the records before it as
 `earlierPromotions`, oldest first, each with the server it made the home and that server's identity
-key while this server holds one that verifies the record.
+key while this server holds one that verifies the record, never a revoked one. A move left
+unconfirmed when its new home replaced that key can't be confirmed any more (docs/crypto.md,
+"`fence`", "Known limit").
 
 **Promoting because the old home was broken into.** A promotion moves the vault, not the accounts:
 the old home stays paired, stays a replica, and stays the server that speaks for the accounts that
@@ -1275,7 +1277,13 @@ vault this server holds, the epoch, the servers in failover order (the home firs
 base URL, its identity key and its role) and the signed promotion record of the current epoch.
 `GET /kem/v1/sync` lists, beside the items, the versions held beside an item's head (`siblings`), for
 the account's own vault and each space it is confirmed in, on its last page; a space's versions carry
-the item's `collectionId`, as its items do. A device merges them with the head, writes the result as
+the item's `collectionId`, as its items do. The list has a limit, as an app reads no answer over
+8 MiB: the account's own vault's sets come first, then each space's, by item, up to 2 MiB of
+ciphertext, and never past what keeps the answer under 8 MiB beside the page's items. A set larger
+than 2 MiB goes alone, once no other is listed. A set is listed whole or not at all, since a resolve
+that names no version drops those below the head, and one of more than 64 versions is never listed,
+as no app reads it. A set left out only leaves its head held by a client that needs it: it comes with
+a later answer, once those before it are resolved. A device merges them with the head, writes the result as
 the next revision and calls `POST /kem/v1/items/{id}/siblings/resolve`, naming the versions it merged
 (`{"merged": [{"revision", "hash"}]}`, as docs/crypto.md says). The server drops those, names them in
 the new head's lineage and leaves any other beside it; with no body it drops those of a revision
