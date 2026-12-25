@@ -95,7 +95,7 @@ Published at `GET /fed/v1/descriptor` and `GET /.well-known/kemlock-federation` 
 | 3 | KEM key | `kx1` public key, 1600 bytes. Replaced every 30 days |
 | 4 | suites | array of at most 16 texts of at most 64 bytes, most preferred first |
 | 5 | addresses | array of at most 8 texts of at most 256 bytes, base URLs |
-| 6 | operator | text of at most 128 bytes, shown in the peer's console |
+| 6 | operator | text of at most 128 bytes, shown in the peer's console: `KEMLOCK_OPERATOR_NAME`, or `Kemlock Server` for a server with none, which the console shows as not named |
 | 7 | not before | Unix seconds |
 | 8 | not after | Unix seconds |
 

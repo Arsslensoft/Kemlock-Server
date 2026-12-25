@@ -515,6 +515,8 @@ export interface ServerView {
   country: string | null;
   operator: PeerOperator;
   operatorName: string | null;
+  /** The server has no operator name of its own. */
+  unnamed?: boolean;
   identityKey: string;
 }
 

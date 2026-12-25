@@ -49,10 +49,27 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-/// The operator name in every server's descriptor. It keeps the product's old name: the name is
-/// signed in the descriptor and two servers compare it to tell whether they have the same operator,
-/// so a new value would split a pairing with a server that has the old one.
+/// The operator name in the descriptor of a server with no `KEMLOCK_OPERATOR_NAME`. It keeps the
+/// product's old name: the name is signed in the descriptor and two servers compare it to tell
+/// whether they have the same operator, so a new value would split a pairing with a server that has
+/// the old one. The console reads it as "not named".
 pub const DEFAULT_OPERATOR: &str = "Kemlock Server";
+/// The most bytes of an operator name a descriptor carries (docs/federation.md).
+const MAX_OPERATOR_BYTES: usize = 128;
+
+/// The operator name this server's descriptor carries: `KEMLOCK_OPERATOR_NAME`, cut to what a
+/// descriptor holds, or [`DEFAULT_OPERATOR`].
+fn operator_name(env: &dyn Fn(&str) -> Option<String>) -> String {
+    let set = env("KEMLOCK_OPERATOR_NAME").unwrap_or_default();
+    let mut end = set.trim().len().min(MAX_OPERATOR_BYTES);
+    while !set.trim().is_char_boundary(end) {
+        end -= 1;
+    }
+    match set.trim()[..end].trim_end() {
+        "" => DEFAULT_OPERATOR.to_owned(),
+        name => name.to_owned(),
+    }
+}
 /// How often the running server checks whether its descriptor is due for a refresh.
 const REFRESH_CHECK: Duration = Duration::from_secs(60 * 60);
 /// How often the identity files and their database copies are compared: short, so a key the
@@ -142,7 +159,7 @@ pub(crate) async fn share_identity(
 ) -> Result<(), RunError> {
     let params = IdentityParams {
         address: config.domain.clone(),
-        operator: DEFAULT_OPERATOR.to_owned(),
+        operator: operator_name(&|name| std::env::var(name).ok()),
         suites: default_suites(),
     };
     shared_keys::shared(store, &config.data_folder, FILE_NAME, || {
@@ -285,7 +302,7 @@ where
 {
     let params = IdentityParams {
         address: config.domain.clone(),
-        operator: DEFAULT_OPERATOR.to_owned(),
+        operator: operator_name(&|name| std::env::var(name).ok()),
         suites: default_suites(),
     };
     let identity = load_or_create(
@@ -793,6 +810,19 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_descriptor_carries_the_configured_operator_name() {
+        let named = |value: &str| {
+            let value = value.to_owned();
+            operator_name(&move |name| (name == "KEMLOCK_OPERATOR_NAME").then(|| value.clone()))
+        };
+        assert_eq!(named(" Example GmbH "), "Example GmbH");
+        assert_eq!(named("  "), DEFAULT_OPERATOR);
+        assert_eq!(operator_name(&|_| None), DEFAULT_OPERATOR);
+        // 128 bytes at most, never half a letter.
+        assert_eq!(named(&"é".repeat(100)), "é".repeat(64));
+    }
 
     #[test]
     fn a_refused_access_token_stays_marked_as_one() {

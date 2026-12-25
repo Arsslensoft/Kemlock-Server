@@ -43,6 +43,11 @@ in any more. Devices sign in again after the move, and keys are added again. The
 `KEMLOCK_TRUSTED_PROXIES` (addresses or blocks such as `10.0.0.0/8`), `KEMLOCK_LOG_FORMAT`, `KEMLOCK_BROWSER_EXTENSION_IDS` (see below) and
 `KEMLOCK_SERVER_KEY`, and the settings of the admin console, which all start with `KEMLOCK_`.
 
+`KEMLOCK_OPERATOR_NAME` is who runs this server, at most 128 bytes, read from the environment. It names
+you in the data-processing summary, and a paired server shows it: a server whose name differs from its
+peer's is shown as run by another organization, and its admin acknowledges what that means when pairing.
+Two servers with no name are taken to have the same operator.
+
 `KEMLOCK_MAX_DEVICES_PER_ACCOUNT` (default 64, `max_devices_per_account` in `kemlock.toml`, 0 for no
 limit) is how many devices one account may have. A device never expires, so at the limit a new
 sign-in signs out the device the account used longest ago instead of being refused.

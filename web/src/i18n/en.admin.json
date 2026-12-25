@@ -451,6 +451,8 @@
   "admin.fed.thisServer": "(this server)",
   "admin.fed.runByYou": "Run by you",
   "admin.fed.runByOther": "Run by {name}, another organization",
+  "admin.fed.runByUnnamed": "Operator not named",
+  "admin.fed.runByUnnamedOther": "Another organization, operator not named",
   "admin.fed.state.online": "Online",
   "admin.fed.state.degraded": "Slow or unsteady",
   "admin.fed.state.offline": "Offline",

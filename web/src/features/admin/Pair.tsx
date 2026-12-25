@@ -17,6 +17,7 @@ import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { readEvery } from '../../app/readEvery';
 import { admin } from './client';
+import { runBy } from './runBy';
 import { clock, bytes, shortId } from './format';
 import { pairFingerprint, shortFingerprint } from './fingerprint';
 import { type AdminNav, useAdminNav } from './nav';
@@ -87,9 +88,7 @@ function Identity({ server, short, title }: { server: ServerView; short?: string
         {server.country ? ` · ${server.country}` : ''}
       </div>
       <div className="hint">
-        {server.operator === 'own'
-          ? t('admin.fed.runByYou')
-          : t('admin.fed.runByOther', { name: server.operatorName ?? '' })}
+        {t(...runBy(server))}
       </div>
       {short ? <span className="fp">{short}</span> : null}
     </div>

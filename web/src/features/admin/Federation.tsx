@@ -7,6 +7,7 @@ import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import { readEvery } from '../../app/readEvery';
 import { admin } from './client';
+import { runBy } from './runBy';
 import { CopiesDialog } from './Copies';
 import { clock, dateTime, bytes, relative, shortId, span } from './format';
 import { type LabelsOf, KeyBadge } from './keys';
@@ -370,9 +371,7 @@ export function FederationView({
                       {peer.country ? ` · ${peer.country}` : ''}
                     </div>
                     <div className="adm-cell-sub">
-                      {peer.operator === 'own'
-                        ? t('admin.fed.runByYou')
-                        : t('admin.fed.runByOther', { name: peer.operatorName ?? '' })}
+                      {t(...runBy(peer))}
                     </div>
                   </td>
                   <td>

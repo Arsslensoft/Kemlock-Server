@@ -326,6 +326,14 @@ describe('FederationView', () => {
     expect(screen.queryByText(/has been offline/)).toBeNull();
   });
 
+  it('says who runs a peer, and that one with no name has none', () => {
+    view({ ...OVERVIEW, peers: [peer({ operator: 'other', operatorName: 'Example Co' })] });
+    expect(screen.getByText('Run by Example Co, another organization')).toBeInTheDocument();
+    cleanup();
+    view({ ...OVERVIEW, peers: [peer({ operator: 'own', operatorName: null, unnamed: true })] });
+    expect(screen.getByText('Operator not named')).toBeInTheDocument();
+  });
+
   it('shows a revoked peer as revoked', () => {
     view({ ...OVERVIEW, peers: [peer({ state: 'revoked' })] });
     expect(screen.getByText('Revoked')).toBeInTheDocument();

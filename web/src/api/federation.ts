@@ -322,6 +322,9 @@ export function hostName(address: string | undefined): string {
 
 // ---- Wire to view -------------------------------------------------------------------------
 
+/** What a server with no `KEMLOCK_OPERATOR_NAME` signs as its operator. */
+const UNNAMED_OPERATOR = 'Kemlock Server';
+
 /** A server as the screens show it. Only this server knows its own database and country. */
 function serverView(
   id: string,
@@ -341,6 +344,7 @@ function serverView(
     country: own?.country ?? null,
     operator: mine ? 'own' : 'other',
     operatorName: mine ? null : operator,
+    unnamed: operator === UNNAMED_OPERATOR,
     identityKey: hexToB64(identityKeyHex),
   };
 }
