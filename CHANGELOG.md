@@ -142,6 +142,11 @@ merged changes by their commit titles. This file keeps the summary that people r
 - **The export says that the contents of files are not in it**, before you make it. It said "Every kind of
   item", and only the import told you that the files were missing.
 - **The Federation page names the vaults**: the last change and the consistency check say whose vault it is, not its internal id, and when some vaults differ only those are listed.
+- **Pages with many spaces load with far fewer requests.** Each part of a page read a space's history on
+  its own; now they share one read, until something changes.
+- Inviting someone who is already in a space, or already invited, says so.
+- A file that is too large is refused with the size the server takes, and the Users page shows people as
+  they sign up.
 
 ## [0.5.0] - 2026-12-24
 
