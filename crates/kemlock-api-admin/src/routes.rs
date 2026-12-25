@@ -29,7 +29,7 @@ use kemlock_app::admin::{
 use kemlock_app::admin::{AdminEvent, Missing};
 use kemlock_app::b64url;
 use kemlock_app::notices::{Notice, TwoStepRecoveredNotice};
-use kemlock_app::ports::{TokenSigner, UserRepo};
+use kemlock_app::ports::TokenSigner;
 use kemlock_app::spaces::SpaceRepo;
 use kemlock_app::sso::{SsoRepos, TxtLookup};
 use kemlock_domain::{CustomFieldId, FieldType, Owner, SpaceId, UserId};
