@@ -24,7 +24,6 @@
   "detail.card.pin": "PIN",
   "detail.identity.title": "Identity",
   "detail.identity.name": "Name",
-  "detail.identity.contact": "Contact",
   "detail.identity.address": "Address",
   "detail.identity.document": "Document {n}",
   "detail.identity.docNumber": "Document number",
