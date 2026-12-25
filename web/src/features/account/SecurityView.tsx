@@ -30,6 +30,8 @@ export interface TotpState {
 
 export interface SecurityViewProps {
   email: string;
+  /** False for an account with no master password; undefined while loading. */
+  hasPassword?: boolean | undefined;
   host: string;
   /** The methods the server lists for this account; undefined while loading. */
   methods: string[] | undefined;
@@ -87,6 +89,7 @@ const LATER = ['email', 'recovery'] as const;
 
 export function SecurityView({
   email,
+  hasPassword,
   host,
   methods,
   totp,
@@ -136,7 +139,7 @@ export function SecurityView({
     <>
       <div>
         <h1 className="page-title">{t('security.title')}</h1>
-        <p className="lede">{t('security.signedInAs', { email })}</p>
+        <p className="lede">{t(hasPassword === false ? 'security.signedInWithout' : 'security.signedInAs', { email })}</p>
       </div>
 
       {error ? (
@@ -181,9 +184,11 @@ export function SecurityView({
             <div className="row">
               <div className="grow">
                 <div>{t('security.keys.password')}</div>
-                <div className="hint">{t('security.keys.passwordHint')}</div>
+                <div className="hint">
+                  {t(hasPassword === false ? 'security.keys.passwordNone' : 'security.keys.passwordHint')}
+                </div>
               </div>
-              {onChangePassword ? (
+              {onChangePassword && hasPassword !== false ? (
                 <Button size="small" onPress={onChangePassword}>
                   {t('security.keys.passwordChange')}
                 </Button>
