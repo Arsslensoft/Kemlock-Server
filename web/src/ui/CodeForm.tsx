@@ -16,6 +16,8 @@ export function CodeForm({
   hint,
   schema = codeSchema,
   text = false,
+  focus = true,
+  onCancel,
 }: {
   label: string;
   submitLabel: string;
@@ -27,6 +29,10 @@ export function CodeForm({
   schema?: typeof codeSchema;
   /** The code has letters in it (a recovery code). */
   text?: boolean;
+  /** Off when another box comes first. */
+  focus?: boolean;
+  /** In a card: buttons of the usual size, with one to give up. */
+  onCancel?: () => void;
 }) {
   const t = useT();
   const { control, handleSubmit } = useForm<CodeValues>({
@@ -44,10 +50,11 @@ export function CodeForm({
         name="code"
         label={label}
         hint={hint}
-        code
+        code={!text}
+        mono
         inputMode={text ? 'text' : 'numeric'}
         autoComplete={text ? 'off' : 'one-time-code'}
-        autoFocus
+        autoFocus={focus}
         placeholder={t(text ? 'ph.recoveryCode' : 'ph.code')}
       />
       {error ? (
@@ -55,9 +62,18 @@ export function CodeForm({
           <p>{t(error.id, error.values)}</p>
         </Notice>
       ) : null}
-      <Button type="submit" variant="primary" size="large" block isDisabled={pending}>
-        {submitLabel}
-      </Button>
+      {onCancel ? (
+        <div className="actions">
+          <Button type="submit" variant="primary" isDisabled={pending}>
+            {submitLabel}
+          </Button>
+          <Button onPress={onCancel}>{t('action.cancel')}</Button>
+        </div>
+      ) : (
+        <Button type="submit" variant="primary" size="large" block isDisabled={pending}>
+          {submitLabel}
+        </Button>
+      )}
     </form>
   );
 }

@@ -3,6 +3,7 @@ import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
+import { reveal } from '@/ui/reveal';
 import { TextInput } from './controls';
 import { type KeyProof, ProofInput, type StepProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
 import { type Passwordless, passwordlessReady } from './passwordless';
@@ -91,6 +92,7 @@ export function SignedWritesCard({
       {required === false ? <p className="hint">{t('security.signed.warnOn')}</p> : null}
       {required === true && open ? (
         <form
+          ref={reveal}
           className="panel-body"
           onSubmit={(event) => {
             event.preventDefault();

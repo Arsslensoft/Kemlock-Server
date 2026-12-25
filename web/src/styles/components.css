@@ -177,6 +177,11 @@
   font-size: 20px;
   letter-spacing: 0.1em;
 }
+/* A recovery code is 32 letters in groups of four: it shows whole. */
+.field.mono:not(.code) input[autocomplete='off'][inputmode='text'] {
+  font-size: 14px;
+  letter-spacing: 0;
+}
 /* What is typed is in the typewriter font; its label, hint, error and buttons are not. */
 .field.mono {
   font-family: inherit;
@@ -616,6 +621,13 @@
   font-size: 13px;
   overflow-x: auto;
   white-space: nowrap;
+}
+
+/* A key to type is read whole: it wraps between its groups. */
+.scan .cmd code,
+.panel-body .cmd code {
+  white-space: normal;
+  line-height: 1.6;
 }
 
 /* ---------- Tables ---------- */

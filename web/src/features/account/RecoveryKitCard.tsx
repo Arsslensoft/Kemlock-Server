@@ -7,6 +7,7 @@ import { Button } from '@/ui/Button';
 import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { QrCode } from '@/ui/QrCode';
+import { reveal } from '@/ui/reveal';
 import { TextInput } from './controls';
 import { type KeyProof, ProofInput, type UiProof, proofBlank, proofValue } from './ProofInput';
 import { ProofAgain, ProofHint } from './proofMail';
@@ -101,6 +102,7 @@ export function RecoveryKitCard({
 
       {making ? (
         <form
+          ref={reveal}
           className="panel-body kit-sheet"
           onSubmit={(event) => {
             event.preventDefault();
@@ -170,6 +172,7 @@ export function RecoveryKitCard({
 
       {removing ? (
         <form
+          ref={reveal}
           className="panel-body"
           onSubmit={(event) => {
             event.preventDefault();

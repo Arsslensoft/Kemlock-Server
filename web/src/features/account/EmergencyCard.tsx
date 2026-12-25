@@ -6,6 +6,7 @@ import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import { FingerprintToCompare, TypeLastGroup } from '@/ui/TypeLastGroup';
+import { reveal } from '@/ui/reveal';
 import '@/styles/account.css';
 import { TextInput } from './controls';
 import { awaitsWarning, daysLeft } from './emergencyModel';
@@ -114,7 +115,7 @@ export function EmergencyCard({
       </div>
 
       {mailConfigured === false ? (
-        <div className="panel-body">
+        <div ref={reveal} className="panel-body">
           <Notice tone="warn">
             <p>{t('emergency.noMail')}</p>
           </Notice>
@@ -122,7 +123,7 @@ export function EmergencyCard({
       ) : null}
 
       {confirming ? (
-        <div className="panel-body" role="group" aria-label={t('emergency.confirm.title', { name: contactName })}>
+        <div ref={reveal} className="panel-body" role="group" aria-label={t('emergency.confirm.title', { name: contactName })}>
           <h3 className="lbl">{t('emergency.confirm.title', { name: contactName })}</h3>
           <p>{t('emergency.confirm.body', { name: contactName })}</p>
           {fp === undefined ? (
@@ -241,6 +242,7 @@ export function EmergencyCard({
 
       {approvingView ? (
         <form
+          ref={reveal}
           className="panel-body"
           aria-label={t('emergency.approve.title', { name: approvingView.grant.granteeEmail })}
           onSubmit={(event) => {
@@ -369,7 +371,7 @@ export function EmergencyCard({
       </ConfirmDialog>
 
       {released ? (
-        <div className="panel-body">
+        <div ref={reveal} className="panel-body">
           <Notice tone="info" live>
             <b>{t('emergency.released.title', { name: released.grantor })}</b>
             <p>{t(`emergency.released.${released.kind}`)}</p>

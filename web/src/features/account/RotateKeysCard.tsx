@@ -6,6 +6,7 @@ import { Button } from '@/ui/Button';
 import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { QrCode } from '@/ui/QrCode';
+import { reveal } from '@/ui/reveal';
 import { TextInput } from './controls';
 import { type KeyProof, ProofInput, type StepProof, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
 import { ProofAgain } from './proofMail';
@@ -217,6 +218,7 @@ export function RotateKeysCard({
 
       {open && impact ? (
         <form
+          ref={reveal}
           className="panel-body stack"
           onSubmit={(event) => {
             event.preventDefault();
@@ -329,6 +331,7 @@ export function RotateKeysCard({
 
       {confirming ? (
         <form
+          ref={reveal}
           className="panel-body kit-sheet"
           onSubmit={(event) => {
             event.preventDefault();
@@ -393,7 +396,7 @@ export function RotateKeysCard({
       ) : null}
 
       {done ? (
-        <div className="panel-body kit-sheet" data-testid="rotated">
+        <div ref={reveal} className="panel-body kit-sheet" data-testid="rotated">
           {done.failed ? (
             <Notice tone="error">{t(done.unknown ? 'security.rotate.unknownAfter' : 'security.rotate.failedAfter')}</Notice>
           ) : (

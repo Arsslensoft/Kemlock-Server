@@ -185,6 +185,12 @@ describe('adding a second step to an account that has only keys', () => {
 });
 
 describe('SecondStepsCard', () => {
+  it("starts the address for mailed codes as the account's own", async () => {
+    card({ accountEmail: 'sam@example.co' });
+    await userEvent.setup().click(screen.getAllByRole('button', { name: 'Set up' })[0]!);
+    expect(screen.getByLabelText('Address for the codes')).toHaveValue('sam@example.co');
+  });
+
   it('registers a security key under a name and lists it with a way to remove it', async () => {
     const props = card({ securityKeys: [{ id: 3, name: 'Desk key' }] });
     expect(screen.getByText('Desk key')).toBeInTheDocument();

@@ -6,6 +6,7 @@ import { CodeForm } from '@/ui/CodeForm';
 import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { QrCode } from '@/ui/QrCode';
+import { reveal } from '@/ui/reveal';
 import '@/styles/account.css';
 import { FingerprintCard } from './FingerprintCard';
 import { DeleteAccountCard, type DeleteAccountProps } from './DeleteAccountCard';
@@ -126,6 +127,8 @@ export function SecurityView({
   // Turning the app off asks a fresh proof, as turning the other methods off does.
   const [turningOff, setTurningOff] = useState(false);
   const [offProof, setOffProof] = useState<UiProof>('');
+  // The app was turned on just now: the recovery code is what is left when the phone is lost.
+  const [justOn, setJustOn] = useState(false);
   // The recovery code typed beside the app's panel is dropped when the panel closes, done or not.
   useEffect(() => {
     setRecovery(totp.open && passwordProof ? { masterPassword: '' } : '');
@@ -240,6 +243,7 @@ export function SecurityView({
             ) : null}
             {totpOn && onTurnOffTotp && turningOff ? (
               <form
+                ref={reveal}
                 className="panel-body"
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -282,7 +286,7 @@ export function SecurityView({
               </form>
             ) : null}
             {totp.open ? (
-              <div className="panel-body">
+              <div ref={reveal} className="panel-body">
                 {totp.enrol ? (
                   <section className="scan" aria-labelledby="h-scan">
                     <h3 id="h-scan" className="sr">
@@ -339,25 +343,26 @@ export function SecurityView({
                     // A security key's answer works once, so it is not kept for another try.
                     void Promise.resolve(answered).then((done) => {
                       if (done === false) setRecovery(keepAfterFailure);
+                      else setJustOn(true);
                     });
                   }}
                   pending={busy || !totp.enrol || (totpProofNeeded && proofBlank(recovery))}
                   error={totpError}
+                  focus={!totpProofNeeded}
+                  onCancel={() => {
+                    setRecovery('');
+                    onCancelTotp();
+                  }}
                 />
-                <div className="actions">
-                  <Button
-                    onPress={() => {
-                      setRecovery('');
-                      onCancelTotp();
-                    }}
-                  >
-                    {t('action.cancel')}
-                  </Button>
-                </div>
               </div>
             ) : null}
+            {justOn && totpOn && !turningOff ? (
+              <Notice tone="info" live>
+                <p>{t('security.totp.nowRecovery')}</p>
+              </Notice>
+            ) : null}
             {passkeys ? <PasskeysCard {...passkeys} /> : null}
-            {secondSteps ? <SecondStepsCard {...secondSteps} /> : null}
+            {secondSteps ? <SecondStepsCard {...secondSteps} accountEmail={email} /> : null}
             {recoveryKit ? <RecoveryKitCard {...recoveryKit} /> : null}
             {rotateKeys ? <RotateKeysCard {...rotateKeys} /> : null}
             {later.map((method) => (

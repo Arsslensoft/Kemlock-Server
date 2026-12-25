@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
+import { reveal } from '@/ui/reveal';
 import { TextInput } from './controls';
 import { type KeyProof, ProofInput, type StepProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
 import { ProofAgain, ProofHint } from './proofMail';
@@ -80,6 +81,7 @@ export function DeleteAccountCard({
       </div>
       {open ? (
         <form
+          ref={reveal}
           className="panel-body"
           onSubmit={(event) => {
             event.preventDefault();

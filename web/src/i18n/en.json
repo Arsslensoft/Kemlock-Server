@@ -348,7 +348,7 @@
   "password.secretKeyChecksum": "This Secret Key has a typo: its check does not match. Compare it with your Emergency Sheet, character by character.",
 
   "unlock.title": "Open your vault",
-  "unlock.lede": "You're signed in as {email}. This browser still needs your vault key, and only your master password makes it.",
+  "unlock.lede": "You're signed in as {email}. This browser still needs your vault key: enter your master password, or open the vault another way below.",
   "unlock.lede.noPassword": "You're signed in as {email}. This browser still needs your vault key.",
   "unlock.noPassword": "This account has no master password. Sign in again to open the vault, or use another way below.",
   "unlock.password": "Master password",

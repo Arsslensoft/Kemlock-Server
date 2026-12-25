@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { PasskeyDto } from '@/api/passkeys';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
+import { reveal } from '@/ui/reveal';
 import { type KeyProof, ProofInput, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
 
 export interface PasskeysCardProps {
@@ -100,6 +101,7 @@ export function PasskeysCard({
       </div>
       {asking ? (
         <form
+          ref={reveal}
           className="panel-body"
           onSubmit={(event) => {
             event.preventDefault();
@@ -159,6 +161,7 @@ export function PasskeysCard({
       ) : null}
       {removing ? (
         <form
+          ref={reveal}
           className="panel-body"
           onSubmit={(event) => {
             event.preventDefault();
