@@ -303,6 +303,28 @@ fn blob_array(items: &[Vec<u8>]) -> Value {
 }
 
 impl Request {
+    /// The vault the request is about, when it is about one.
+    pub fn vault(&self) -> Option<Owner> {
+        match self {
+            Request::Pull { vault, .. }
+            | Request::Nudge { vault, .. }
+            | Request::Summary { vault }
+            | Request::Leaves { vault, .. }
+            | Request::Fetch { vault, .. }
+            | Request::HomeRecords { vault, .. }
+            | Request::Offer { vault, .. }
+            | Request::Blobs { vault, .. }
+            | Request::Blob { vault, .. }
+            | Request::Erase { vault }
+            | Request::Events { vault, .. }
+            | Request::OriginKeys { vault }
+            | Request::Tags { vault, .. }
+            | Request::Sends { vault, .. }
+            | Request::Manifest { vault, .. } => Some(*vault),
+            Request::Promote { .. } | Request::Forget { .. } | Request::Bye => None,
+        }
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let entries = match self {
             Request::Pull {

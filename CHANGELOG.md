@@ -80,6 +80,7 @@ the phone and the browser extension at the same time.
 - **New devices, rights, members and sign-outs reach the other servers within seconds**, as items
   do. They waited for the next visit, up to 5 minutes: a device that had just signed in could not
   sign in at the other server if the first one went down.
+- A vault just accepted on the other server gets its items at once, not up to a minute later.
 - **"Passwords hidden" hides them in the web vault too.** Someone given a collection of a space with that
   permission saw and copied its passwords there with one click; the extension and the phone app always
   hid them. The web vault now shows and copies neither the password nor a hidden custom field, keeps both

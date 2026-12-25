@@ -293,3 +293,51 @@ async fn a_device_added_at_the_home_reaches_the_replica_at_the_next_tick() {
         .await;
     assert_eq!(nudged.pull, Some(vault));
 }
+
+/// The offer is asked about once a minute while it waits, but the replica's first request of the
+/// vault says its admin accepted: the home visits at its next tick.
+#[tokio::test]
+async fn an_accepted_offer_is_acted_on_at_once() {
+    let (a, b) = (
+        identity(1, NOW, &Suite::IMPLEMENTED),
+        identity(2, NOW, &Suite::IMPLEMENTED),
+    );
+    let home = Arc::new(Replica::new(
+        MemoryStore::new(a.server),
+        Arc::new(a.clone()),
+    ));
+    let other = Arc::new(Replica::new(
+        MemoryStore::new(b.server),
+        Arc::new(b.clone()),
+    ));
+    home.pin_peer(&b.descriptor, NOW).await.expect("pin");
+    other.pin_peer(&a.descriptor, NOW).await.expect("pin");
+    let vault = Owner::User(UserId::random());
+    home.federate(vault, vec![b.server])
+        .await
+        .expect("federate");
+    let runner = Arc::new(PeerRunner::new(
+        home.clone(),
+        Served {
+            remote: other.clone(),
+            caller: a.server,
+        },
+        "test".to_owned(),
+    ));
+    runner.run_peer(b.server, NOW).await.expect("a visit");
+
+    other
+        .accept_vault(vault, a.server, vec![b.server])
+        .await
+        .expect("accept");
+    let request = Request::HomeRecords {
+        vault,
+        after: 0,
+        limit: 1,
+    };
+    let served = home.serve(b.server, &request, NOW + 5).await;
+    assert_eq!(served.pull, Some(vault));
+    // Once: the next request of the vault is an ordinary one.
+    let served = home.serve(b.server, &request, NOW + 5).await;
+    assert_eq!(served.pull, None);
+}

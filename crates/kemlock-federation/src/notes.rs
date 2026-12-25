@@ -44,6 +44,8 @@ pub(crate) struct Notes {
     /// The servers that stopped copying a vault here that this server kept.
     pub(crate) stopped: HashSet<(ServerId, Owner)>,
     pub(crate) ended: HashMap<ServerId, Ended>,
+    /// The offers this server, as a home, was last told still wait for the other admin.
+    pub(crate) awaiting: HashSet<(ServerId, Owner)>,
 }
 
 impl Notes {
@@ -51,6 +53,7 @@ impl Notes {
     pub(crate) fn end(&mut self, peer: ServerId, ended: Ended) {
         self.kept.retain(|(held, _), _| *held != peer);
         self.stopped.retain(|(held, _)| *held != peer);
+        self.awaiting.retain(|(held, _)| *held != peer);
         self.ended.insert(peer, ended);
     }
 }

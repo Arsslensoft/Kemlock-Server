@@ -553,7 +553,16 @@ impl<S: FedStore> Replica<S> {
     /// Answers one request from `peer`.
     pub async fn serve(&self, peer: ServerId, request: &Request, now: u64) -> Served {
         match self.serve_inner(peer, request, now).await {
-            Ok(served) => served,
+            Ok(mut served) => {
+                // A server asks about a vault offered to it only once its admin accepted, so the
+                // offer need not be asked again at the next minute: visit it now.
+                if let Some(vault) = request.vault()
+                    && self.notes().awaiting.remove(&(peer, vault))
+                {
+                    served.pull = Some(vault);
+                }
+                served
+            }
             Err(e) => Served {
                 response: error_response(&e),
                 pull: None,

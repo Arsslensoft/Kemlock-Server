@@ -1204,8 +1204,8 @@ first time after the peer was away) and copy files; end the session. A visit sto
 between vaults and the next one starts with a vault it didn't reach. A peer is visited when it has never been, when it nudged us, when this
 server has a change it hasn't told it of, every 5 minutes, and after a failed run with a delay of
 15 seconds doubling to 5 minutes. A change of a vault whose last work stopped short waits for the 5
-minutes; while an offer waits for the peer's admin, the visits come every minute, since only a visit
-tells that it was accepted.
+minutes; while an offer waits for the peer's admin, the visits come every minute. They end sooner when the
+peer accepts: its first request about the vault makes it due.
 
 **Changes that move no vector.** A device, a member, a right, a key or a sign-out is a home record,
 not an item. After a request that may have changed one (any successful write to the APIs but those

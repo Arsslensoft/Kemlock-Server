@@ -484,7 +484,15 @@ impl<S: FedStore> Replica<S> {
             })
             .await?;
         match response {
-            Response::OfferStatus { vault: v, state } if v == vault => Ok(state),
+            Response::OfferStatus { vault: v, state } if v == vault => {
+                let mut notes = self.notes();
+                if state == OfferState::Pending {
+                    notes.awaiting.insert((peer, vault));
+                } else {
+                    notes.awaiting.remove(&(peer, vault));
+                }
+                Ok(state)
+            }
             Response::Error { detail, .. } => Err(FedError::Remote(detail)),
             _ => Err(FedError::Malformed("an unexpected response to an offer")),
         }
