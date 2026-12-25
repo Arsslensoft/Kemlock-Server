@@ -1,6 +1,6 @@
-//! The two values the SSO flow hands out sealed instead of keeping state: the `state` sent to the
-//! provider (everything the callback needs) and the one-time code sent to the app (everything
-//! `finish` needs). Each is JSON sealed under `server.key` with its own purpose, so a value for
+//! The values the SSO flow hands out sealed instead of keeping state: the `state` sent to the
+//! provider (everything the callback needs), the one-time code sent to the app (everything
+//! `finish` needs) and, for Firefox, the provider's address itself. Each is JSON sealed under `server.key` with its own purpose, so a value for
 //! one never opens as the other, and carries its own expiry.
 
 use crate::b64url;
@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 pub const PURPOSE_STATE: &str = "sso-state";
 /// `SecretSeal` purpose of the one-time code sent to the app.
 pub const PURPOSE_CODE: &str = "sso-code";
+/// `SecretSeal` purpose of the provider's address inside the server's own one.
+pub const PURPOSE_OPEN: &str = "sso-open";
 
 /// The longest sealed value read back, so a hostile `state` costs nothing.
 const MAX_SEALED_TEXT: usize = 4096;
@@ -52,6 +54,13 @@ pub(crate) struct SsoCode {
     /// Carried from `SsoState::browser`.
     #[serde(default)]
     pub(crate) browser: bool,
+}
+
+/// The provider's address, for a browser that is sent to the server's own first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SsoAddress {
+    pub(crate) expires_at: i64,
+    pub(crate) url: String,
 }
 
 /// Seals `value` and encodes it as unpadded base64url, for a URL.

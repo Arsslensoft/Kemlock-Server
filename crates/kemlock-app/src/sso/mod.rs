@@ -8,7 +8,8 @@
 //!
 //! 1. [`SsoStart`]: the phone sends a PKCE challenge, its own `state` and a DPoP proof; the server
 //!    answers with the provider's authorization URL. The URL's `state` is the server's, sealed.
-//! 2. The phone opens it in the system browser. The provider redirects to the server's callback.
+//! 2. The phone opens it in the system browser ([`SsoOpen`] stands in between for Firefox's
+//!    extension, which can't be given the provider's address itself). The provider redirects to the server's callback.
 //! 3. [`SsoCallback`]: the server checks its sealed `state` and redirects the browser to the app
 //!    with a sealed one-time code.
 //! 4. [`SsoFinish`]: the phone sends the code, its PKCE verifier and a DPoP proof. The server
@@ -28,6 +29,7 @@ pub mod finish;
 pub mod logout;
 pub mod methods;
 pub mod model;
+pub mod open;
 pub mod policy;
 pub mod ports;
 pub mod rules;
@@ -45,6 +47,7 @@ pub use model::{
     ClientConfig, GroupAssignment, GroupRule, IdentityClaims, LogoutClaims, SpaceRole, SsoIdentity,
     SsoSession, SsoSettings, VerifiedDomain,
 };
+pub use open::SsoOpen;
 pub use policy::{RequireSso, SignInMethod};
 pub use ports::{
     GroupSync, MembershipFacts, NoSpaces, OidcProvider, SpaceMembership, SsoIdentityRepo, SsoRepos,

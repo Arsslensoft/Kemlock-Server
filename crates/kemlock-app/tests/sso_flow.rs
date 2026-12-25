@@ -10,7 +10,7 @@ use kemlock_app::ports::{
 };
 use kemlock_app::sso::{
     CallbackInput, FinishInput, GroupRule, LogoutOutcome, SpaceRole, SsoCallback, SsoConfig,
-    SsoError, SsoFinish, SsoLogout, SsoSettings, SsoSignedIn, SsoStart, StartInput,
+    SsoError, SsoFinish, SsoLogout, SsoOpen, SsoSettings, SsoSignedIn, SsoStart, StartInput,
 };
 use kemlock_app::two_step::{StepFilter, TwoStepSettings};
 use kemlock_app::{AppError, DeviceInfo, SecondStepInput, SignedIn, b64url};
@@ -519,6 +519,43 @@ async fn a_browser_extension_gets_its_code_at_its_own_address() {
     };
     let signed_in = sso.finish().execute(input).await.expect("signed in");
     assert!(matches!(signed_in.outcome, SignedIn::Tokens(_)));
+}
+
+#[tokio::test]
+async fn firefoxs_way_to_the_provider_ends_with_the_sign_ins_time() {
+    const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
+    let sso = Sso::new().with_extensions(&[HASH]);
+    let started = sso
+        .start()
+        .execute(StartInput {
+            redirect: format!("https://{HASH}.extensions.allizom.org/"),
+            ..sso.browser_start(DeviceKind::KemlockBrowser)
+        })
+        .await
+        .expect("started");
+    let to = started
+        .authorization_url
+        .strip_prefix("https://kemlock.test/kem/v1/auth/sso/open?to=")
+        .expect("the server's own address");
+    let open = SsoOpen {
+        seal: sso.world.seal.clone(),
+        env: sso.world.env.clone(),
+    };
+    let address = open.execute(to).expect("the provider's address");
+    assert!(
+        address.starts_with("https://idp.test/authorize?"),
+        "{address}"
+    );
+    // The sealed state is no address, and the address no state
+    let state = sso.provider.last_request().expect("asked").state;
+    assert!(matches!(open.execute(&state), Err(SsoError::BadState)));
+    assert!(matches!(
+        sso.redirect_after(to.to_owned()),
+        Err(SsoError::BadState)
+    ));
+
+    sso.world.env.clock.advance(sso.config.state_ttl);
+    assert!(matches!(open.execute(to), Err(SsoError::BadState)));
 }
 
 #[tokio::test]

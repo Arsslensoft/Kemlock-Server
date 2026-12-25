@@ -12,7 +12,7 @@ use crate::sso::config::{SsoConfig, valid_app_state, valid_challenge};
 use crate::sso::error::SsoError;
 use crate::sso::model::AuthorizationRequest;
 use crate::sso::ports::{OidcProvider, SsoSettingsRepo};
-use crate::sso::state::{PURPOSE_STATE, SsoState, seal_value};
+use crate::sso::state::{PURPOSE_OPEN, PURPOSE_STATE, SsoAddress, SsoState, seal_value};
 use kemlock_domain::DeviceKind;
 
 #[derive(Debug)]
@@ -42,7 +42,8 @@ pub struct StartInput {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Started {
-    /// Where to open the system browser.
+    /// Where to open the system browser: the provider's address, or the server's own that leads
+    /// there.
     pub authorization_url: String,
     /// The provider's name, for the sign-in sheet.
     pub provider_name: String,
@@ -74,6 +75,7 @@ impl<R: SsoSettingsRepo, O: OidcProvider, S: SecretSeal, E: Platform> SsoStart<R
 
         let nonce = b64url::encode(&self.env.bytes::<24>());
         let code_verifier = b64url::encode(&self.env.bytes::<32>());
+        let through_server = self.config.opens_here_first(&input.redirect);
         let expires_at = (self.env.now() + self.config.state_ttl).unix_timestamp();
         let state = seal_value(
             &self.seal,
@@ -101,6 +103,18 @@ impl<R: SsoSettingsRepo, O: OidcProvider, S: SecretSeal, E: Platform> SsoStart<R
                 },
             )
             .await?;
+        let authorization_url = if through_server {
+            self.config.open_url(&seal_value(
+                &self.seal,
+                PURPOSE_OPEN,
+                &SsoAddress {
+                    expires_at,
+                    url: authorization_url,
+                },
+            ))
+        } else {
+            authorization_url
+        };
         Ok(Started {
             authorization_url,
             provider_name: settings.display_name,
