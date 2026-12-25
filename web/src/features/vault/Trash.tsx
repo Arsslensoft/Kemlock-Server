@@ -39,7 +39,8 @@ export function TrashTable({
   const t = useT();
   return (
     <div className="table-wrap">
-      <table className="tbl">
+      {/* On a phone each row becomes a block, its buttons under the name. */}
+      <table className="tbl folds">
         <thead>
           <tr>
             <th scope="col">{t('table.name')}</th>
@@ -71,7 +72,9 @@ export function TrashTable({
                   <VaultPill label={vaults.labelOf(item.owner)} />
                 </td>
                 <td className="when wide-only">{timeAgo(item.data?.trashedAt)}</td>
-                <td className="when">{gone ? shortDate(gone) : '—'}</td>
+                <td className="when" data-label={t('trash.goneOn')}>
+                  {gone ? shortDate(gone) : '—'}
+                </td>
                 <td>
                   <div className="actions end">
                     <Button

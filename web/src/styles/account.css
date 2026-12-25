@@ -176,6 +176,18 @@
   font-weight: 600;
   color: var(--text);
 }
+/* On a phone it would run off the screen beside the shield: it sits at the foot instead. */
+@media (max-width: 480px) {
+  .tr-tip {
+    position: fixed;
+    top: auto;
+    bottom: 16px;
+    left: 16px;
+    right: 16px;
+    width: auto;
+    max-width: none;
+  }
+}
 .tr-i:hover .tr-tip:not([data-dismissed]),
 .tr-i:focus-within .tr-tip:not([data-dismissed]) {
   display: block;

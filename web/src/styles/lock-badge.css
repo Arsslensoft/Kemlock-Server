@@ -45,3 +45,14 @@
   font-weight: 600;
   color: var(--text);
 }
+/* Beside a title in the middle of a phone, a tooltip under the lock would run off the screen. */
+@media (max-width: 480px) {
+  .enc-tip {
+    position: fixed;
+    top: auto;
+    bottom: 16px;
+    left: 16px;
+    right: 16px;
+    width: auto;
+  }
+}

@@ -1463,6 +1463,10 @@ html[style*='scrollbar-gutter']:has(.overlay) {
     padding: 0;
     border: 0;
   }
+  /* A cell that loses its column's title with the head says it itself. */
+  .tbl.folds td[data-label]::before {
+    content: attr(data-label) ' ';
+  }
   .tbl.folds td:first-child,
   .tbl.folds td:last-child {
     flex: 1 1 100%;
