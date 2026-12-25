@@ -216,8 +216,9 @@ pub(crate) enum Change {
     /// `fence`: the space's home moved to another server, and an Owner confirms it. `promotion` is
     /// the envelope of the federation promotion record and `servers` those it may have moved to,
     /// each with its identity key. Nothing is signed unless the record is of this space, is for
-    /// the epoch after the chain's, names one of `servers` as the new home and is signed by that
-    /// server's key ("`fence`").
+    /// the epoch after the chain's, names one of `servers` as the new home, is signed by that
+    /// server's key and, after an earlier `fence`, moves the home from where that one put it
+    /// ("`fence`").
     Fence {
         promotion: String,
         servers: Vec<HomeServerIn>,
@@ -1120,7 +1121,17 @@ impl<'a> Build<'a> {
             let Ok(record) = promotion::verify(&envelope, &identity_key) else {
                 continue;
             };
-            if record.vault == vault && Some(record.epoch) == epoch && record.new_home == id {
+            // The home moves from where the last fence put it, once one has.
+            let from_here = self
+                .state
+                .home
+                .as_ref()
+                .is_none_or(|home| home.server == record.previous_home);
+            if record.vault == vault
+                && Some(record.epoch) == epoch
+                && record.new_home == id
+                && from_here
+            {
                 return self.push(Body::Fence {
                     home: id,
                     promotion: record.hash,

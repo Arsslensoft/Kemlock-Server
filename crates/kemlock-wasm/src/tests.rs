@@ -4766,6 +4766,71 @@ fn a_fence_is_signed_only_for_a_promotion_that_checks_out() {
     assert_eq!(verdict_json(&mut owner, &space, &chain)["epoch"], 2);
 }
 
+/// A promotion record of `space` as a new home makes it (docs/federation.md, "Promotion record"):
+/// deterministic CBOR, signed by that server's `key`.
+fn promotion_record(
+    space: [u8; 16],
+    epoch: u8,
+    new_home: [u8; 16],
+    previous_home: [u8; 16],
+    key: &sig1::SigningKey,
+) -> String {
+    fn bytes(out: &mut Vec<u8>, value: &[u8]) {
+        match u16::try_from(value.len()).expect("short") {
+            len @ 0..=23 => out.push(0x40 | len as u8),
+            len @ 24..=255 => out.extend_from_slice(&[0x58, len as u8]),
+            len => {
+                out.push(0x59);
+                out.extend_from_slice(&len.to_be_bytes());
+            }
+        }
+        out.extend_from_slice(value);
+    }
+    assert!(epoch < 24);
+    let mut body = vec![0xA7, 0x00, 0x01, 0x01];
+    bytes(&mut body, &Owner::space(space).to_bytes());
+    body.extend_from_slice(&[0x02, epoch, 0x03]);
+    bytes(&mut body, &new_home);
+    body.push(0x04);
+    bytes(&mut body, &previous_home);
+    // Issued at second 1, to no replicas.
+    body.extend_from_slice(&[0x05, 0x01, 0x06, 0x80]);
+    let signature = key.sign("federation-promotion", &body).expect("signs");
+    let mut envelope = vec![0xA2, 0x00];
+    bytes(&mut envelope, &body);
+    envelope.push(0x01);
+    bytes(&mut envelope, &signature);
+    b64::encode(&envelope)
+}
+
+#[wasm_bindgen_test]
+fn a_second_fence_moves_the_home_from_where_the_first_put_it() {
+    let (space, general) = ([0xD8u8; 16], [0xD9u8; 16]);
+    let (mut owner, _, _) = open_signed_account([0xDA; 16]);
+    let created = owner
+        .create_chained_space(&space, &general, "Example Co", "General", AT)
+        .expect("create");
+    let mut chain = Vec::new();
+    append(&mut chain, &serde_json::to_value(created).expect("json"));
+    verdict_json(&mut owner, &space, &chain);
+    let [a, b, c] = [[0xA1u8; 16], [0xB2u8; 16], [0xC3u8; 16]];
+    let key = sig1::SigningKey::generate();
+    let public = b64::encode(key.public_key().expect("a key").as_bytes());
+    let fence = |epoch, to: [u8; 16], from: [u8; 16]| {
+        json!({"action": "fence",
+               "promotion": promotion_record(space, epoch, to, from, &key),
+               "servers": [{"server": uuid_text(&to), "identityKey": public}]})
+    };
+    // The first fence has no home before it to check.
+    make(&mut owner, &space, &mut chain, fence(2, b, a));
+    assert_eq!(verdict_json(&mut owner, &space, &chain)["epoch"], 2);
+
+    let elsewhere = built(&owner, &space, fence(3, c, a));
+    assert_eq!(elsewhere["reason"], "bad promotion");
+    make(&mut owner, &space, &mut chain, fence(3, c, b));
+    assert_eq!(verdict_json(&mut owner, &space, &chain)["epoch"], 3);
+}
+
 #[wasm_bindgen_test]
 fn a_fence_is_not_signed_for_the_promotion_of_another_space() {
     let (space, general) = ([0xD5u8; 16], [0xD6u8; 16]);
