@@ -97,6 +97,8 @@ the phone and the browser extension at the same time.
 - A server's name keeps its port: two servers on one host were both "localhost".
 - On a replica, a change only the home can make (such as a grant) says so and names the home, not
   "Something went wrong".
+- When servers are paired, the mail that invites someone to a space says which account signs in: the
+  one on this server. To an account whose home is another server, with no password here, it says so.
 - The console says what "Hand over home" does.
 - The buttons of the console's tables stay on screen on a phone and on a laptop, and the storage
   page's states line up on the right.

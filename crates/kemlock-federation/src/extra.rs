@@ -456,6 +456,12 @@ pub trait MemberStore: Send + Sync {
         ready(Ok(MemberApply::Unchanged))
     }
 
+    /// The server that speaks for the account `user`, when it is a copy kept here. `None` for an
+    /// account that began here.
+    fn account_home(&self, _user: UserId) -> impl Future<Output = R<Option<ServerId>>> + Send {
+        ready(Ok(None))
+    }
+
     /// Whether `user` came here as a copy from another server, whoever speaks for it now: it
     /// signs in with its device keys.
     fn is_replica_account(&self, _user: UserId) -> impl Future<Output = R<bool>> + Send {

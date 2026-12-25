@@ -26,6 +26,7 @@ use super::large_bodies::{LargeBodies, LargeBody};
 use crate::dto::decode;
 use crate::problem::Problem;
 use crate::routes::spaces::{Caller, Env, mail_new_invitations, nonce_header};
+use crate::routes::view::MaybeView;
 use crate::state::{Api, Crypto, Store};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
@@ -688,6 +689,7 @@ where
 /// queued change (`pending`).
 async fn append_read<S, P, K, R>(
     env: &Env<S, P, K, R>,
+    view: &MaybeView,
     actor: &Actor,
     space: SpaceId,
     pending: Option<Uuid>,
@@ -740,7 +742,7 @@ where
             .hub
             .wake(Owner::User(UserId(Uuid::from_bytes(person))));
     }
-    mail_new_invitations(env, actor.user, &invited, space).await;
+    mail_new_invitations(env, view, actor.user, &invited, space).await;
     Ok((StatusCode::CREATED, Json(HeadDto::of(&head))))
 }
 
@@ -757,6 +759,7 @@ impl ChainBody {
 async fn append_chain<S, P, K, R>(
     State(env): State<Env<S, P, K, R>>,
     Extension(places): Extension<LargeBodies>,
+    view: MaybeView,
     caller: Caller,
     Path(id): Path<String>,
     body: Body,
@@ -771,7 +774,7 @@ where
     let actor = caller.actor();
     let mut body = read_chain_body(&env, &places, &actor, space, body, true).await?;
     let mut replaced = false;
-    let result = append_read(&env, &actor, space, None, &body, &mut replaced).await;
+    let result = append_read(&env, &view, &actor, space, None, &body, &mut replaced).await;
     body.settle(&result, replaced);
     result
 }
@@ -781,6 +784,7 @@ where
 async fn answer_pending<S, P, K, R>(
     State(env): State<Env<S, P, K, R>>,
     Extension(places): Extension<LargeBodies>,
+    view: MaybeView,
     caller: Caller,
     Path((id, pending)): Path<(String, String)>,
     body: Body,
@@ -796,7 +800,16 @@ where
     let actor = caller.actor();
     let mut body = read_chain_body(&env, &places, &actor, space, body, false).await?;
     let mut replaced = false;
-    let result = append_read(&env, &actor, space, Some(pending), &body, &mut replaced).await;
+    let result = append_read(
+        &env,
+        &view,
+        &actor,
+        space,
+        Some(pending),
+        &body,
+        &mut replaced,
+    )
+    .await;
     body.settle(&result, replaced);
     result
 }

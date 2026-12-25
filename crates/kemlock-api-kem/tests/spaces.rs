@@ -16,8 +16,10 @@ use axum::http::StatusCode;
 use common::{App, Client, Reply, Req, Session, b64, register_and_sign_in_with};
 use kemlock_api_kem::spaces_router;
 use kemlock_api_kem::testing::DpopSigner;
-use kemlock_app::notices::{BoxFuture, InvitationNotice, Notice, Outbox};
-use kemlock_domain::UserId;
+use kemlock_app::federation_view::{FederationView, SharedView, SiblingSet, VaultServers};
+use kemlock_app::notices::{BoxFuture, InvitationNotice, Notice, Outbox, SignInHint};
+use kemlock_app::ports::StoreError;
+use kemlock_domain::{ItemId, Owner, UserId};
 use serde_json::{Value, json};
 use space_fakes::{FakeSpaces, name, sealed_key};
 use uuid::Uuid;
@@ -1748,6 +1750,59 @@ async fn an_invitation_is_mailed_with_the_link_to_its_space() {
     // the email of their account.
     assert_eq!(sent[0].space, None);
     assert_eq!(sent[0].inviter.as_deref(), Some("sam@example.org"));
+    // No server is paired: the mail says nothing of which account signs in.
+    assert_eq!(sent[0].sign_in, SignInHint::Usual);
+}
+
+/// A view of a paired server whose every account has its home elsewhere.
+struct HomeElsewhere;
+
+type Seen<'a, T> = kemlock_app::federation_view::BoxFut<'a, Result<T, StoreError>>;
+
+impl FederationView for HomeElsewhere {
+    fn vault_servers(&self, _vault: Owner) -> Seen<'_, Option<VaultServers>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn siblings(&self, _owner: Owner) -> Seen<'_, Vec<SiblingSet>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn resolve_siblings(&self, _owner: Owner, _item: ItemId) -> Seen<'_, u64> {
+        Box::pin(async { Ok(0) })
+    }
+    fn is_replica_account(&self, _user: UserId) -> Seen<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
+    fn sign_in_hint(&self, _user: UserId) -> Seen<'_, SignInHint> {
+        Box::pin(async { Ok(SignInHint::HomeElsewhere(None)) })
+    }
+}
+
+#[tokio::test]
+async fn an_invitation_of_a_paired_server_says_which_account_signs_in() {
+    let mailbox = std::sync::Arc::new(Invitations::default());
+    let mut rig = Rig::mailing(mailbox.clone());
+    let view: SharedView = std::sync::Arc::new(HomeElsewhere);
+    rig.router = rig.router.layer(axum::Extension(view));
+    let sam = rig.person("sam@example.org").await;
+    let _ana = rig.person("ana@example.org").await;
+    let (space, _collection) = make_space(&sam).await;
+
+    let invited = sam
+        .post(
+            &format!("/kem/v1/spaces/{space}/members"),
+            json!({"email": "ana@example.org", "role": "member"}),
+        )
+        .await;
+    assert_eq!(invited.status, StatusCode::CREATED);
+    for _ in 0..200 {
+        if !mailbox.0.lock().expect("the lock").is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    // Ana has a password here, so it is this server's account they sign in with.
+    let sent = mailbox.0.lock().expect("the lock").clone();
+    assert_eq!(sent[0].sign_in, SignInHint::ThisServer);
 }
 
 #[tokio::test]

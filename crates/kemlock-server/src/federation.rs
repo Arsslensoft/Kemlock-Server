@@ -27,6 +27,7 @@ use kemlock_app::federation_view::{
     BoxFut, CancelOutcome, FederationView, PeerHealthView, PeerStatus, ResumeOutcome, ServerEntry,
     ServerRole, SharedView, SiblingSet, VaultServers, WaitingChanges,
 };
+use kemlock_app::notices::SignInHint;
 use kemlock_app::ports::{Event, EventLog, ServerInfo, StoreError, Zeroizing};
 use kemlock_crypto::seal::ServerSeal;
 use kemlock_domain::sends::SendId;
@@ -499,6 +500,31 @@ impl FederationView for View {
                 servers,
                 promotion: settings.promotion,
             }))
+        })
+    }
+
+    fn sign_in_hint(&self, user: UserId) -> BoxFut<'_, Result<SignInHint, StoreError>> {
+        Box::pin(async move {
+            let store = self.replica.store();
+            let peers = PeerRepo::list_peers(store).await?;
+            if !peers.iter().any(|peer| peer.state == PeerState::Paired) {
+                return Ok(SignInHint::Usual);
+            }
+            // The home of the account's own vault, where this server holds it; else the server a
+            // copy came from.
+            let home = match VaultRepo::get_vault(store, Owner::User(user)).await? {
+                Some(vault) if vault.policy == Policy::Federated => Some(vault.home),
+                _ => MemberStore::account_home(store, user).await?,
+            };
+            Ok(match home {
+                Some(home) if home != self.replica.server_id() => SignInHint::HomeElsewhere(
+                    peers
+                        .iter()
+                        .find(|peer| peer.id == home)
+                        .and_then(|peer| peer.addresses.first().cloned()),
+                ),
+                _ => SignInHint::ThisServer,
+            })
         })
     }
 

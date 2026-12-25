@@ -1000,6 +1000,10 @@ impl MemberStore for SqlStore {
         self.apply_account(vault, home, Some(origin), account).await
     }
 
+    async fn account_home(&self, user: UserId) -> Result<Option<ServerId>, StoreError> {
+        self.copy_home(user).await
+    }
+
     async fn is_replica_account(&self, user: UserId) -> Result<bool, StoreError> {
         Ok(replicated_accounts::Entity::find_by_id(user.0)
             .one(self.reader())

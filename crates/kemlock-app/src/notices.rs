@@ -24,6 +24,21 @@ pub struct InvitationNotice {
     /// The space, for the link the mail opens: it carries no secret, only the space's id, and the
     /// invitee signs in to accept.
     pub space_id: Option<SpaceId>,
+    /// What the mail says about which account signs in.
+    pub sign_in: SignInHint,
+}
+
+/// Which account signs in to accept an invitation, as far as this server knows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SignInHint {
+    /// No other server is paired: there is nothing to say.
+    #[default]
+    Usual,
+    /// Other servers are paired, and an account on one of them does not sign in here.
+    ThisServer,
+    /// The account's home is another server, at this address where it is known, and this server
+    /// has no password for it.
+    HomeElsewhere(Option<String>),
 }
 
 /// The code of an email two-step login. Never logged.

@@ -10,6 +10,7 @@
 //! (through a request extension) without making every API type generic over a federation store.
 //! A server with no federation wired answers no extension, and the routes behave as they did.
 
+use crate::notices::SignInHint;
 use crate::ports::StoreError;
 use kemlock_domain::sends::SendId;
 use kemlock_domain::{DeviceId, Item, ItemId, Owner, ServerId, UserId};
@@ -211,6 +212,12 @@ pub trait FederationView: Send + Sync {
         _vault: Owner,
     ) -> BoxFut<'_, Result<Vec<WaitingChanges>, StoreError>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// What a mail to the account `user` says about signing in here. It doesn't know whether the
+    /// account has a password here: the caller does.
+    fn sign_in_hint(&self, _user: UserId) -> BoxFut<'_, Result<SignInHint, StoreError>> {
+        Box::pin(async { Ok(SignInHint::ThisServer) })
     }
 
     /// The replicas of `vault` that hold no copy: their admins have not accepted it, or declined

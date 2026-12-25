@@ -13,7 +13,8 @@ use kemlock_app::notices::{
     AccountDeletedNotice, EmailChangeNotice, EmailChangeRequestedNotice, EmailChangedNotice,
     EmailTakenNotice, EmergencyContactRekeyedNotice, InvitationNotice, KeysRotatedNotice, Notice,
     PasswordChangedNotice, ProtectedActionNotice, RecoveryCodeShownNotice, ReportsEmailProofNotice,
-    SignupVerifyNotice, TwoStepChangedNotice, TwoStepCodeNotice, TwoStepRecoveredNotice,
+    SignInHint, SignupVerifyNotice, TwoStepChangedNotice, TwoStepCodeNotice,
+    TwoStepRecoveredNotice,
 };
 use kemlock_domain::DeviceKind;
 use time::macros::format_description;
@@ -301,11 +302,27 @@ fn invitation(notice: &InvitationNotice, brand: &Branding) -> Rendered {
         ),
         None => "Sign in to accept.".to_owned(),
     };
-    let body = Body::new(&[
-        &lead,
-        &accept,
-        "You get access to its items once an admin has checked your key fingerprint.",
-    ]);
+    let which = match &notice.sign_in {
+        SignInHint::Usual => None,
+        SignInHint::ThisServer => Some(
+            "Sign in with your account on this server. An account you have on another server does \
+             not work here."
+                .to_owned(),
+        ),
+        SignInHint::HomeElsewhere(address) => {
+            let home = address
+                .as_deref()
+                .map_or_else(|| "another server".to_owned(), plain);
+            Some(format!(
+                "Your account's home is {home}, and this server has no password for it, so that \
+                 password does not sign you in here. Let {who} know."
+            ))
+        }
+    };
+    let mut lines = vec![lead.as_str(), accept.as_str()];
+    lines.extend(which.as_deref());
+    lines.push("You get access to its items once an admin has checked your key fingerprint.");
+    let body = Body::new(&lines);
     finish(
         notice.to.as_str(),
         format!("You were invited to a space on {}", brand.app_name),
@@ -877,6 +894,7 @@ mod tests {
                 space: None,
                 inviter: None,
                 space_id: None,
+                sign_in: SignInHint::Usual,
             }),
             &brand(),
         );
@@ -890,6 +908,7 @@ mod tests {
                 space: Some("Family <3".to_owned()),
                 inviter: Some("Grace".to_owned()),
                 space_id: None,
+                sign_in: SignInHint::Usual,
             }),
             &brand(),
         );
@@ -902,6 +921,34 @@ mod tests {
     }
 
     #[test]
+    fn an_invitation_says_which_account_signs_in_when_servers_are_paired() {
+        let text = |sign_in| {
+            render(
+                &Notice::Invitation(InvitationNotice {
+                    to: email(),
+                    space: None,
+                    inviter: Some("Grace".to_owned()),
+                    space_id: None,
+                    sign_in,
+                }),
+                &brand(),
+            )
+            .text
+        };
+        assert!(!text(SignInHint::Usual).contains("another server"));
+        assert!(text(SignInHint::ThisServer).contains("your account on this server"));
+        let elsewhere = text(SignInHint::HomeElsewhere(Some(
+            "https://home.example.org".to_owned(),
+        )));
+        assert!(
+            elsewhere.contains("home is https://home.example.org"),
+            "{elsewhere}"
+        );
+        assert!(elsewhere.contains("Let Grace know."), "{elsewhere}");
+        assert!(text(SignInHint::HomeElsewhere(None)).contains("home is another server"));
+    }
+
+    #[test]
     fn an_invitation_carries_the_link_to_its_space() {
         let space = kemlock_domain::SpaceId::random();
         let r = render(
@@ -910,6 +957,7 @@ mod tests {
                 space: None,
                 inviter: Some("Grace".to_owned()),
                 space_id: Some(space),
+                sign_in: SignInHint::Usual,
             }),
             &Branding::new("https://vault.example.com/"),
         );
@@ -924,6 +972,7 @@ mod tests {
                 space: None,
                 inviter: None,
                 space_id: None,
+                sign_in: SignInHint::Usual,
             }),
             &brand(),
         );
