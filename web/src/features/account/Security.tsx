@@ -73,7 +73,8 @@ export default function Security() {
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   });
-  const overview = useQuery({ queryKey: ['security', 'emergency'], queryFn: () => emergencyApi.overview() });
+  // Always read again: the banner keeps a copy that may be from before someone named this person.
+  const overview = useQuery({ queryKey: ['security', 'emergency'], queryFn: () => emergencyApi.overview(), refetchOnMount: 'always' });
   const [totp, setTotp] = useState<TotpState>({ open: false, enrol: undefined });
   const totpRun = useRun();
   const { run, pending, error } = useRun();
