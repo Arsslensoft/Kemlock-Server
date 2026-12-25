@@ -170,8 +170,8 @@ export function spaceMove(chain: Pick<ChainView, 'epoch'>, held: SpaceServers, o
   if (!held.promotion || missed - 1 > earlier.length) return { kind: 'unproven' };
   const records = [
     ...earlier.slice(earlier.length - (missed - 1)),
-    // The last move is the one that made this server the home.
-    { promotion: held.promotion, serverId: home.serverId, identityKey: home.identityKey },
+    // The last move is the one that made this server the home. It may have rotated its key since.
+    { promotion: held.promotion, serverId: home.serverId, identityKey: held.promotionKey ?? home.identityKey },
   ];
   const moves: MissedMove[] = [];
   for (const [index, { promotion, serverId, identityKey }] of records.entries()) {

@@ -1416,6 +1416,13 @@ describe("a space whose home moved", () => {
     });
   });
 
+  it('signs the current move under the key that verifies it, after the home rotated its own', () => {
+    expect(spaceMove({ epoch: 1 }, held({ promotionKey: 'key-before' }), true)).toMatchObject({
+      kind: 'sign',
+      moves: [{ epoch: 2, promotion: 'p2', servers: [{ server: 'here', identityKey: 'key-before' }] }],
+    });
+  });
+
   /** A move to a home that has since been unpaired: the server gave its key with the record. */
   const through = { promotion: 'p2', serverId: 'gone', identityKey: 'key-gone' };
 

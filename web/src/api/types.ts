@@ -33,6 +33,11 @@ export interface VaultServersDto {
   /** The signed promotion record that made this epoch, base64url; null at epoch 1. */
   promotion: string | null;
   /**
+   * For a space: the key that verifies `promotion`, which is the home's unless the home has rotated
+   * its key since it signed. Left out by a server that holds none, and by an older one.
+   */
+  promotionKey?: string;
+  /**
    * For a space that moved more than once: the records before `promotion`, oldest first, each with
    * the server it made the home and that server's key, when the server still holds it.
    */
