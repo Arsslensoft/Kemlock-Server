@@ -76,6 +76,20 @@ merged changes by their commit titles. This file keeps the summary that people r
   In `KEMLOCK_BACKUP_RECIPIENT` such a key made every backup fail with "incorrect HRP", and the setup
   page and the settings only said that it was no age recipient, or too long. All of them, and the
   guide, now say to make one with `age-keygen -pq=false`.
+- **Too many wrong passwords are slowed down, as the setting says.** A client learns from the
+  server's first answer that a password is wrong and sent nothing more, so "Wrong passwords in 15
+  minutes, per account" never counted anything, and only the limit per address held back someone
+  who guessed. Every sign-in that is started now counts, for that account and that address, until a
+  right password follows. A stranger's guesses still never keep the owner out.
+- **0 in a storage limit means no limit, as the page says.** Saving 0 in "Attachments per person",
+  "Attachments per space" or "Send files per person", for instance after trying another number,
+  switched files off for everyone. A 0 set by the environment still switches them off, and the page
+  now says so.
+- **Settings: a value that can't be used is marked where you type it**, with what to type instead, and
+  a save that fails says so in the card you saved. It said "Something went wrong" at the top of the
+  page. A backup folder outside the data folder, a push relay without `https://` and a contact that is
+  no address are now caught before you save; the last was taken and then left out of `security.txt`.
+- **"New item" in an empty list opens the form of that list**: from Files it opened a new login.
 - **The export says that the contents of files are not in it**, before you make it. It said "Every kind of
   item", and only the import told you that the files were missing.
 - **The Federation page names the vaults**: the last change and the consistency check say whose vault it is, not its internal id, and when some vaults differ only those are listed.

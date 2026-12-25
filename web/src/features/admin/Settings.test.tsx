@@ -69,6 +69,24 @@ describe('the settings form', () => {
     expect(errorOf(security, 'force_tls')).toBeUndefined();
   });
 
+  it('checks what a few texts need, in words that say what to type', () => {
+    const text = (key: string, value: string) => errorOf({ ...SETTINGS[0]!, key, kind: 'text', maxLength: 200 }, value);
+    const age = 'age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p';
+    expect(text('backup_recipient', age)).toBeUndefined();
+    // What age-keygen makes since 1.3 unless told otherwise
+    expect(text('backup_recipient', `age1pq1${'q'.repeat(1952)}`)).toBe('error.ageRecipient');
+    for (const good of ['backups', 'nas/b', '.hidden']) expect(text('backup_destination', good), good).toBeUndefined();
+    for (const bad of ['/mnt/nas', '../up', 'a/../b', 'C:\\b', 's3://bucket']) expect(text('backup_destination', bad), bad).toBe('admin.settings.error.folder');
+    expect(text('kemlock_push_relay_url', 'https://push.example.co')).toBeUndefined();
+    expect(text('kemlock_push_relay_url', 'http://push.example.co')).toBe('admin.settings.error.https');
+    for (const good of ['https://example.co/key.asc', 'openpgp4fpr:0123ABCD', 'dns:key.example.co?type=OPENPGPKEY']) expect(text('security_encryption', good), good).toBeUndefined();
+    expect(text('security_encryption', 'example.co/key.asc')).toBe('admin.settings.error.https');
+    for (const good of ['a@example.co', 'mailto:a@example.co', 'tel:+1-201-555-0123', 'https://example.co/report']) expect(text('security_contact', good), good).toBeUndefined();
+    for (const bad of ['Ask Sam', 'http://example.co', 'example.co']) expect(text('security_contact', bad), bad).toBe('admin.settings.error.contact');
+    // Emptied, each goes back to its default
+    for (const key of ['backup_recipient', 'backup_destination', 'kemlock_push_relay_url', 'security_encryption', 'security_contact']) expect(text(key, ''), key).toBeUndefined();
+  });
+
   it('asks for a whole number, without a range, when the server states no bounds', () => {
     const open = setting({ key: 'extra_count', group: 'later', kind: 'int' });
     expect(errorOf(open, '2.5')).toBe('admin.settings.error.whole');
@@ -257,6 +275,13 @@ describe('SettingsView', () => {
     expect(screen.getByLabelText('Attachments per person')).toHaveAccessibleDescription(/0 means no limit/);
   });
 
+  it('says that a 0 the environment sets switches the files off', () => {
+    const kib = setting({ key: 'user_attachment_limit_kib', group: 'files', kind: 'int', min: 0, max: 1048576, value: '0', readOnly: true, source: 'env', env: 'KEMLOCK_USER_ATTACHMENT_LIMIT' });
+    view({ settings: [kib] });
+    expect(screen.getByLabelText('Attachments per person')).toHaveAccessibleDescription(/0 switches these files off/);
+    expect(screen.getByLabelText('Attachments per person')).not.toHaveAccessibleDescription(/no limit/);
+  });
+
   it('puts the range in the placeholder, and Saved. under the title of the saved section', () => {
     view({ savedGroup: 'smtp' });
     expect(screen.getByLabelText('SMTP port')).toHaveAttribute('placeholder', '1–65535');
@@ -283,6 +308,12 @@ describe('saving one group', () => {
     );
     expect(screen.getByDisplayValue('mail.example.org')).toBeInTheDocument();
     expect(screen.getByDisplayValue('400')).toBeInTheDocument();
+  });
+
+  it('says why a save failed in the card it was pressed in', () => {
+    renderWithIntl(<SettingsView settings={SETTINGS} onSave={vi.fn()} error={new Error('no')} failedGroup="retention" />);
+    expect(within(screen.getByRole('region', { name: 'Log retention' })).getByRole('alert')).toBeInTheDocument();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
   });
 
   it('starts the group over when the server sends it back unchanged, as after a secret is replaced', async () => {
