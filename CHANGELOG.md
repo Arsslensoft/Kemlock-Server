@@ -71,6 +71,8 @@ merged changes by their commit titles. This file keeps the summary that people r
   stayed open for up to half a minute, and so did a device you signed out yourself or by changing
   your password. The sign-in page then says that the session was ended, and a disabled account is
   told so when it signs in: it read "Something went wrong".
+- **The export says that the contents of files are not in it**, before you make it. It said "Every kind of
+  item", and only the import told you that the files were missing.
 - **The Federation page names the vaults**: the last change and the consistency check say whose vault it is, not its internal id, and when some vaults differ only those are listed.
 
 ## [0.5.0] - 2026-12-24
