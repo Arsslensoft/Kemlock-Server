@@ -116,7 +116,9 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
             .unwrap_or(now + WARNING_LEAD);
         let left = ((opens - now).whole_seconds().max(0) + 86_399) / 86_400;
         let notice = EmergencyNotice {
-            to: grantor.email,
+            to: grantor.email.clone(),
+            grantor: Some(grantor.email),
+            contact: grant.grantee_email.clone(),
             grant: grant.id,
             event: EmergencyEvent::RecoveryInitiated,
             kind: grant.kind,
@@ -136,8 +138,17 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
     }
 
     async fn tell_both(&self, grant: &EmergencyGrant) {
+        let grantor = match self.users.by_id(grant.grantor).await {
+            Ok(found) => found.map(|user| user.email),
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't look up a grantor to tell");
+                None
+            }
+        };
         let notice = |to| EmergencyNotice {
             to,
+            grantor: grantor.clone(),
+            contact: grant.grantee_email.clone(),
             grant: grant.id,
             event: EmergencyEvent::Approved,
             kind: grant.kind,
@@ -146,10 +157,8 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
         self.notices
             .notify(notice(grant.grantee_email.clone()))
             .await;
-        match self.users.by_id(grant.grantor).await {
-            Ok(Some(grantor)) => self.notices.notify(notice(grantor.email)).await,
-            Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, "couldn't look up a grantor to tell"),
+        if let Some(grantor) = grantor.clone() {
+            self.notices.notify(notice(grantor)).await;
         }
     }
 }

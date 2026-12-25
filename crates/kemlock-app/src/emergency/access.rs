@@ -229,7 +229,9 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
             let told = self
                 .notices
                 .notify_checked(EmergencyNotice {
-                    to: grantor.email,
+                    to: grantor.email.clone(),
+                    grantor: Some(grantor.email),
+                    contact: grant.grantee_email.clone(),
                     grant: grant.id,
                     event: EmergencyEvent::RecoveryInitiated,
                     kind: grant.kind,
@@ -268,7 +270,7 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
         self.notify(
             grant.grantee_email.clone(),
             &grant,
-            EmergencyEvent::Approved,
+            EmergencyEvent::ApprovedEarly,
         )
         .await;
         Ok(grant)
@@ -542,9 +544,18 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
     }
 
     async fn notify(&self, to: Email, grant: &EmergencyGrant, event: EmergencyEvent) {
+        let grantor = match self.users.by_id(grant.grantor).await {
+            Ok(found) => found.map(|user| user.email),
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't look up a grantor to name");
+                None
+            }
+        };
         self.notices
             .notify(EmergencyNotice {
                 to,
+                grantor,
+                contact: grant.grantee_email.clone(),
                 grant: grant.id,
                 event,
                 kind: grant.kind,
