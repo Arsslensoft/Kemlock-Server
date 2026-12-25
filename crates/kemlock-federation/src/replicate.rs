@@ -611,11 +611,13 @@ impl<S: FedStore> Replica<S> {
                 }))
             }
             Request::Nudge { vault, latest } => {
-                self.authorize(peer, *vault).await?;
+                let settings = self.authorize(peer, *vault).await?;
                 let ours = self.store.latest(*vault).await?;
+                // The vault's home also nudges when only its records changed (a member, a right,
+                // a device), which no vector shows.
                 Ok(Served {
                     response: Response::Ack,
-                    pull: (!ours.dominates(latest)).then_some(*vault),
+                    pull: (settings.home == peer || !ours.dominates(latest)).then_some(*vault),
                 })
             }
             Request::Summary { vault } => {
@@ -2002,42 +2004,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_nudge_asks_the_receiver_to_pull_only_when_it_is_behind() {
+    async fn a_nudge_asks_for_a_pull_when_behind_and_always_when_the_home_sends_it() {
         let t = two().await;
-        t.a.store
-            .put(draft(ItemId::random(), t.vault, None, 1, 1_000))
-            .expect("put");
-        let latest = t.a.store.latest(t.vault).await.expect("latest");
+        // A, the home, has an item B doesn't; B has one A doesn't.
+        for (server, at) in [(&t.a, 1_000), (&t.b, 2_000)] {
+            server
+                .store
+                .put(draft(ItemId::random(), t.vault, None, 1, at))
+                .expect("put");
+        }
+        let nudge = |latest| Request::Nudge {
+            vault: t.vault,
+            latest,
+        };
+        let from_replica = t.b.store.latest(t.vault).await.expect("latest");
         let served =
-            t.b.serve(
-                t.a.server_id(),
-                &Request::Nudge {
-                    vault: t.vault,
-                    latest: latest.clone(),
-                },
-                NOW,
-            )
-            .await;
+            t.a.serve(t.b.server_id(), &nudge(from_replica.clone()), NOW)
+                .await;
         assert_eq!(served.response, Response::Ack);
         assert_eq!(served.pull, Some(t.vault));
         let mut channel = Direct {
-            remote: &t.a,
-            caller: t.b.server_id(),
+            remote: &t.b,
+            caller: t.a.server_id(),
         };
-        t.b.pull(&mut channel, t.a.server_id(), t.vault)
+        t.a.pull(&mut channel, t.b.server_id(), t.vault)
             .await
             .expect("pull");
-        let served =
-            t.b.serve(
-                t.a.server_id(),
-                &Request::Nudge {
-                    vault: t.vault,
-                    latest,
-                },
-                NOW,
-            )
-            .await;
+        let served = t.a.serve(t.b.server_id(), &nudge(from_replica), NOW).await;
         assert_eq!(served.pull, None);
+
+        // The home nudges for its records too, which no vector shows: the replica comes.
+        let served =
+            t.b.serve(t.a.server_id(), &nudge(VersionVector::default()), NOW)
+                .await;
+        assert_eq!(served.pull, Some(t.vault));
     }
 
     #[tokio::test]

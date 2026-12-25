@@ -1,12 +1,13 @@
 //! How the replication job runs its visits: each due peer is its own task, so one slow peer doesn't
 //! delay another, and a visit that runs out of time is a partial success, not a failure.
 
-use kemlock_domain::{Owner, ServerId, UserId};
+use kemlock_domain::{DeviceId, DeviceKind, KdfParams, Owner, ServerId, UserId};
 use kemlock_federation::health::HealthConfig;
 use kemlock_federation::job::RunOutcome;
+use kemlock_federation::members::{MemberAccount, MemberDevice};
 use kemlock_federation::memory::MemoryStore;
 use kemlock_federation::message::{Request, Response};
-use kemlock_federation::ports::Peer;
+use kemlock_federation::ports::{Peer, ReplicaStore as _};
 use kemlock_federation::replicate::Channel;
 use kemlock_federation::testing::identity;
 use kemlock_federation::{Connector, FedError, PeerRunner, Replica, Suite};
@@ -206,4 +207,89 @@ async fn an_offer_nobody_has_answered_does_not_make_the_home_visit_at_every_tick
     assert!(runner.tick(NOW + 5).await.is_empty());
     // Only a visit tells that the offer was accepted, so there is one a minute until then.
     assert_eq!(runner.tick(NOW + 60).await, [b.server]);
+}
+
+/// An account with `devices` signed in, as the home's store holds it.
+fn account(id: UserId, devices: &[DeviceId]) -> MemberAccount {
+    MemberAccount {
+        id,
+        email: "ada@example.org".to_owned(),
+        name: None,
+        kdf: KdfParams::new_account([3; 16]),
+        wrapped_root_key: vec![1; 80],
+        public_bundle: Vec::new(),
+        bundle_signature: Vec::new(),
+        sealed_private_keys: vec![4; 200],
+        key_version: 1,
+        created_at: 1_700_000_000,
+        updated_at: 1_700_000_100,
+        past_bundles: Vec::new(),
+        devices: devices
+            .iter()
+            .map(|id| MemberDevice {
+                id: *id,
+                name: "Pixel".to_owned(),
+                kind: DeviceKind::KemlockAndroid,
+                dpop_jkt: Some("thumbprint".to_owned()),
+                created_at: 1_700_000_050,
+            })
+            .collect(),
+    }
+}
+
+/// A device added at the home moves no item, so no vector: the home makes the record at the next
+/// tick and visits the replica then, not at the five-minute visit.
+#[tokio::test]
+async fn a_device_added_at_the_home_reaches_the_replica_at_the_next_tick() {
+    let (a, b) = (
+        identity(1, NOW, &Suite::IMPLEMENTED),
+        identity(2, NOW, &Suite::IMPLEMENTED),
+    );
+    let home = Arc::new(Replica::new(
+        MemoryStore::new(a.server),
+        Arc::new(a.clone()),
+    ));
+    let other = Arc::new(Replica::new(
+        MemoryStore::new(b.server),
+        Arc::new(b.clone()),
+    ));
+    home.pin_peer(&b.descriptor, NOW).await.expect("pin");
+    other.pin_peer(&a.descriptor, NOW).await.expect("pin");
+    let user = UserId::random();
+    let vault = Owner::User(user);
+    let phone = DeviceId::random();
+    home.store().set_members(vault, vec![user]);
+    home.store().set_member_account(account(user, &[phone]));
+    home.federate(vault, vec![b.server])
+        .await
+        .expect("federate");
+    other
+        .accept_vault(vault, a.server, vec![b.server])
+        .await
+        .expect("accept");
+    let runner = Arc::new(PeerRunner::new(
+        home.clone(),
+        Served {
+            remote: other.clone(),
+            caller: a.server,
+        },
+        "test".to_owned(),
+    ));
+    runner.run_peer(b.server, NOW).await.expect("a visit");
+    // Something was written that changes no record: nothing to tell.
+    runner.note_write();
+    assert!(runner.tick(NOW + 5).await.is_empty());
+
+    home.store()
+        .set_member_account(account(user, &[phone, DeviceId::random()]));
+    assert!(runner.tick(NOW + 10).await.is_empty(), "nobody said so");
+    runner.note_write();
+    assert_eq!(runner.tick(NOW + 15).await, [b.server]);
+
+    // And the home's nudge makes the replica come for it, though no item changed.
+    let latest = home.store().latest(vault).await.expect("latest");
+    let nudged = other
+        .serve(a.server, &Request::Nudge { vault, latest }, NOW + 15)
+        .await;
+    assert_eq!(nudged.pull, Some(vault));
 }

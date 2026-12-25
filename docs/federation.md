@@ -1207,6 +1207,15 @@ server has a change it hasn't told it of, every 5 minutes, and after a failed ru
 minutes; while an offer waits for the peer's admin, the visits come every minute, since only a visit
 tells that it was accepted.
 
+**Changes that move no vector.** A device, a member, a right, a key or a sign-out is a home record,
+not an item. After a request that may have changed one (any successful write to the APIs but those
+of items), the home makes the records of its federated vaults at the next tick, at most one pass
+every 5 seconds, and a record is made only where its content changed. A record a peer has not been
+nudged about makes the peer due, and the `Nudge` is the same one as for items. A replica pulls after
+any `Nudge` from a vault's home, whatever the vector says. So a device that signed in at the home can
+sign in at a replica within seconds. A change made without a request (a command-line tool, a
+scheduled job) waits for the 5-minute visit.
+
 The descriptor is signed afresh a week after it was issued (so peers always read a window with at
 least 30 days left) and the KEM key is replaced at 30 days, both while the server runs; the old KEM
 key stays until the last descriptor that names it has expired.

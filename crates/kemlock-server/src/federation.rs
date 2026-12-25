@@ -327,10 +327,12 @@ where
         runner: runner.clone(),
     });
     let for_gate = runner.clone();
+    let for_writes = runner.clone();
     let home_gate = HomeGate::new(
         replica.clone(),
         Arc::new(move |peer| for_gate.mark_dirty(peer)),
-    );
+    )
+    .on_write(Arc::new(move || for_writes.note_write()));
     Ok(Federated {
         router,
         view,

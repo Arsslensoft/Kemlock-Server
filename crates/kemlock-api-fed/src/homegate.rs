@@ -55,6 +55,7 @@ const HOME_ONLY: [&str; 9] = [
 pub struct HomeGate<S> {
     replica: Arc<Replica<S>>,
     changed: Arc<dyn Fn(ServerId) + Send + Sync>,
+    wrote: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl<S> Clone for HomeGate<S> {
@@ -62,6 +63,7 @@ impl<S> Clone for HomeGate<S> {
         HomeGate {
             replica: self.replica.clone(),
             changed: self.changed.clone(),
+            wrote: self.wrote.clone(),
         }
     }
 }
@@ -77,8 +79,29 @@ impl<S: FedStore> HomeGate<S> {
         replica: Arc<Replica<S>>,
         changed: Arc<dyn Fn(ServerId) + Send + Sync>,
     ) -> HomeGate<S> {
-        HomeGate { replica, changed }
+        HomeGate {
+            replica,
+            changed,
+            wrote: Arc::new(|| {}),
+        }
     }
+
+    /// What to call after any request that may have changed an account, a device, a member or a
+    /// right (the server passes the replication job's `note_write`).
+    #[must_use]
+    pub fn on_write(mut self, wrote: Arc<dyn Fn() + Send + Sync>) -> HomeGate<S> {
+        self.wrote = wrote;
+        self
+    }
+}
+
+/// Whether a request may change what a home record says. Items travel by their own vectors, and
+/// their writes are the frequent ones.
+fn changes_records(method: &Method, path: &str) -> bool {
+    !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+        && !["/kem/v1/items", "/kem/v1/manifests", "/kem/v1/duplicates"]
+            .iter()
+            .any(|prefix| path.starts_with(prefix))
 }
 
 /// What a request that writes home-only state names.
@@ -238,6 +261,17 @@ pub async fn home_gate<S: FedStore + 'static>(
     request: Request,
     next: Next,
 ) -> Response {
+    let writes = changes_records(request.method(), request.uri().path());
+    let wrote = gate.wrote.clone();
+    let response = fence(gate, request, next).await;
+    if writes && response.status().is_success() {
+        wrote();
+    }
+    response
+}
+
+/// Refuses a home-only request at a server that isn't the home.
+async fn fence<S: FedStore + 'static>(gate: HomeGate<S>, request: Request, next: Next) -> Response {
     let (space, read) = match home_only_target(request.method(), request.uri().path()) {
         Some(HomeTarget::Malformed) => return malformed(),
         Some(HomeTarget::Space(space)) => (space, false),
@@ -494,6 +528,35 @@ mod tests {
             .await
             .expect("a body");
         (status, headers, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    async fn a_write_that_may_change_a_record_is_reported_and_a_read_or_an_item_is_not() {
+        let server = server(1);
+        let wrote = Arc::new(Mutex::new(0));
+        let count = wrote.clone();
+        let gate = HomeGate::new(server, Arc::new(|_| {}))
+            .on_write(Arc::new(move || *count.lock().expect("lock") += 1));
+        let app = Router::new()
+            .route("/kem/v1/auth/opaque/finish", post(|| async { "ok" }))
+            .route("/kem/v1/items", post(|| async { "ok" }))
+            .route("/kem/v1/account", get(|| async { "ok" }))
+            .route(
+                "/admin/v1/users/{id}/sign-out",
+                post(|| async { StatusCode::NO_CONTENT }),
+            )
+            .route("/refused", post(|| async { StatusCode::FORBIDDEN }))
+            .layer(from_fn_with_state(gate, home_gate::<MemoryStore>));
+        for (method, path, total) in [
+            ("POST", "/kem/v1/auth/opaque/finish", 1),
+            ("POST", "/admin/v1/users/u/sign-out", 2),
+            ("POST", "/kem/v1/items", 2),
+            ("GET", "/kem/v1/account", 2),
+            ("POST", "/refused", 2),
+        ] {
+            send(&app, method, path).await;
+            assert_eq!(*wrote.lock().expect("lock"), total, "{method} {path}");
+        }
     }
 
     #[tokio::test]

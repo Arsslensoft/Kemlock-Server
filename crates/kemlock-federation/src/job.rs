@@ -33,6 +33,7 @@ use kemlock_app::files::BlobError;
 use kemlock_domain::{BlobId, Owner, ServerId, VersionVector};
 use std::collections::{HashMap, HashSet};
 use std::future::{Future, ready};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -257,6 +258,9 @@ struct RunnerState {
     unverified: HashMap<(ServerId, Owner), usize>,
     /// The vector this server last told each peer it holds, per vault.
     told: HashMap<(ServerId, Owner), VersionVector>,
+    /// At the home: the newest home record each peer was last nudged about, per vault. The vector
+    /// above says nothing of members, roles, keys or devices.
+    told_records: HashMap<(ServerId, Owner), u64>,
     /// Promotions already announced: (peer, vault, epoch).
     announced: HashSet<(ServerId, Owner, u64)>,
     /// Peers that nudged us since the last run.
@@ -283,6 +287,9 @@ pub struct PeerRunner<S, C> {
     state: Mutex<RunnerState>,
     health_config: HealthConfig,
     visit_deadline: Duration,
+    /// Something was written here since the last tick, so the records of the vaults homed here
+    /// may be out of date.
+    wrote: AtomicBool,
 }
 
 impl<S, C> std::fmt::Debug for PeerRunner<S, C> {
@@ -311,7 +318,15 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             state: Mutex::new(RunnerState::default()),
             health_config: HealthConfig::default(),
             visit_deadline: VISIT_DEADLINE,
+            wrote: AtomicBool::new(false),
         }
+    }
+
+    /// A request changed something here: an account, a device, a member, a right. The next tick
+    /// makes the home records that follow from it, and the servers that copy those vaults are
+    /// nudged, as they are for items. Many calls between two ticks cost one pass.
+    pub fn note_write(&self) {
+        self.wrote.store(true, Ordering::Relaxed);
     }
 
     /// Sets how long one run for one peer may take (the default is [`VISIT_DEADLINE`]).
@@ -466,6 +481,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
     pub fn forget_vault(&self, peer: ServerId, vault: Owner) {
         let mut state = self.state();
         state.told.remove(&(peer, vault));
+        state.told_records.remove(&(peer, vault));
         state.reconciled.remove(&(peer, vault));
         state.unverified.remove(&(peer, vault));
         if let Some(status) = state.peers.get_mut(&peer) {
@@ -506,6 +522,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         state.refused_keys.retain(|(p, _, _, _), _| *p != peer);
         state.key_waits.remove(&peer);
         state.told.retain(|(p, _), _| *p != peer);
+        state.told_records.retain(|(p, _), _| *p != peer);
         state.health.remove(&peer);
         state.announced.retain(|(p, _, _)| *p != peer);
         state.turns.remove(&peer);
@@ -596,8 +613,65 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             if told.as_ref() != Some(&latest) {
                 return true;
             }
+            // A home record the peer hasn't been told of: it holds no item, so no vector moves.
+            if self
+                .newest_record(&vault)
+                .await
+                .is_ok_and(|newest| newest != self.told_record(peer.id, vault.owner))
+            {
+                return true;
+            }
         }
         false
+    }
+
+    /// The index of the newest home record this server made for `vault`; 0 at a replica.
+    async fn newest_record(&self, vault: &VaultFederation) -> Result<u64> {
+        let me = self.replica.server_id();
+        if vault.home != me {
+            return Ok(0);
+        }
+        Ok(self
+            .replica
+            .store()
+            .last_home_index_of(vault.owner, me, vault.epoch)
+            .await?)
+    }
+
+    fn told_record(&self, peer: ServerId, vault: Owner) -> u64 {
+        self.state()
+            .told_records
+            .get(&(peer, vault))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Makes the home records that are out of date, for every vault homed here that another
+    /// server copies. A record is made only where its content changed.
+    async fn publish_changes(&self) {
+        let me = self.replica.server_id();
+        let vaults = match self.replica.store().list_vaults().await {
+            Ok(vaults) => vaults,
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't list the federated vaults");
+                return;
+            }
+        };
+        for vault in vaults {
+            if vault.policy != Policy::Federated || vault.home != me || vault.replicas.is_empty() {
+                continue;
+            }
+            let published: Result<()> = async {
+                self.replica.publish_space_state(vault.owner).await?;
+                self.replica.publish_members(vault.owner).await?;
+                self.replica.publish_signed_writes(vault.owner).await?;
+                Ok(())
+            }
+            .await;
+            if let Err(e) = published {
+                tracing::warn!(vault = ?vault.owner, error = %e, "couldn't publish a vault's changes");
+            }
+        }
     }
 
     /// Starts a run for every paired peer that is due and returns the peers it started, without
@@ -617,6 +691,9 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             }
         };
         self.forget_removed(&peers);
+        if self.wrote.swap(false, Ordering::Relaxed) {
+            self.publish_changes().await;
+        }
         let mut started = Vec::new();
         for peer in peers.into_iter().filter(|p| p.state == PeerState::Paired) {
             // Read on its own line: in the condition the guard would live across `due`'s await,
@@ -1093,10 +1170,14 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         let result: Result<()> = async {
             let latest = self.replica.store().latest(owner).await?;
             let told = self.state().told.get(&(peer.id, owner)).cloned();
+            let records = self.newest_record(&run.vault).await?;
             let push = after && run.push;
-            if push || told.as_ref() != Some(&latest) {
+            if push || told.as_ref() != Some(&latest) || records != self.told_record(peer.id, owner)
+            {
                 self.replica.nudge(channel, owner).await?;
-                self.state().told.insert((peer.id, owner), latest);
+                let mut state = self.state();
+                state.told.insert((peer.id, owner), latest);
+                state.told_records.insert((peer.id, owner), records);
             }
             Ok(())
         }
