@@ -426,6 +426,17 @@
   flex: 1 1 200px;
   min-width: 0;
 }
+/* A row's state and buttons, which go to the next line together or not at all. */
+.row-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+.row > .grow:has(+ .row-acts) {
+  flex-basis: 150px;
+}
 /* A row being edited holds a labelled input: its buttons line up with the input, not with the
    middle of the label and input together. */
 .row.editing {

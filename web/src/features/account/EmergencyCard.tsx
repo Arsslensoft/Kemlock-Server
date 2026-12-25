@@ -5,7 +5,7 @@ import type { Fingerprint } from '@/sharing/bundle';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
-import { TypeLastGroup } from '@/ui/TypeLastGroup';
+import { FingerprintToCompare, TypeLastGroup } from '@/ui/TypeLastGroup';
 import '@/styles/account.css';
 import { TextInput } from './controls';
 import { awaitsWarning, daysLeft } from './emergencyModel';
@@ -133,9 +133,10 @@ export function EmergencyCard({
             </Notice>
           ) : (
             <>
-              <p className="fp" aria-label={t('space.confirm.fingerprintLabel', { name: contactName })}>
-                {fp.text}
-              </p>
+              <FingerprintToCompare
+                fingerprint={fp.text}
+                label={t('space.confirm.fingerprintLabel', { name: contactName })}
+              />
               {!fp.consistent ? (
                 <Notice tone="error" live>
                   <p>{t('space.confirm.inconsistent')}</p>
@@ -185,52 +186,54 @@ export function EmergencyCard({
                   {left !== null ? ` · ${t('emergency.due', { days: left })}` : ''}
                 </div>
               </div>
-              <span className={grant.state === 'confirmed' ? 'tag ok' : 'tag warn'}>
-                {t(`emergency.state.${grant.state}`)}
-              </span>
-              {grant.state === 'accepted' ? (
+              <div className="row-acts">
+                <span className={grant.state === 'confirmed' ? 'tag ok' : 'tag warn'}>
+                  {t(`emergency.state.${grant.state}`)}
+                </span>
+                {grant.state === 'accepted' ? (
+                  <Button
+                    size="small"
+                    variant="primary"
+                    aria-label={t('emergency.confirmFor', { name: grant.granteeEmail })}
+                    onPress={() => actions.startConfirm(view)}
+                  >
+                    {t('emergency.confirm.start')}
+                  </Button>
+                ) : null}
+                {grant.state === 'recovery-initiated' ? (
+                  <>
+                    <Button
+                      size="small"
+                      aria-label={t('emergency.rejectFor', { name: grant.granteeEmail })}
+                      isDisabled={busy}
+                      onPress={() => actions.reject(grant.id)}
+                    >
+                      {t('emergency.reject')}
+                    </Button>
+                    <Button
+                      size="small"
+                      aria-label={t('emergency.approveFor', { name: grant.granteeEmail })}
+                      isDisabled={busy}
+                      onPress={() => {
+                        setProof('');
+                        setApproving(grant.id);
+                        askProof();
+                      }}
+                    >
+                      {t('emergency.approve')}
+                    </Button>
+                  </>
+                ) : null}
                 <Button
                   size="small"
-                  variant="primary"
-                  aria-label={t('emergency.confirmFor', { name: grant.granteeEmail })}
-                  onPress={() => actions.startConfirm(view)}
+                  variant="danger"
+                  aria-label={t('emergency.removeFor', { name: grant.granteeEmail })}
+                  isDisabled={busy}
+                  onPress={() => setRemoving(view)}
                 >
-                  {t('emergency.confirm.start')}
+                  {t('emergency.remove')}
                 </Button>
-              ) : null}
-              {grant.state === 'recovery-initiated' ? (
-                <>
-                  <Button
-                    size="small"
-                    aria-label={t('emergency.rejectFor', { name: grant.granteeEmail })}
-                    isDisabled={busy}
-                    onPress={() => actions.reject(grant.id)}
-                  >
-                    {t('emergency.reject')}
-                  </Button>
-                  <Button
-                    size="small"
-                    aria-label={t('emergency.approveFor', { name: grant.granteeEmail })}
-                    isDisabled={busy}
-                    onPress={() => {
-                      setProof('');
-                      setApproving(grant.id);
-                      askProof();
-                    }}
-                  >
-                    {t('emergency.approve')}
-                  </Button>
-                </>
-              ) : null}
-              <Button
-                size="small"
-                variant="danger"
-                aria-label={t('emergency.removeFor', { name: grant.granteeEmail })}
-                isDisabled={busy}
-                onPress={() => setRemoving(view)}
-              >
-                {t('emergency.remove')}
-              </Button>
+              </div>
             </div>
           );
         })
@@ -307,41 +310,43 @@ export function EmergencyCard({
                     {awaitsWarning(grant, now) ? ` · ${t('emergency.needsWarning')}` : ''}
                   </div>
                 </div>
-                <span className={grant.state === 'approved' || grant.state === 'confirmed' ? 'tag ok' : 'tag warn'}>
-                  {t(grant.state === 'accepted' ? 'emergency.state.acceptedByYou' : `emergency.state.${grant.state}`)}
-                </span>
-                {grant.state === 'invited' ? (
-                  <Button
-                    size="small"
-                    variant="primary"
-                    isDisabled={busy}
-                    aria-label={t('emergency.acceptFor', { name: who })}
-                    onPress={() => actions.accept(grant.id)}
-                  >
-                    {t('emergency.accept')}
-                  </Button>
-                ) : null}
-                {/* A refused request may be made again: the server takes it from either state. */}
-                {grant.state === 'confirmed' || grant.state === 'rejected' ? (
-                  <Button
-                    size="small"
-                    isDisabled={busy}
-                    aria-label={t('emergency.askFor', { name: who })}
-                    onPress={() => actions.initiate(grant.id)}
-                  >
-                    {t('emergency.ask')}
-                  </Button>
-                ) : null}
-                {grant.state === 'approved' ? (
-                  <Button
-                    size="small"
-                    isDisabled={busy}
-                    aria-label={t('emergency.keyFor', { name: who })}
-                    onPress={() => actions.getKey(grant.id)}
-                  >
-                    {t('emergency.key')}
-                  </Button>
-                ) : null}
+                <div className="row-acts">
+                  <span className={grant.state === 'approved' || grant.state === 'confirmed' ? 'tag ok' : 'tag warn'}>
+                    {t(grant.state === 'accepted' ? 'emergency.state.acceptedByYou' : `emergency.state.${grant.state}`)}
+                  </span>
+                  {grant.state === 'invited' ? (
+                    <Button
+                      size="small"
+                      variant="primary"
+                      isDisabled={busy}
+                      aria-label={t('emergency.acceptFor', { name: who })}
+                      onPress={() => actions.accept(grant.id)}
+                    >
+                      {t('emergency.accept')}
+                    </Button>
+                  ) : null}
+                  {/* A refused request may be made again: the server takes it from either state. */}
+                  {grant.state === 'confirmed' || grant.state === 'rejected' ? (
+                    <Button
+                      size="small"
+                      isDisabled={busy}
+                      aria-label={t('emergency.askFor', { name: who })}
+                      onPress={() => actions.initiate(grant.id)}
+                    >
+                      {t('emergency.ask')}
+                    </Button>
+                  ) : null}
+                  {grant.state === 'approved' ? (
+                    <Button
+                      size="small"
+                      isDisabled={busy}
+                      aria-label={t('emergency.keyFor', { name: who })}
+                      onPress={() => actions.getKey(grant.id)}
+                    >
+                      {t('emergency.key')}
+                    </Button>
+                  ) : null}
+                </div>
               </div>
             );
           })}

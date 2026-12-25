@@ -511,7 +511,8 @@ describe('SpaceDetailView', () => {
       }),
       actions: { ...actions(), acceptFirstContact: accept },
     });
-    expect(screen.getByLabelText("Fingerprint of Sam Rivera's keys")).toHaveTextContent('12345 67890');
+    // The last group is left out: only Sam can say it.
+    expect(screen.getByLabelText("Fingerprint of Sam Rivera's keys")).toHaveTextContent('12345 ?????');
     const user = userEvent.setup();
     expect(screen.getByRole('button', { name: 'It matches' })).toBeDisabled();
     await user.type(screen.getByLabelText(/Type the last group of digits/), '67890');
@@ -540,7 +541,7 @@ describe('SpaceDetailView', () => {
     await userEvent.setup().selectOptions(screen.getByLabelText('Owner to compare with'), ME);
     expect(screen.getByRole('option', { name: 'Owner 1' })).toBeInTheDocument();
     expect(screen.getByText(/Ask whoever sent the invitation who owns this space/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Fingerprint of Owner 1's keys")).toHaveTextContent('55555 44444');
+    expect(screen.getByLabelText("Fingerprint of Owner 1's keys")).toHaveTextContent('55555 ?????');
   });
 
   it('tells someone invited who invited them, only where the chain names the same account', () => {
@@ -595,7 +596,7 @@ describe('SpaceDetailView', () => {
     // Nothing to compare, so nothing to confirm, until an owner is picked.
     expect(screen.getByRole('button', { name: 'It matches' })).toBeDisabled();
     await userEvent.setup().selectOptions(screen.getByLabelText('Owner to compare with'), ME);
-    expect(screen.getByText('55555 44444')).toBeInTheDocument();
+    expect(screen.getByText('55555 ?????')).toBeInTheDocument();
     await userEvent.setup().type(screen.getByLabelText(/Type the last group of digits/), '44444');
     await userEvent.setup().click(screen.getByRole('button', { name: 'It matches' }));
     expect(accept).toHaveBeenCalledOnce();

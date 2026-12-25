@@ -38,6 +38,8 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 - A new request to be someone's emergency contact shows on Account security as soon as the page
   opens, and its mail no longer says "1 days".
+- Confirming a person's key now takes a real comparison: the page leaves out the last group of digits
+  and asks for it, where it used to show the answer beside the question.
 - After single sign-on on a new browser you can open your vault with your Recovery Kit at once. The
   page offered only another device.
 - Single sign-on works with a provider whose certificate comes from a private authority that the

@@ -495,7 +495,8 @@ describe('EmergencyCard', () => {
         },
       },
     );
-    expect(screen.getByLabelText("Fingerprint of jordan@example.co's keys")).toHaveTextContent('11111 22222');
+    // The page leaves out the group it asks for.
+    expect(screen.getByLabelText("Fingerprint of jordan@example.co's keys")).toHaveTextContent(/^11111 22222 .* 11111 \?{5}$/);
     // Not pressed blindly: the last group has to be typed first.
     const user = userEvent.setup();
     expect(screen.getByRole('button', { name: 'It matches' })).toBeDisabled();

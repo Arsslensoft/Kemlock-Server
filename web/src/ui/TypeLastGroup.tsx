@@ -13,6 +13,18 @@ export function typedLastGroup(fingerprint: string, typed: string): boolean {
 }
 
 /**
+ * A fingerprint to compare, with its last group left out: the person has to get that one from the
+ * other person, or typing it would only copy what this page shows.
+ */
+export function FingerprintToCompare({ fingerprint, label }: { fingerprint: string; label: string }) {
+  return (
+    <p className="fp" aria-label={label}>
+      {fingerprint.trim().replace(/\S+$/, '?????')}
+    </p>
+  );
+}
+
+/**
  * The box a person types the last group of a fingerprint into, so "they are the same" is not a
  * button pressed without looking (the way a new device is approved). It reports whether what was
  * typed is right, on every change and when it first shows. Give it a `key` of the fingerprint, so a
