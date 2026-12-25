@@ -52,6 +52,7 @@ merged changes by their commit titles. This file keeps the summary that people r
   server's machine trusts (`SSL_CERT_FILE` in a container). It accepted only public ones.
 - **Two paired servers copy vaults when their certificates come from a private authority.** They paired
   and then never connected again: the lasting connection trusted only public authorities.
+- The first changes after another server accepts a vault reach it within a minute; it took up to five.
 - After pairing, the server that showed the code asks plainly whether it may connect to the other one
   when that is on a private network. It said "offline", and the approval was hidden under a sentence
   about a changed identity key.

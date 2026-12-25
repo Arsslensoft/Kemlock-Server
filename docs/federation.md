@@ -1169,8 +1169,9 @@ when it changed, and pull items since the peer cursor; then compare hash trees (
 first time after the peer was away) and copy files; end the session. A visit stops at its deadline
 between vaults and the next one starts with a vault it didn't reach. A peer is visited when it has never been, when it nudged us, when this
 server has a change it hasn't told it of, every 5 minutes, and after a failed run with a delay of
-15 seconds doubling to 5 minutes. A change of a vault whose last work stopped short (an offer not
-yet accepted, say) waits for the 5 minutes.
+15 seconds doubling to 5 minutes. A change of a vault whose last work stopped short waits for the 5
+minutes; while an offer waits for the peer's admin, the visits come every minute, since only a visit
+tells that it was accepted.
 
 The descriptor is signed afresh a week after it was issued (so peers always read a window with at
 least 30 days left) and the KEM key is replaced at 30 days, both while the server runs; the old KEM
