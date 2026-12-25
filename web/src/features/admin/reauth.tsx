@@ -13,11 +13,12 @@ import { Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import type { AdminApi } from '@/api/admin';
 import { isApiError } from '@/api/errors';
 import { useT } from '@/i18n';
-import { CredentialsError, type Described, describeError, SecretKeyRequiredError } from '@/lib/errors';
+import { CredentialsError, type Described, SecretKeyRequiredError } from '@/lib/errors';
 import { PasskeyError, assertWithPasskey, passkeysAvailable } from '@/lib/passkey';
 import { normaliseCode } from '@/lib/schemas';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
+import { describeAdminError } from './errors';
 import type { StepUpMethods } from './stepUpMethods';
 import type { PasswordStepUpApi } from './stepUpPassword';
 import { TextBox } from './ui';
@@ -207,7 +208,7 @@ function describePasskeyError(error: unknown, codeOffered: boolean): Described {
     if (codeOffered) return { id: cancelled ? 'admin.reauth.passkeyCancelled' : 'admin.reauth.passkeyUnavailable' };
     return { id: cancelled ? 'admin.reauth.passkeyCancelledOnly' : 'admin.reauth.passkeyUnavailableOnly' };
   }
-  return describeError(error);
+  return describeAdminError(error);
 }
 
 export class ReauthCancelled extends Error {
@@ -324,7 +325,7 @@ export function useReauth(
             .then(granted)
             .catch((caught: unknown) => {
               if (caught instanceof SecretKeyRequiredError) setAskSecretKey(true);
-              setError(caught instanceof CredentialsError ? { id: 'admin.reauth.wrongPassword' } : describeError(caught));
+              setError(caught instanceof CredentialsError ? { id: 'admin.reauth.wrongPassword' } : describeAdminError(caught));
             })
             .finally(() => setPending(false));
         }
@@ -349,7 +350,7 @@ export function useReauth(
         api
           .stepUpTotp(code)
           .then(granted)
-          .catch((caught: unknown) => setError(describeError(caught)))
+          .catch((caught: unknown) => setError(describeAdminError(caught)))
           .finally(() => setPending(false));
       }}
       keyLabel={
