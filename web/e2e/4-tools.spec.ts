@@ -48,7 +48,7 @@ test('two logins that hold the same values merge into one, and can be unmerged',
   await expect(page.getByRole('heading', { name: 'Duplicates', level: 1 })).toBeVisible();
   const group = page.getByRole('article').filter({ hasText: 'tools@example.org' });
   await expect(group.getByText('Same website, username and password')).toBeVisible();
-  await expect(page.getByRole('switch', { name: 'Let the server match new items' })).toBeDisabled();
+  await expect(page.getByRole('switch', { name: 'Let the server match new items' })).toHaveCount(0);
   await expectAccessible(page);
 
   // Merge from the preview: one batch, then the group is gone and Undo brings it back.
