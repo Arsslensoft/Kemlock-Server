@@ -32,11 +32,15 @@ interface Props {
   definitions: CustomFieldDefinitions;
   /** Show what each row needs fixed (after a Save that was refused). */
   showProblems?: boolean;
+  /** The item's space hides its hidden fields from this person: those it came with are named, and stay as they are. */
+  hideSecrets?: boolean | undefined;
 }
 
-export function CustomFieldsEditor({ kind, value, onChange, definitions, showProblems }: Props) {
+export function CustomFieldsEditor({ kind, value, onChange, definitions, showProblems, hideSecrets = false }: Props) {
   const t = useT();
   const id = useId();
+  // What the form opened with: a hidden field added here is the person's own to type.
+  const [came] = useState(() => new Set(value.filter((field) => field.type === 'hidden' && field.value !== '').map((field) => field.key)));
   const choices = adminChoices(definitions.fields, kind, value);
   const canAdd = choices.length > 0 || definitions.allowOwn;
   return (
@@ -44,16 +48,23 @@ export function CustomFieldsEditor({ kind, value, onChange, definitions, showPro
       <h2 id={`${id}-h`}>{t('itemForm.fields.title')}</h2>
       <div className="cf-list">
         {value.length === 0 ? <p className="hint">{t('itemForm.fields.none')}</p> : null}
-        {value.map((field, index) => (
-          <FieldRow
-            key={field.key}
-            field={field}
-            n={index + 1}
-            problem={showProblems ? fieldProblem(field) : undefined}
-            onChange={(patch) => onChange(changeField(value, field.key, patch))}
-            onRemove={() => onChange(removeField(value, field.key))}
-          />
-        ))}
+        {value.map((field, index) =>
+          hideSecrets && came.has(field.key) ? (
+            <div key={field.key} className="field">
+              <span className="label">{field.name}</span>
+              <p className="hint">{t('item.passwordHidden.edit')}</p>
+            </div>
+          ) : (
+            <FieldRow
+              key={field.key}
+              field={field}
+              n={index + 1}
+              problem={showProblems ? fieldProblem(field) : undefined}
+              onChange={(patch) => onChange(changeField(value, field.key, patch))}
+              onRemove={() => onChange(removeField(value, field.key))}
+            />
+          ),
+        )}
         {canAdd ? (
           <div>
             <AddFieldMenu

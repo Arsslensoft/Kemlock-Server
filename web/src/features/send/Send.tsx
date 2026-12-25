@@ -1,7 +1,7 @@
 // Send (canvas: Send): share a text, a small file or an item of the vault through a link. It is encrypted in this
 // browser and the key travels after the `#` in the link, which never reaches the server.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createSendsApi } from '@/api/sends';
 import type { SendDto, SendKind } from '@/api/sends';
 import { ApiError } from '@/api/errors';
@@ -19,7 +19,8 @@ import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
 import { PasswordInput } from '@/ui/PasswordInput';
 import '@/styles/tools.css';
-import { useVault } from '@/features/vault/hooks';
+import { useHidesSecrets, useVault } from '@/features/vault/hooks';
+import { hasSecrets } from '@/features/vault/secrets';
 import { SENDABLE_KIND_ORDER, type SendableKind, kindIcon, kindLabel, timeAgo } from '@/features/vault/kinds';
 import { type VaultItem, itemName } from '@/features/vault/vault';
 import { MAX_ENVELOPE_CHARS, buildEnvelope, parseEnvelope, serializeEnvelope } from './itemEnvelope';
@@ -450,7 +451,10 @@ function describeSendError(error: unknown): Described {
 
 export default function Send() {
   const client = useQueryClient();
-  const vault = useVault();
+  const { active } = useVault();
+  const hidesSecrets = useHidesSecrets();
+  // An item whose password its space hides is not offered: the Send would show it.
+  const sendable = useMemo(() => active.filter((item) => !(hidesSecrets(item) && hasSecrets(item))), [active, hidesSecrets]);
   const [created, setCreated] = useState<string | undefined>(undefined);
   const [copied, setCopied] = useState<string | undefined>(undefined);
   const list = useQuery({
@@ -487,7 +491,7 @@ export default function Send() {
   return (
     <SendView
       rows={list.data ?? []}
-      items={vault.active}
+      items={sendable}
       now={new Date()}
       loading={list.isPending}
       creating={create.isPending}

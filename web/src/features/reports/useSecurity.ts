@@ -6,17 +6,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { session } from '@/app/services';
 import { useSessionState } from '@/app/session';
 import { browserStorage, createDismissedStore } from '@/features/duplicates/dismissed';
-import { spaceDeps } from '@/features/spaces/deps';
 import { type Issue, analyse as analyseKeys } from '@/features/health/analyse';
 import { pwnedCounts } from '@/features/health/hibp';
-import { useCanWrite, useVault, useVaultActions, useWritableCollections } from '@/features/vault/hooks';
+import { useCanWrite, useHidesSecrets, useShownCollections, useVault, useVaultActions, useWritableCollections } from '@/features/vault/hooks';
 import { type SaveInput, type VaultItem, loginOf } from '@/features/vault/vault';
 import { reportsApi } from './client';
 import { type LoadedData, loadBundled, refreshed } from './data';
 import { parseFindingId, planDismiss, planMigration, planRestore } from './dismissals';
 import { report } from './engine';
 import { httpsFields } from './https';
-import { isPasswordHidden, loadShownCollections } from './hidden';
 import {
   type LeakConfirmation,
   forgetOldChoice,
@@ -145,14 +143,8 @@ export function useSecurity(): Security {
   const leakActive = leakCheck && confirmation === 'confirmed';
 
   // ---- hidden passwords: only the collections whose passwords the person may read are shown ----
-  const hiddenQuery = useQuery({
-    queryKey: ['reports', 'hidden', account],
-    queryFn: () => loadShownCollections(spaceDeps),
-    staleTime: 60_000,
-    retry: false,
-  });
-  const shown = hiddenQuery.data;
-  const hidesPassword = useCallback((item: VaultItem) => isPasswordHidden(item, shown), [shown]);
+  const hidesPassword = useHidesSecrets();
+  const hiddenPending = useShownCollections().isPending;
 
   // ---- the lists -----------------------------------------------------------------------------
   const config = useQuery({
@@ -183,7 +175,7 @@ export function useSecurity(): Security {
   const signature = useMemo(() => lookupItems.map((item) => `${item.id}:${item.revision}`).join(','), [lookupItems]);
   const lookup = useQuery({
     queryKey: ['reports', 'pwned', account, signature],
-    enabled: leakActive && signature !== '' && !isLoading && !hiddenQuery.isPending,
+    enabled: leakActive && signature !== '' && !isLoading && !hiddenPending,
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
     queryFn: async () => {
@@ -201,7 +193,7 @@ export function useSecurity(): Security {
 
   // ---- the engine ----------------------------------------------------------------------------
   const [dismissalsVersion, setDismissalsVersion] = useState(0);
-  const settingsReady = !isLoading && !settingsLoading && data !== undefined && !hiddenQuery.isPending;
+  const settingsReady = !isLoading && !settingsLoading && data !== undefined && !hiddenPending;
   const input = useMemo(() => {
     if (!settingsReady || !data) return undefined;
     const pwned: Record<string, number> = {};

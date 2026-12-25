@@ -15,6 +15,7 @@ import { itemNote, noteMembers, pinMembers, previousPasswordFields } from '../me
 import { type ItemData, type VaultItem, itemName, loginOf } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
 import { GeneratorPanel } from './GeneratorPanel';
+import { useFormEnv } from './env';
 import { WebsitesEditor } from './WebsitesEditor';
 import { extrasDefaults, extrasFields, extrasShape } from './extras';
 import { Actions, type FormProps, isPinned } from './parts';
@@ -68,6 +69,7 @@ function Websites({ control }: { control: Control<LoginFormValues> }) {
 
 export function LoginForm({ initial, onSubmit, onCancel, pending, error, submitLabel }: FormProps<LoginFormValues>) {
   const t = useT();
+  const { hideSecrets } = useFormEnv();
   const { control, handleSubmit, setValue } = useForm<LoginFormValues>({
     resolver: zodResolver(loginFormSchema),
     defaultValues: initial,
@@ -87,27 +89,34 @@ export function LoginForm({ initial, onSubmit, onCancel, pending, error, submitL
         <Field control={control} name="name" label={t('newItem.name')} autoFocus placeholder={t('ph.loginName')} />
         <div className="pair">
           <Field control={control} name="username" label={t('item.username')} autoComplete="off" placeholder={t('ph.username')} />
-          <Field
-            control={control}
-            name="password"
-            label={t('item.password')}
-            type="password"
-            mono
-            autoComplete="new-password"
-            hint={password ? t(`newItem.strength.${strength}` as MessageId, { length: password.length }) : undefined}
-            action={
-              <Button
-                onPress={() =>
-                  setValue('password', generatePassword(generator), { shouldDirty: true, shouldValidate: true })
-                }
-              >
-                {t('newItem.generate')}
-              </Button>
-            }
-            placeholder={t('ph.password')}
-          />
+          {hideSecrets ? (
+            <div className="field">
+              <span className="label">{t('item.password')}</span>
+              <p className="hint">{t('item.passwordHidden.edit')}</p>
+            </div>
+          ) : (
+            <Field
+              control={control}
+              name="password"
+              label={t('item.password')}
+              type="password"
+              mono
+              autoComplete="new-password"
+              hint={password ? t(`newItem.strength.${strength}` as MessageId, { length: password.length }) : undefined}
+              action={
+                <Button
+                  onPress={() =>
+                    setValue('password', generatePassword(generator), { shouldDirty: true, shouldValidate: true })
+                  }
+                >
+                  {t('newItem.generate')}
+                </Button>
+              }
+              placeholder={t('ph.password')}
+            />
+          )}
         </div>
-        <GeneratorPanel options={generator} onChange={setGenerator} />
+        {hideSecrets ? null : <GeneratorPanel options={generator} onChange={setGenerator} />}
         <Websites control={control} />
       </section>
       <ExtrasSections control={control} kind="login" />

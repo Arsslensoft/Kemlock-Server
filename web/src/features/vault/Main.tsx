@@ -10,7 +10,7 @@ import { Icon } from '@/ui/Icon';
 import { LockBadge } from '@/ui/LockBadge';
 import { Notice } from '@/ui/Notice';
 import '@/styles/lists.css';
-import { useVault } from './hooks';
+import { useHidesSecrets, useVault } from './hooks';
 import { ManifestNotice } from './ManifestNotice';
 import { UnlistedNotice } from './UnlistedNotice';
 import { RowCopy } from './ItemCopy';
@@ -54,6 +54,8 @@ export interface ItemListProps {
   onKind: (kind: string | undefined) => void;
   onPage: (page: number) => void;
   facts: ReadonlyMap<string, KeyFacts>;
+  /** Whether an item's space hides its password from this person: the row then has no copy button. */
+  hidesSecrets?: ((item: VaultItem) => boolean) | undefined;
   isLoading?: boolean;
   error?: unknown;
   onRetry?: () => void;
@@ -81,6 +83,7 @@ export function ItemListView({
   onKind,
   onPage,
   facts,
+  hidesSecrets,
   isLoading = false,
   error,
   onRetry,
@@ -217,7 +220,7 @@ export function ItemListView({
                         </td>
                         <td className="when wide-only">{timeAgo(item.data?.updatedAt)}</td>
                         <td>
-                          <RowCopy item={item} />
+                          <RowCopy item={item} hidden={hidesSecrets?.(item) ?? false} />
                         </td>
                       </tr>
                     );
@@ -252,6 +255,7 @@ export default function Main() {
   const [chosen, setVault] = useVaultFilter('items');
   const vault = knownVault(chosen, vaults.options);
   const { facts } = useKeyFacts(active);
+  const hidesSecrets = useHidesSecrets();
 
   const t = useT();
   const typeNames = useCallback((id: string) => [t(kindLabel(id)), t(kindPluralLabel(id))], [t]);
@@ -285,6 +289,7 @@ export default function Main() {
         onKind={(next) => void navigate({ to: '/vault', search: { kind: next, ...search } })}
         onPage={(next) => void navigate({ to: '/vault', search: { kind, ...search, page: next } })}
         facts={facts}
+        hidesSecrets={hidesSecrets}
         isLoading={isLoading}
         error={error}
         onRetry={() => void refetch()}

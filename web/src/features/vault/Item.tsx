@@ -26,7 +26,7 @@ import { KindDetails } from './details/KindDetails';
 import type { AttachedFile } from './details/files';
 import { downloadFile } from './details/fileDownload';
 import { otpParamsOf } from './details/otp';
-import { itemFiles, useAdminFields, useCanWrite, useVault, useVaultActions, useVaultItem } from './hooks';
+import { itemFiles, useAdminFields, useCanWrite, useHidesSecrets, useVault, useVaultActions, useVaultItem } from './hooks';
 import { siteInfoOf } from './itemLinks';
 import { itemNote, tagsOf } from './members';
 import { ItemMenu, type ItemAction } from './ItemMenu';
@@ -35,6 +35,7 @@ import { MoveDialog } from './MoveDialog';
 import { passkeySite } from './move';
 import { ServerHolds } from './ServerHolds';
 import { canCopy } from './copyDraft';
+import { hasSecrets } from './secrets';
 import { hostOfUrl, isEditable, isWebUrl, kindLabel, tileLetter, timeAgo, mediumDate } from './kinds';
 import { isTrashed, itemName, loginOf, noteOf, spaceOf } from './vault';
 import { readWebsites } from './websites';
@@ -69,6 +70,7 @@ export default function Item() {
   const { item, isLoading } = useVaultItem(itemId);
   const { all } = useVault();
   const canWrite = useCanWrite();
+  const hidesSecrets = useHidesSecrets();
   const adminFields = useAdminFields();
   const { trash, restore, link, save } = useVaultActions();
   const [dialog, setDialog] = useState<'server' | 'move' | null>(null);
@@ -106,13 +108,15 @@ export default function Item() {
 
   const name = itemName(item);
   const trashed = isTrashed(item);
+  // Its space hides its password and hidden fields from this person: they are neither shown nor copied.
+  const hidden = hidesSecrets(item);
   const login = item.kind === 'login' ? loginOf(item) : undefined;
   const notes = item.kind === 'note' ? noteOf(item) : itemNote(item.kind, item.data);
   const ageText = timeAgo(item.data?.updatedAt);
   const tags = tagsOf(item.data);
   // The admin's fields show under the name and type the admin has for them now.
   const custom = resolveAdminFields(readCustomFields(item.data), adminFields);
-  const customRows = custom.length > 0 ? <CustomFieldRows fields={custom} /> : null;
+  const customRows = custom.length > 0 ? <CustomFieldRows fields={custom} hideSecrets={hidden} /> : null;
   // A login's websites, wherever its body keeps them (`uris`, `websites` or `urls`).
   const websites = login ? readWebsites(item.data).map((rule) => rule.uri).filter((uri) => uri !== '') : [];
   // An MFA code or backup codes show their own websites, or their linked login's, read-only.
@@ -211,7 +215,7 @@ export default function Item() {
               websites: item.kind === 'login' && canChange,
               move: canChange,
               // A person who may only read an item can copy it; an item in the Trash is restored first.
-              copy: !trashed && canCopy(item) && isEditable(item.kind),
+              copy: !trashed && canCopy(item) && isEditable(item.kind) && !(hidden && hasSecrets(item)),
               ask: login !== undefined && managed && !trashed && request === undefined && !homeOnly,
               trash: canChange,
             }}
@@ -279,7 +283,7 @@ export default function Item() {
       ) : null}
       {readable && !writable && !trashed ? (
         <Notice>
-          <p>{t('detail.readOnly')}</p>
+          <p>{t(hidden && hasSecrets(item) ? 'detail.readOnlyHidden' : 'detail.readOnly')}</p>
         </Notice>
       ) : null}
 
@@ -296,7 +300,16 @@ export default function Item() {
             </div>
             {login.username ? <CopyButton value={login.username} label={t('item.copyUsername')} /> : null}
           </div>
-          {login.password ? <PasswordRow password={login.password} /> : null}
+          {login.password && hidden ? (
+            <div className="row">
+              <div className="grow">
+                <div className="lbl">{t('item.password')}</div>
+                <div className="muted">{t('item.passwordHidden')}</div>
+              </div>
+            </div>
+          ) : login.password ? (
+            <PasswordRow password={login.password} />
+          ) : null}
           {websites.length > 0 ? (
             <div className="row">
               <div className="grow">

@@ -39,6 +39,17 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ### Fixed
 
+- **"Passwords hidden" hides them in the web vault too.** Someone given a collection of a space with that
+  permission saw and copied its passwords there with one click; the extension and the phone app always
+  hid them. The web vault now shows and copies neither the password nor a hidden custom field, keeps both
+  as they are when the item is edited, and doesn't let the item be copied, sent, merged or moved out of
+  the space. As the page that gives access says, this guards against a look over the shoulder and
+  careless copying: the person's devices still hold the key.
+- **A change to who may open what in a space shows at once**, and so do an accepted invitation and a
+  removal. An open page went by the old permission for up to a minute, and the phone until its next
+  sync.
+- An admin of a space who hasn't been confirmed yet is no longer offered "Invite people", which the server
+  refused.
 - A new request to be someone's emergency contact shows on Account security as soon as the page
   opens, and its mail no longer says "1 days".
 - After a change of address, codes mailed for two-step login go to the new address when they went to

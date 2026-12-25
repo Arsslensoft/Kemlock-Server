@@ -1,7 +1,8 @@
 // Passwords a space rule hides from this person (docs/security-reports.md of kemlock-core, sections 1 and
 // 13.1): a collection granted `view-hide-passwords` or `edit-hide-passwords`, or one the person holds no
 // grant of. The rule fails closed, like the apps'. The reports never see such a password: they get
-// `password: null` for it, so it is neither compared for reuse nor sent to Pwned Passwords.
+// `password: null` for it, so it is neither compared for reuse nor sent to Pwned Passwords. The rest of the
+// vault neither shows nor copies it, nor the item's hidden custom fields, and keeps the item in its space.
 import type { GroupDto, SpaceViewDto } from '@/api/spaces';
 import type { SpaceDeps } from '@/features/spaces/model';
 import { type VaultItem, spaceOf } from '@/features/vault/vault';

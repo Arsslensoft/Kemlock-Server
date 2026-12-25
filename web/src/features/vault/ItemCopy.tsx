@@ -41,12 +41,12 @@ function CopyCode({ item }: { item: VaultItem }) {
   );
 }
 
-/** The row's copy button, or nothing for an item with no one value to copy. */
-export function RowCopy({ item }: { item: VaultItem }) {
+/** The row's copy button, or nothing for an item with no one value to copy, or one its space hides (`hidden`). */
+export function RowCopy({ item, hidden = false }: { item: VaultItem; hidden?: boolean }) {
   const t = useT();
   if (item.kind === 'login') {
     const { password } = loginOf(item);
-    return password ? (
+    return password && !hidden ? (
       <CopyButton value={password} secret label={t('main.copyPassword', { name: itemName(item) })} />
     ) : null;
   }

@@ -5,10 +5,11 @@ import { api, queryClient, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import { floorStore, spaceDeps, vaultHooks } from '@/features/spaces/deps';
 import { createVaultChainedSpaceStore, createVaultSyncCoordinator } from '@/spaces/chainedSync';
-import { writableCollectionsKey } from '@/features/spaces/refresh';
+import { shownCollectionsKey, writableCollectionsKey } from '@/features/spaces/refresh';
 import { isOpenedUnsigned, openedReadOnlyReason } from '@/features/spaces/boxes';
 import { createSpaceKeyLoader, loadWritableCollections } from '@/features/spaces/keys';
 import { duplicatesViewStore } from '@/features/duplicates/viewState';
+import { isPasswordHidden, loadShownCollections } from '@/features/reports/hidden';
 import { requestsAfterSave, requestsAfterSync } from '@/features/reports/requestsAfterSave';
 import { manifestKeeper, spaceHeld, writeChecker } from '@/manifest/instance';
 import { checkSpaceChain } from '@/features/spaces/chain';
@@ -506,6 +507,27 @@ export function useWritableCollections() {
 export function useCanWrite(): (item: VaultItem) => boolean {
   const collections = useWritableCollections();
   return useMemo(() => (item) => canWriteItem(item, collections.data), [collections.data]);
+}
+
+/** The collections of the account's spaces whose passwords this person may read. */
+export function useShownCollections() {
+  return useQuery({
+    queryKey: shownCollectionsKey,
+    queryFn: () => loadShownCollections(spaceDeps),
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+/**
+ * Whether a space hides an item's secrets from this person: the password of a login, and the hidden
+ * custom fields of any item (features/reports/hidden.ts). It fails closed: yes for every item of a space
+ * until the spaces have been read. The person holds the key all the same, so this guards against
+ * a look over the shoulder and careless copying, not against them.
+ */
+export function useHidesSecrets(): (item: VaultItem) => boolean {
+  const { data } = useShownCollections();
+  return useCallback((item) => isPasswordHidden(item, data), [data]);
 }
 
 export function useVaultItem(id: string | undefined): {

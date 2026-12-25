@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '@/test/render';
 import { ApiError } from '@/api/errors';
 import type { VaultItem } from './vault';
@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   collections: [] as Array<{ spaceId: string; spaceName: string; collectionId: string; collectionName: string }>,
   adminFields: [] as Array<{ id: string; name: string; type: string; kinds: string | string[] }>,
   canWrite: (_item: VaultItem): boolean => true,
+  hidesSecrets: (_item: VaultItem): boolean => false,
   trashing: false,
   save: vi.fn(),
   trash: vi.fn(),
@@ -46,6 +47,7 @@ vi.mock('./hooks', () => ({
   useVaultItem: () => ({ item: state.item, isLoading: false }),
   useVault: () => ({ all: state.all }),
   useCanWrite: () => (item: VaultItem) => state.canWrite(item),
+  useHidesSecrets: () => (item: VaultItem) => state.hidesSecrets(item),
   useAdminFields: () => state.adminFields,
   itemFiles: { download: vi.fn() },
   useWritableCollections: () => ({ data: state.collections, isPending: false }),
@@ -390,6 +392,43 @@ describe('an item that cannot be read', () => {
   it("says who to ask when it is a space's: its collection may not be shared with them", () => {
     show(make('login', null, { owner: 'space:00000000-0000-4000-8000-0000000000bb' }));
     expect(screen.getByText(/ask an admin of the space/)).toBeInTheDocument();
+  });
+});
+
+describe('an item whose password its space hides from this person', () => {
+  const shared = { owner: 'space:00000000-0000-4000-8000-0000000000bb', collectionId: '00000000-0000-4000-8000-0000000000cc' } as const;
+  beforeEach(() => {
+    state.hidesSecrets = () => true;
+  });
+  afterEach(() => {
+    state.hidesSecrets = () => false;
+  });
+
+  it('shows and copies neither the password nor a hidden field, and says why', () => {
+    show(make('login', github, shared));
+    expect(screen.getByText(/^Hidden by this space\. The Klavidor extension and apps still fill it/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /(Show|Copy) the password/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Security question/ })).not.toBeInTheDocument();
+    expect(document.body.innerHTML).not.toMatch(/hunter2|blue/);
+    // What isn't a secret stays: the username and the other field.
+    expect(screen.getByRole('button', { name: 'Copy the username' })).toBeInTheDocument();
+    expect(screen.getByText('sam.backup@example.org')).toBeInTheDocument();
+  });
+
+  it('offers no copy of it, which would show it, and does not say there is one', async () => {
+    state.canWrite = () => false;
+    show(make('login', github, shared));
+    expect(screen.queryByText(/You can still copy it/)).not.toBeInTheDocument();
+    expect(screen.getByText(/view access only, with its password hidden/)).toBeInTheDocument();
+    await userEvent.setup().click(moreButton());
+    const entries = await screen.findAllByRole('menuitem');
+    expect(entries.map((entry) => entry.textContent)).toEqual(['What the server holds']);
+  });
+
+  it('can still copy an item that has nothing to hide', async () => {
+    show(make('note', { name: 'GitHub', text: 'Ring twice.' }, shared));
+    await userEvent.setup().click(moreButton());
+    expect(await screen.findByRole('menuitem', { name: 'Make a copy' })).toBeInTheDocument();
   });
 });
 

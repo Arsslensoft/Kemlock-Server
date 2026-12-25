@@ -25,6 +25,7 @@ import { SpaceWritesHeldError } from '@/lib/errors';
 import { spaceWritesHeld } from '@/spaces/holds';
 import { saveBatch } from './batch';
 import { filesOf, fileOf } from './details/files';
+import { hasSecrets } from './secrets';
 import { copyFiles, removeFiles, serverFileIds, withoutServerFiles } from './fileCopy';
 import { renamedLinkFields } from './itemLinks';
 import {
@@ -54,6 +55,7 @@ export type MoveRefusal =
   | 'collection'
   | 'contact'
   | 'passkey-key'
+  | 'password'
   | 'too-many-links';
 
 export class MoveError extends Error {
@@ -89,8 +91,8 @@ export function isHere(item: VaultItem, target: MoveTarget): boolean {
 
 /**
  * Why `item` can't go to `target`, or undefined. A contact stays in the account's own vault. A passkey of a
- * space whose key this person's grants hide (`keyHidden`) can change collection inside its space, and
- * nowhere else: another owner would be given the private key. Fails closed: callers pass `true` when they
+ * space whose key this person's grants hide (`keyHidden`), and an item with a password they hide, can change
+ * collection inside its space, and nowhere else: another owner would be given what is hidden. Fails closed: callers pass `true` when they
  * can't tell.
  */
 export function targetRefusal(item: VaultItem, target: MoveTarget, keyHidden = false): MoveRefusal | undefined {
@@ -99,7 +101,10 @@ export function targetRefusal(item: VaultItem, target: MoveTarget, keyHidden = f
     if (!target.collectionId) return 'collection';
     if (item.kind === 'contact') return 'contact';
   }
-  if (keyHidden && item.kind === 'passkey' && spaceOf(item.owner) !== null && item.owner !== target.owner) return 'passkey-key';
+  if (keyHidden && spaceOf(item.owner) !== null && item.owner !== target.owner) {
+    if (item.kind === 'passkey') return 'passkey-key';
+    if (hasSecrets(item)) return 'password';
+  }
   return undefined;
 }
 
