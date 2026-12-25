@@ -469,7 +469,7 @@ export async function rotateKeys(
     // one the server holds now, and the install must name every one it holds.
     const moveSends = async (report: (done: number, total: number) => void) => {
       const sends = await deps.sends.list();
-      report(0, sends.length);
+      if (sends.length > 0) report(0, sends.length);
       const moved: NonNullable<InstallRequest['sends']> = [];
       for (const send of sends) {
         const again = await deps.crypto.rotationResealSend({

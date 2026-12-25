@@ -9,8 +9,10 @@ describe('what the files route refuses', () => {
     expect(describeError(ApiErrorFixture(413, 'storage-limit-exceeded')).id).toBe('error.storageTooBig');
   });
 
-  it('says a file that is larger than the server takes', () => {
-    expect(describeError(ApiErrorFixture(413, 'file-too-large', { maxSize: 1000 })).id).toBe('itemForm.error.fileTooLarge');
+  it('says the largest file the server takes, rounded down', () => {
+    const refused = (maxSize: number) => describeError(ApiErrorFixture(413, 'file-too-large', { maxSize }));
+    expect(refused(100 * 1024 * 1024)).toEqual({ id: 'itemForm.error.fileTooLarge', values: { mb: 100 } });
+    expect(refused(2_600_000).values).toEqual({ mb: 2.4 });
   });
 });
 
