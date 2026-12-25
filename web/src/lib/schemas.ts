@@ -91,7 +91,7 @@ export const serverBasicsResolverSchema = serverBasicsSchema.superRefine((v, ctx
     }
   }
   if (v.backups) {
-    if (!/^age1[a-z0-9]{50,}$/.test(v.backupRecipient)) {
+    if (!/^age1[a-z0-9]{58}$/.test(v.backupRecipient)) {
       ctx.addIssue({ code: 'custom', path: ['backupRecipient'], message: 'error.ageRecipient' });
     }
     if (!v.serverKeyStored) {

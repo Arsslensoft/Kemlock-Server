@@ -619,6 +619,18 @@ fn is_folder_inside(value: &str) -> bool {
             .any(|name| first.starts_with(name))
 }
 
+/// An age public key (X25519), as the backup writes to: `age1` and 58 characters of bech32. The keys age makes since
+/// 1.3 unless told otherwise are post-quantum ones, `age1pq1` and much longer, which the backup can't write to: taken
+/// here, every backup after it would fail.
+fn is_age_recipient(value: &str) -> bool {
+    value.strip_prefix("age1").is_some_and(|rest| {
+        rest.len() == 58
+            && rest
+                .bytes()
+                .all(|c| b"qpzry9x8gf2tvdw0s3jn54khce6mua7l".contains(&c))
+    })
+}
+
 /// What a few text settings need beyond their length. `value` is trimmed.
 fn check_text(key: &str, value: &str) -> Result<(), &'static str> {
     match key {
@@ -628,8 +640,11 @@ fn check_text(key: &str, value: &str) -> Result<(), &'static str> {
         "backup_destination" if !is_folder_inside(value) => {
             Err("must be a folder inside the data folder, such as backups")
         }
-        "backup_recipient" if !value.is_empty() && !value.starts_with("age1") => {
-            Err("must be an age recipient, starting with age1")
+        "backup_recipient" if value.starts_with("age1pq1") => Err(
+            "is a post-quantum age key, which backups can't use yet: make one with age-keygen -pq=false",
+        ),
+        "backup_recipient" if !value.is_empty() && !is_age_recipient(value) => {
+            Err("must be an age public key: age1 and 58 more characters")
         }
         _ => Ok(()),
     }
@@ -665,10 +680,11 @@ pub fn validate(definition: &Definition, value: &str) -> Result<String, AdminErr
         }
         Kind::Text { max_len } => {
             let value = value.trim();
+            // First, as it says more: a post-quantum age key is too long as well.
+            check_text(key, value).map_err(bad)?;
             if value.chars().count() > max_len {
                 return Err(bad(&format!("must be at most {max_len} characters")));
             }
-            check_text(key, value).map_err(bad)?;
             Ok(value.to_owned())
         }
         Kind::Choice(choices) => {
@@ -1159,8 +1175,21 @@ mod tests {
         ] {
             assert!(validate(dest, bad).is_err(), "{bad}");
         }
-        assert!(validate(def("backup_recipient"), "age1abc").is_ok());
-        assert!(validate(def("backup_recipient"), "ssh-ed25519 AAAA").is_err());
+        let key = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p";
+        assert!(validate(def("backup_recipient"), key).is_ok());
+        assert!(validate(def("backup_recipient"), "").is_ok());
+        for bad in [
+            "ssh-ed25519 AAAA",
+            "age1abc",
+            &key[..61],
+            &key.replace('q', "b"),
+        ] {
+            assert!(validate(def("backup_recipient"), bad).is_err(), "{bad}");
+        }
+        // What age-keygen makes since 1.3 unless told otherwise.
+        let post_quantum = format!("age1pq1{}", "q".repeat(1952));
+        let refused = validate(def("backup_recipient"), &post_quantum).expect_err("refused");
+        assert!(refused.to_string().contains("-pq=false"), "{refused}");
     }
 
     #[test]

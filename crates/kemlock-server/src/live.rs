@@ -740,6 +740,8 @@ mod tests {
         settings.apply(&changes).await.is_ok()
     }
 
+    const AGE_KEY: &str = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p";
+
     /// Saves settings the way the console does.
     async fn save(store: &SqlStore, pairs: &[(&str, &str)]) {
         assert!(try_save(store, pairs).await, "saved: {pairs:?}");
@@ -764,7 +766,7 @@ mod tests {
                 ("backup_schedule", "6h"),
                 ("backup_keep", "14"),
                 ("backup_destination", "nas/b"),
-                ("backup_recipient", "age1abc"),
+                ("backup_recipient", AGE_KEY),
             ],
         )
         .await;
@@ -773,7 +775,7 @@ mod tests {
             .expect("valid");
         assert_eq!(s.schedule, Schedule::EverySixHours);
         assert_eq!(s.keep, 14);
-        assert_eq!(s.recipient, "age1abc");
+        assert_eq!(s.recipient, AGE_KEY);
         assert_eq!(
             s.destination,
             DestinationConfig::Local {

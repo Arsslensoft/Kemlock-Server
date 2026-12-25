@@ -16,8 +16,12 @@ back the bucket up with its own versioning or replication.
 ## Turn backups on
 
 ```bash
-age-keygen -o kemlock-backup-identity.txt      # keep this file away from the server
+age-keygen -pq=false -o kemlock-backup-identity.txt      # keep this file away from the server
 ```
+
+`-pq=false` asks for the kind of key backups are encrypted to, `age1` and 58 more characters. Since
+1.3 `age-keygen` makes a longer, post-quantum one (`age1pq1…`) without it, which Klavidor can't use
+yet. An older `age-keygen` doesn't know the option: leave it out there.
 
 Then, in the admin console (Settings, Backups) or with variables:
 

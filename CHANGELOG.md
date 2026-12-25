@@ -71,6 +71,11 @@ merged changes by their commit titles. This file keeps the summary that people r
   stayed open for up to half a minute, and so did a device you signed out yourself or by changing
   your password. The sign-in page then says that the session was ended, and a disabled account is
   told so when it signs in: it read "Something went wrong".
+- **A backup key that backups can't be written to says what is wrong with it.** Since version 1.3
+  `age-keygen` makes a post-quantum key (`age1pq1…`) unless told otherwise, as the guide had you run it.
+  In `KEMLOCK_BACKUP_RECIPIENT` such a key made every backup fail with "incorrect HRP", and the setup
+  page and the settings only said that it was no age recipient, or too long. All of them, and the
+  guide, now say to make one with `age-keygen -pq=false`.
 - **The export says that the contents of files are not in it**, before you make it. It said "Every kind of
   item", and only the import told you that the files were missing.
 - **The Federation page names the vaults**: the last change and the consistency check say whose vault it is, not its internal id, and when some vaults differ only those are listed.

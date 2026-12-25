@@ -74,6 +74,13 @@ pub fn parse_recipient(text: &str) -> Result<Recipient, BackupError> {
                 .to_owned(),
         ));
     }
+    if text.trim().starts_with("age1pq1") {
+        return Err(BackupError::Key(
+            "the backup recipient is a post-quantum age key, which backups can't use yet: make one with \
+             age-keygen -pq=false"
+                .to_owned(),
+        ));
+    }
     Recipient::from_str(text.trim())
         .map_err(|e| BackupError::Key(format!("the backup recipient isn't an age public key: {e}")))
 }
@@ -86,6 +93,13 @@ pub fn parse_identity(text: &str) -> Result<Identity, BackupError> {
         .map(str::trim)
         .find(|l| !l.is_empty() && !l.starts_with('#'))
         .ok_or_else(|| BackupError::Key("the identity file holds no key".to_owned()))?;
+    if line.starts_with("AGE-SECRET-KEY-PQ-") {
+        return Err(BackupError::Key(
+            "this is a post-quantum age identity, and backups are encrypted to the other kind: use the \
+             identity of the recipient the backup was made for"
+                .to_owned(),
+        ));
+    }
     Identity::from_str(line).map_err(|e| BackupError::Key(format!("not an age identity: {e}")))
 }
 
@@ -1079,6 +1093,9 @@ mod tests {
         let recipient = identity.to_public().to_string();
         assert!(parse_recipient(&format!(" {recipient}\n")).is_ok());
         assert!(parse_recipient("age1nope").is_err());
+        // What age-keygen makes since 1.3 unless told otherwise.
+        let post_quantum = parse_recipient(&format!("age1pq1{}", "q".repeat(1952)));
+        assert!(matches!(post_quantum, Err(BackupError::Key(why)) if why.contains("-pq=false")));
         assert!(parse_recipient(&secret).is_err());
     }
 

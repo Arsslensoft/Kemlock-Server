@@ -802,7 +802,7 @@
   "admin.settings.hint.security_encryption": "An https: address, so a report can be sent encrypted.",
   "admin.settings.hint.kemlock_push_relay_url": "An https: address of your own push relay. Leave it empty to use none.",
   "admin.settings.hint.backup_destination": "Inside the data folder. Empty means a folder called backups.",
-  "admin.settings.hint.backup_recipient": "The public half of an age key, so only its owner can open the backups.",
+  "admin.settings.hint.backup_recipient": "The public half of an age key, so only its owner can open the backups. age-keygen -pq=false makes one.",
   "admin.fed.copies.add": "Copy a vault",
   "admin.fed.copies.change": "Copies",
   "admin.fed.copies.change.of": "Choose the servers that copy {name}",
