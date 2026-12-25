@@ -2837,6 +2837,53 @@ fn the_key_version_an_account_is_unlocked_at_is_known() {
 }
 
 #[wasm_bindgen_test]
+fn a_record_of_its_own_vouches_for_the_chain_in_another_browser_of_the_account() {
+    let (space, general, theo) = ([0xB1u8; 16], [0xB2u8; 16], [0xB3u8; 16]);
+    let (mut owner, _, _) = open_signed_account([0xB4; 16]);
+    let (mut member, bundle, signature) = open_signed_account(theo);
+    let created = owner
+        .create_chained_space(&space, &general, "Example Co", "General", AT)
+        .expect("create");
+    let mut chain = Vec::new();
+    let created = serde_json::to_value(created).expect("json");
+    append(&mut chain, &created);
+    assert_eq!(verdict_json(&mut owner, &space, &chain)["trusted"], true);
+    let invite = |who: &[u8; 16], role: &str| json!({"action": "invite", "member": uuid_text(who), "role": role, "custom": [], "grants": []});
+    make(&mut owner, &space, &mut chain, invite(&theo, "admin"));
+    let confirm = json!({"action": "confirm", "member": uuid_text(&theo),
+        "bundle": b64::encode(&bundle.to_bytes()), "bundleSignature": b64::encode(&signature),
+        "fingerprint": b64::encode(&bundle.fingerprint())});
+    make(&mut owner, &space, &mut chain, confirm);
+
+    // As often as a browser forgets, or is a new one, it asks for the comparison...
+    for _ in 0..2 {
+        let view = verdict_json(&mut member, &space, &chain);
+        assert_eq!(view["trusted"], false);
+        assert_eq!(view["firstContact"]["kind"], "compare");
+        member.accept_first_contact(&space).expect("compared");
+        member.forget_space_chain(&space).expect("forgotten");
+    }
+
+    // ...until the account signed a record on the chain it had checked.
+    verdict_json(&mut member, &space, &chain);
+    member.accept_first_contact(&space).expect("compared");
+    make(
+        &mut member,
+        &space,
+        &mut chain,
+        invite(&[0xB5; 16], "member"),
+    );
+    member.forget_space_chain(&space).expect("forgotten");
+    let view = verdict_json(&mut member, &space, &chain);
+    assert_eq!(view["trusted"], true);
+    assert!(view["firstContact"].is_null());
+
+    // It vouches for nobody else.
+    let (mut other, _) = open_account([0xB5; 16]);
+    assert_eq!(verdict_json(&mut other, &space, &chain)["trusted"], false);
+}
+
+#[wasm_bindgen_test]
 fn every_kind_a_manager_needs_is_built_and_verifies_with_the_shared_verifier() {
     let (space, general, finance, ops) = ([0xA1u8; 16], [0xA2u8; 16], [0xA3u8; 16], [0xA4u8; 16]);
     let (me, theo) = ([0xA5u8; 16], [0xA6u8; 16]);

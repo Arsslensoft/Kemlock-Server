@@ -2437,9 +2437,9 @@ Such a record is invalid. What happens to items is in "Using the state".
 
 So the last member with edit on a collection that holds items can't be let go before someone else has
 edit on it: its marked key could never be replaced. The server refuses the records that would do it
-(`422` `collection-needs-editor`, with the `collections`), whichever kind they are, unless the
-collection's key was marked before them. It isn't a rule of the chain, and a replica applying its
-home's records doesn't check it.
+(`422` `collection-needs-editor`, its `reason` `needs-editor`, with the `collections`), whichever
+kind they are, unless the collection's key was marked before them. It isn't a rule of the chain, and
+a replica applying its home's records doesn't check it.
 
 ### Authority
 
@@ -2571,13 +2571,15 @@ once per space and device, before the device trusts the chain.
 - An invitee's device: `P` is the inviter, the `by` of the `invite` that is in effect for this
   account. If the inviter is no longer a confirmed member, `P` is a confirmed Owner the person picks.
 - A confirmed member's new device: `P` is the confirmer, the `by` of the record that last confirmed
-  this account. A device whose own account's current key signed a `rekey` after that one (the state
-  keeps the `seq` of the member's last `rekey`) needs no comparison: its own key vouches for the
-  chain. Other records the account signed since don't count, because the state doesn't keep them.
+  this account. A device whose own account's current key signed a record after that one, a `rekey`
+  included, needs no comparison: its own key vouches for the chain. The account signed it on a chain
+  one of its devices had checked, every record holds the link of the one before it, and nobody else
+  can sign with that key. So the last one in a space, with nobody left to compare with, still opens
+  it on a new device.
 - The creator's device made `create` itself and is its own anchor.
 
 So a client's answer is one of three, never a bare "none": **no comparison** (the creator's device, or
-an account whose own current key signed a `rekey`), **compare with `P`**, or **pick an Owner**. "Pick an
+an account whose own current key signed a record since), **compare with `P`**, or **pick an Owner**. "Pick an
 Owner" also covers an account the chain doesn't have, a removed member, and a confirmed member nobody
 confirmed who isn't the creator; it is never read as "no comparison". Even for the first, the client
 checks that the bundle the chain records for its own account is the one it holds itself: a chain that

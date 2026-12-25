@@ -81,6 +81,7 @@
   "space.chain.contact.owner": "Owner to compare with",
   "space.chain.contact.ownerNumber": "Owner {n}",
   "space.chain.contact.unnamed": "You see no names before you join. Ask whoever sent the invitation who owns this space, then ask that person for their numbers and pick the owner they match.",
+  "space.chain.contact.alone": "You are the only owner left, so there is nobody to compare with. Open the space in a browser or app where it already works and change something in it, such as its name. Then it opens here too.",
   "space.chain.contact.none": "No owner can be used for this check yet. Ask an owner to make a change in the space, then try again.",
   "space.chain.contact.label": "Fingerprint of {name}'s keys",
   "space.chain.contact.labelAdder": "Fingerprint of the keys of the person who added you",

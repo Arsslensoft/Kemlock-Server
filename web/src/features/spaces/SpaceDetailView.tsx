@@ -362,7 +362,7 @@ function ChainNotice({
         </>
       ) : (
         <Notice tone="warn">
-          <p>{t('space.chain.contact.none')}</p>
+          <p>{t(isOnlyOwner(detail) ? 'space.chain.contact.alone' : 'space.chain.contact.none')}</p>
         </Notice>
       )}
       {digits ? (
