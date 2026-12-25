@@ -750,6 +750,7 @@ impl Session {
     /// Opens an item of a space's collection with the collection key of the version it says, as one
     /// this browser accepted before (a marked key doesn't hide it): the way an unlock reopens what
     /// it already holds, and the way a key replacement reads the items it seals again.
+    #[cfg(all(test, target_arch = "wasm32"))]
     pub(crate) fn open_space_item(
         &self,
         space: &[u8; 16],

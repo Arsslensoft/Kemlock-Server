@@ -3562,7 +3562,7 @@ fn items_left_under_an_old_key_version_are_sealed_again_for_the_batch_route() {
     )
     .expect("json");
     assert_eq!(third["ok"], true, "{third}");
-    assert_eq!(third["held"], json!([]));
+    assert!(third.get("held").is_none(), "{third}");
     assert_eq!(third["writes"][0]["item"]["keyVersion"], 3);
 
     // An account that holds no chain of the space builds nothing.

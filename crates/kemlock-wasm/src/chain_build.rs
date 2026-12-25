@@ -41,13 +41,14 @@ use kemlock_crypto::{
     },
 };
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::{
     b64,
     error::Error,
     ids,
     item_writes::sign_rewrite,
-    session::{SealedItemRef, Session},
+    session::{Session, Unlocked},
     spaces::{NameKind, SpaceKeys, seal_name_under},
 };
 
@@ -217,6 +218,29 @@ pub(crate) struct AppendOut {
     /// can be re-written or named held.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     rotated: Vec<String>,
+}
+
+/// What an item of a space holds, opened under the collection key of the version it was sealed with,
+/// however old: a replacement and a reseal are the only ones that read an item left behind by an
+/// earlier replacement, and only to seal it again. `None` when this unlock doesn't hold that key, or
+/// the item doesn't open under it.
+fn open_left(
+    unlocked: &Unlocked,
+    space: &Id,
+    item: &ItemIn,
+    id: &Id,
+    collection: &Id,
+    owner: &Owner,
+) -> Option<Zeroizing<Vec<u8>>> {
+    let key = unlocked
+        .spaces
+        .collections
+        .get(&(*space, *collection, item.key_version))?;
+    let wrap = key.child(ITEM_WRAP_LABEL).ok()?;
+    let wrapped = b64::decode(&item.item_key).ok()?;
+    let ciphertext = b64::decode(&item.ciphertext).ok()?;
+    let item_key = kem1::unwrap_item_key(&wrap, &wrapped, id, owner, item.key_version).ok()?;
+    kem1::open_item(&item_key, id, item.revision, &item.kind, owner, &ciphertext).ok()
 }
 
 /// An item sealed again as the next revision under a fresh item key, wrapped under the collection
@@ -724,23 +748,14 @@ impl<'a> Build<'a> {
         secret: &SecretKey,
         owner: &Owner,
     ) -> Option<WriteOut> {
-        let ciphertext = b64::decode(&item.ciphertext).ok()?;
-        let wrapped = b64::decode(&item.item_key).ok()?;
-        let plain = session
-            .open_space_item(
-                &self.space,
-                collection,
-                &SealedItemRef {
-                    id,
-                    owner,
-                    kind: &item.kind,
-                    revision: item.revision,
-                    ciphertext: &ciphertext,
-                    item_key: &wrapped,
-                    key_version: Some(item.key_version),
-                },
-            )
-            .ok()?;
+        let plain = open_left(
+            session.unlocked().ok()?,
+            &self.space,
+            item,
+            id,
+            collection,
+            owner,
+        )?;
         sealed_again(
             &self.space,
             item,
@@ -1211,29 +1226,11 @@ impl Session {
                 if !may_edit {
                     return None;
                 }
-                let old =
-                    unlocked
-                        .spaces
-                        .collections
-                        .get(&(*space, collection, item.key_version))?;
                 let new = unlocked
                     .spaces
                     .collections
                     .get(&(*space, collection, current))?;
-                let ciphertext = b64::decode(&item.ciphertext).ok()?;
-                let wrapped = b64::decode(&item.item_key).ok()?;
-                let wrap = old.child(ITEM_WRAP_LABEL).ok()?;
-                let item_key =
-                    kem1::unwrap_item_key(&wrap, &wrapped, &id, &owner, item.key_version).ok()?;
-                let plain = kem1::open_item(
-                    &item_key,
-                    &id,
-                    item.revision,
-                    &item.kind,
-                    &owner,
-                    &ciphertext,
-                )
-                .ok()?;
+                let plain = open_left(unlocked, space, item, &id, &collection, &owner)?;
                 sealed_again(
                     space,
                     item,
