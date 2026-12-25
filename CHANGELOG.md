@@ -22,6 +22,9 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 - **An admin can copy a vault to another server at any time**, change which servers copy it, or stop
   copying it, on the Federation page. It could only be done while pairing.
+- **Leave a space, or decline an invitation, in the web vault.** Only the phone app offered it, and it
+  could not decline an invitation to a space whose changes are signed, which is every newer one. Who
+  manages the space's people sees "Declined" and can invite them again.
 
 ### Changed
 
@@ -49,6 +52,16 @@ merged changes by their commit titles. This file keeps the summary that people r
   "Try again" said it again. The page loads itself anew once, and stays signed in.
 - **A new space or a saved item no longer pulls you back.** If you opened another page while it was still
   being made or saved, the web vault moved you to it a moment later.
+- **A space stays usable after a member deletes their account.** When they were the last to save its
+  signed list of items, the list went with them, and the others could no longer replace the space's keys
+  in the web vault. The others now also see at once that the account is gone.
+- **The last person who can edit a collection keeps that until someone else can.** Taking it away, or
+  leaving, left the collection's items stuck for good. It is refused with what to do first; an empty
+  collection may still lose its last editor.
+- A page that reads several spaces asks the server far less often, and after "too many tries" it reads
+  again by itself once the wait is over.
+- An error at the top of a page stays in view while you scroll, and after you delete your account the
+  sign-in page says so.
 - A space that couldn't be read for a moment, or a server that asked for a pause, no longer takes the
   space out of "Save to" and turns off "Restore" until the page is opened anew.
 - **A change to who may open what in a space shows at once**, and so do an accepted invitation and a

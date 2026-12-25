@@ -638,6 +638,78 @@ async fn only_members_read_the_chain_and_a_removed_member_is_a_stranger() {
     assert_eq!(ana.get(&uri(space)).await.status, StatusCode::NOT_FOUND);
 }
 
+/// The state the server lists `who` in, to someone who may manage users.
+async fn listed_state(admin: &Who, space: Uuid, who: &Who) -> Option<String> {
+    let list = admin.get(&format!("/kem/v1/spaces/{space}/members")).await;
+    assert_eq!(list.status, StatusCode::OK, "{:?}", list.json());
+    let id = Uuid::from_bytes(who.person.id).to_string();
+    let rows = list.json();
+    let row = rows.as_array().expect("a list").iter();
+    row.clone()
+        .find(|m| m["user"] == id.as_str())
+        .map(|m| m["state"].as_str().expect("a state").to_owned())
+}
+
+#[tokio::test]
+async fn an_invitation_is_declined_without_a_record_and_stays_declined_until_a_new_one() {
+    let rig = Rig::new();
+    let sam = rig.person("sam@example.org", 1).await;
+    let ana = rig.person("ana@example.org", 2).await;
+    let zoe = rig.person("zoe@example.org", 3).await;
+    let (space, _, mut chain, _) = make(&rig, &sam).await;
+    let me = format!("/kem/v1/spaces/{space}/members/me");
+    let post = async |steps: &[&Step]| {
+        let reply = sam.post(&uri(space), request(steps)).await;
+        (reply.status, reply.json())
+    };
+
+    // Whoever isn't in the space learns nothing, and whoever is in it for good leaves by a record.
+    let stranger = zoe.call("DELETE", &me, None).await;
+    assert_eq!(stranger.status, StatusCode::NOT_FOUND);
+    let owner = sam.call("DELETE", &me, None).await;
+    assert_eq!(owner.status, StatusCode::CONFLICT, "{:?}", owner.json());
+
+    // Declined after accepting, which is still before anyone confirmed her.
+    let invite = chain.invite(&sam.person, ana.person.id, Role::Member);
+    assert_eq!(post(&[&invite]).await.0, StatusCode::CREATED);
+    ana.accept(space).await;
+    let mut heard = rig.app.hub.subscribe();
+    let reply = ana.call("DELETE", &me, None).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    assert_eq!(reply.json()["keysPending"], false);
+    let ana_owner = Owner::User(UserId(Uuid::from_bytes(ana.person.id)));
+    assert_eq!(
+        told(&mut heard),
+        BTreeSet::from([Owner::Space(SpaceId(space)), ana_owner])
+    );
+
+    // It is gone for her, and those who manage users see what she answered.
+    assert_eq!(ana.get("/kem/v1/spaces").await.json(), json!([]));
+    assert_eq!(ana.get(&uri(space)).await.status, StatusCode::NOT_FOUND);
+    let again = ana.call("DELETE", &me, None).await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+    let state = listed_state(&sam, space, &ana).await;
+    assert_eq!(state.as_deref(), Some("revoked"));
+
+    // Another record leaves her answer as it is, and nobody can confirm her against it.
+    let other = chain.invite(&sam.person, zoe.person.id, Role::Member);
+    assert_eq!(post(&[&other]).await.0, StatusCode::CREATED);
+    let state = listed_state(&sam, space, &ana).await;
+    assert_eq!(state.as_deref(), Some("revoked"));
+
+    // Taken out and invited again in one request, she is asked again.
+    let remove = chain.remove(&sam.person, ana.person.id, Vec::new());
+    let invite = chain.invite(&sam.person, ana.person.id, Role::Member);
+    let (status, body) = post(&[&remove, &invite]).await;
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
+    let state = listed_state(&sam, space, &ana).await;
+    assert_eq!(state.as_deref(), Some("invited"));
+    let reply = ana.call("DELETE", &me, None).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    let confirm = chain.confirm(&sam.person, &ana.person);
+    assert_eq!(post(&[&confirm]).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
 #[tokio::test]
 async fn a_chained_space_refuses_the_plain_member_routes() {
     let rig = Rig::new();
@@ -761,6 +833,98 @@ async fn an_outside_change_is_listed_answered_and_dropped_by_an_admin() {
         sam.call("DELETE", &drop_uri, None).await.status,
         StatusCode::NOT_FOUND
     );
+}
+
+/// The key such a change marks could never be replaced: only someone who edits the collection writes
+/// its items again, and nobody can be given that while it is marked.
+#[tokio::test]
+async fn the_last_editor_of_a_collection_with_items_keeps_their_access_until_someone_else_has_it() {
+    let rig = Rig::new();
+    let sam = rig.person("sam@example.org", 1).await;
+    let lee = rig.person("lee@example.org", 2).await;
+    let (space, collection, mut chain, _) = make(&rig, &sam).await;
+    let id = *collection.as_bytes();
+    let invite = chain.invite(&sam.person, lee.person.id, Role::Member);
+    let reply = sam.post(&uri(space), request(&[&invite])).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    lee.accept(space).await;
+    let grant = |chain: &mut Chain, permission| {
+        chain.record(
+            &sam.person,
+            Body::Grant {
+                collection: id,
+                grantee: Grantee::User(lee.person.id),
+                permission,
+            },
+        )
+    };
+    let view = grant(&mut chain, CollectionPerm::View);
+    let confirm = chain.confirm(&sam.person, &lee.person);
+    let seal = chain.seal_collection_key(&sam.person, id, &lee.person);
+    let owner = chain.record(
+        &sam.person,
+        Body::Role {
+            member: lee.person.id,
+            role: Role::Owner,
+            custom: Vec::new(),
+        },
+    );
+    let reply = sam
+        .post(&uri(space), request(&[&view, &confirm, &seal, &owner]))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    made_item(&sam, space, collection).await;
+
+    let before = chain.head;
+    for body in [
+        Body::Remove {
+            member: sam.person.id,
+            replace: vec![KeyRef::Collection(id), KeyRef::Space],
+        },
+        Body::Ungrant {
+            collection: id,
+            grantee: Grantee::User(sam.person.id),
+            replace: vec![KeyRef::Collection(id)],
+        },
+    ] {
+        let refused = chain.record(&sam.person, body);
+        let reply = sam.post(&uri(space), request(&[&refused])).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(problem_type(&reply).ends_with("collection-needs-editor"));
+        assert_eq!(reply.json()["collections"], json!([collection.to_string()]));
+        assert_eq!(reply.json()["reason"], "needs-editor");
+        chain.head = before;
+    }
+
+    // Once Lee may edit it too, Sam leaves.
+    let edit = grant(&mut chain, CollectionPerm::Edit);
+    let leave = chain.record(
+        &sam.person,
+        Body::Remove {
+            member: sam.person.id,
+            replace: vec![KeyRef::Collection(id), KeyRef::Space],
+        },
+    );
+    let reply = sam.post(&uri(space), request(&[&edit, &leave])).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+}
+
+#[tokio::test]
+async fn an_empty_collection_may_lose_its_last_editor() {
+    let rig = Rig::new();
+    let sam = rig.person("sam@example.org", 1).await;
+    let (space, collection, mut chain, _) = make(&rig, &sam).await;
+    let id = *collection.as_bytes();
+    let ungrant = chain.record(
+        &sam.person,
+        Body::Ungrant {
+            collection: id,
+            grantee: Grantee::User(sam.person.id),
+            replace: vec![KeyRef::Collection(id)],
+        },
+    );
+    let reply = sam.post(&uri(space), request(&[&ungrant])).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
 }
 
 // ---- items under an old key version (spec case 7) ----

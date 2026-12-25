@@ -19,6 +19,7 @@ function actions(): SpaceActions {
     revoke: vi.fn(),
     restore: vi.fn(),
     remove: vi.fn(),
+    leave: vi.fn(),
     createCollection: vi.fn(),
     renameCollection: vi.fn(),
     deleteCollection: vi.fn(),
@@ -256,6 +257,65 @@ describe('SpaceDetailView', () => {
     view({ detail: detail({ trust: { kind: 'verified', view: { ...NO_CHAIN, chained: true, trusted: true } } }) });
     expect(screen.queryByRole('button', { name: 'Revoke Lee Wong' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove Lee Wong' })).toBeInTheDocument();
+  });
+
+  it('lets a member leave, after asking, and someone invited decline', async () => {
+    const base = detail();
+    const mine = (role: 'member' | 'owner', state: 'confirmed' | 'invited') => ({
+      ...base,
+      view: { ...base.view, me: { ...base.view.me, role, state } },
+      members: base.members.map((m) => (m.user === ME ? { ...m, role, state } : { ...m, role: 'owner' as const, state: 'confirmed' as const })),
+    });
+    const user = userEvent.setup();
+    const left = view({ detail: mine('member', 'confirmed') });
+    await user.click(screen.getByRole('button', { name: 'Leave' }));
+    const dialog = screen.getByRole('dialog', { name: 'Leave this space?' });
+    expect(left.actions.leave).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Leave' }));
+    expect(left.actions.leave).toHaveBeenCalledOnce();
+    expect(left.actions.remove).not.toHaveBeenCalled();
+    cleanup();
+
+    const declined = view({ detail: mine('member', 'invited') });
+    await user.click(screen.getByRole('button', { name: 'Decline' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Decline this invitation?' })).getByRole('button', { name: 'Decline' }));
+    expect(declined.actions.leave).toHaveBeenCalledOnce();
+    cleanup();
+
+    // Without comparing anything first, for whoever doesn't want to join.
+    const early = view({
+      detail: { ...mine('member', 'invited'), trust: { kind: 'first-contact', view: { ...NO_CHAIN, chained: true, trusted: false } } },
+    });
+    await user.click(screen.getByRole('button', { name: 'Decline' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Decline this invitation?' })).getByRole('button', { name: 'Decline' }));
+    expect(early.actions.leave).toHaveBeenCalledOnce();
+    cleanup();
+
+    // With another owner, an owner may leave too.
+    view({ detail: mine('owner', 'confirmed') });
+    expect(screen.getByRole('button', { name: 'Leave' })).toBeInTheDocument();
+    expect(screen.queryByText(/You are the only owner/)).not.toBeInTheDocument();
+  });
+
+  it('shows who declined, whom a space with a chain can only remove or invite again', () => {
+    const base = detail({ trust: { kind: 'verified', view: { ...NO_CHAIN, chained: true, trusted: true } } });
+    view({ detail: { ...base, members: base.members.map((m) => (m.user === LEE ? { ...m, state: 'revoked' as const } : m)) } });
+    expect(screen.getByText('Declined')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove Lee Wong' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Restore/ })).not.toBeInTheDocument();
+  });
+
+  it('says why the only owner can not leave', () => {
+    const base = detail();
+    view({
+      detail: {
+        ...base,
+        view: { ...base.view, me: { ...base.view.me, role: 'owner', state: 'confirmed' } },
+        members: base.members.map((m) => ({ ...m, role: m.user === ME ? ('owner' as const) : ('admin' as const) })),
+      },
+    });
+    expect(screen.queryByRole('button', { name: 'Leave' })).not.toBeInTheDocument();
+    expect(screen.getByText(/You are the only owner\. To leave this space/)).toBeInTheDocument();
   });
 
   it('says what a revoked or removed member could open and that keys wait', () => {

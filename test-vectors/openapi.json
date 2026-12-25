@@ -3372,7 +3372,7 @@
             ]
           },
           "state": {
-            "description": "`invited`, `accepted`, `confirmed` or `revoked`.",
+            "description": "`invited`, `accepted`, `confirmed` or `revoked`; `revoked` with no `revokedAt` is an\ninvitation the person declined.",
             "type": "string"
           },
           "user": {

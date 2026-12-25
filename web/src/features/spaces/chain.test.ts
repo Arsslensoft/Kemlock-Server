@@ -350,6 +350,12 @@ describe('the space as its chain says', () => {
     expect(out.view.me.role).toBe('owner');
   });
 
+  it('takes an answer to an invitation from the server, and nothing against what the chain confirmed', () => {
+    const declined = members().map((m) => ({ ...m, state: 'revoked' as const }));
+    const out = overlayChain(spaceView(), declined, view());
+    expect(out.members.map((m) => m.state)).toEqual(['confirmed', 'confirmed', 'revoked']);
+  });
+
   it('lists a member the chain has and the server does not, by what the chain says', () => {
     const out = overlayChain(spaceView(), [], view());
     expect(out.members.map((m) => m.user)).toEqual([ME, LEE, THEO]);

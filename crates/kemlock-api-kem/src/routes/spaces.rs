@@ -445,7 +445,8 @@ pub(crate) struct MemberDto {
     user: Uuid,
     role: String,
     custom: Vec<String>,
-    /// `invited`, `accepted`, `confirmed` or `revoked`.
+    /// `invited`, `accepted`, `confirmed` or `revoked`; `revoked` with no `revokedAt` is an
+    /// invitation the person declined.
     state: String,
     invited_by: Uuid,
     invited_at: i64,
@@ -1560,10 +1561,11 @@ where
     R: SpaceRepo + Clone + 'static,
 {
     let actor = caller.actor();
-    let outcome = env
-        .offboard()
-        .remove(&actor, space_id(&id)?, member_ref(&user, actor.user)?)
-        .await?;
+    let (space, target) = (space_id(&id)?, member_ref(&user, actor.user)?);
+    let outcome = env.offboard().remove(&actor, space, target).await?;
+    // Those in the space see it at once, and so do the other devices of who is out.
+    env.api.hub.wake(Owner::Space(space));
+    env.api.hub.wake(Owner::User(target));
     Ok(Json(offboarded(&outcome)))
 }
 

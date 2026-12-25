@@ -9,6 +9,7 @@ import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { manifestKeeper } from '@/manifest/instance';
 import type { MemberViewDto, OffboardedDto } from '@/api/spaces';
 import { isApiError } from '@/api/errors';
+import { useStillHere } from '@/app/stillHere';
 import { decodeB64 } from '@/lib/b64url';
 import { type Fingerprint, checkedFingerprint } from '@/sharing/bundle';
 import { vaultCrypto } from '@/crypto-port';
@@ -40,6 +41,7 @@ import {
   grantAccess,
   inviteMember,
   loadSpaceDetail,
+  leaveSpace,
   offboardMember,
   pinMember,
   type ReplaceProgress,
@@ -111,14 +113,21 @@ export default function SpaceDetail() {
   const t = useT();
   const { spaceId = '' } = useParams({ strict: false }) as { spaceId?: string };
   const navigate = useNavigate();
+  const stillHere = useStillHere();
   const queryClient = useQueryClient();
   const key = ['spaces', spaceId] as const;
   const query = useQuery({ queryKey: key, queryFn: () => loadSpaceDetail(spaceDeps, spaceId) });
   // The chain refuses most changes while a key waits to be replaced, and says no more than "invalid"
-  const describe = (failure: unknown): Described =>
-    failure instanceof ChainRefused && query.data && keysAwaitReplacement(query.data)
-      ? { id: 'space.error.keysPending' }
-      : describeSpaceError(failure);
+  const describe = (failure: unknown): Described => {
+    if (failure instanceof ChainRefused && query.data && keysAwaitReplacement(query.data)) {
+      return { id: 'space.error.keysPending' };
+    }
+    if (isApiError(failure, 'collection-needs-editor')) {
+      const [first] = (failure.problem?.['collections'] as string[] | undefined) ?? [];
+      return { id: 'space.error.needsEditor', values: { name: query.data?.collections.find((c) => c.id === first)?.title ?? '' } };
+    }
+    return describeSpaceError(failure);
+  };
   const { run, pending, error } = useRun(describe);
   const [restoreSteps] = useState(() => createRestoreSteps({ putHeldBy, acceptRestored }));
   const [confirming, setConfirming] = useState<ConfirmState | null>(null);
@@ -411,6 +420,14 @@ export default function SpaceDetail() {
                 return outcome !== undefined;
               })
             : Promise.resolve(false),
+        leave: async () => {
+          const done = !!detail && (await worked(() => leaveSpace(spaceDeps, detail)));
+          if (done) {
+            retakeVault();
+            if (stillHere()) void navigate({ to: '/spaces' });
+          }
+          return done;
+        },
         createCollection: async (name, parent) =>
           !!detail && (await worked(() => createCollection(spaceDeps, detail, parent ? { name, parent } : { name }))),
         renameCollection: async (id, name) =>

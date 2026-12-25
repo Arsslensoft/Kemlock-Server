@@ -2435,6 +2435,12 @@ still use:
 
 Such a record is invalid. What happens to items is in "Using the state".
 
+So the last member with edit on a collection that holds items can't be let go before someone else has
+edit on it: its marked key could never be replaced. The server refuses the records that would do it
+(`422` `collection-needs-editor`, with the `collections`), whichever kind they are, unless the
+collection's key was marked before them. It isn't a rule of the chain, and a replica applying its
+home's records doesn't check it.
+
 ### Authority
 
 Every record but `create` is signed by a member who is `confirmed` in the state before it, with a
@@ -2687,8 +2693,12 @@ made as a chain wherever the client can build one.
 - S2. The server changes its own state of a space (members, roles, permissions, confirmations,
   collections, groups, grants, key versions, sealed keys, names, policies, the recovery key) only by
   accepting chain records, in the same transaction that appends them, so its state is always the
-  derived state of its chain. Its "accepted" step of an invitation is its own and isn't in the chain;
-  its revoke and remove are both `remove`, and its restore is a new `invite`.
+  derived state of its chain. Its "accepted" step of an invitation is its own and isn't in the chain,
+  and so is "declined": an account that isn't confirmed has no key in the chain to sign its own
+  `remove` with. A member who declined is in the chain as invited until someone removes them; the
+  server lists them as `revoked` to those who may manage users, lists the space to them no more, and
+  confirms them only after a new `invite` that they accept. Its revoke and remove are both `remove`,
+  and its restore is a new `invite`.
 - S3. With each record that commits seals or names, it keeps the boxes and sealed names the record
   committed, by `seq`.
 - S4. A collection id and a group id belong to one space on a server. Clients choose them, so the

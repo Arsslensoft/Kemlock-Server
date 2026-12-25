@@ -241,8 +241,23 @@ async function appendBuilt(
   detail: Pick<SpaceDetail, 'view'>,
   make: () => Promise<Made>,
 ): Promise<Appended> {
+  const appended = await append(deps, detail, make);
+  return { appended, chain: await verifiedChain(deps, detail) };
+}
+
+async function verifiedChain(deps: SpaceDeps, detail: Pick<SpaceDetail, 'view'>): Promise<ChainView> {
+  const trust = await checkSpaceChain(deps, detail.view.space.id, detail.view.me.user);
+  if (trust.kind !== 'verified') throw new SpaceNotChecked(trust.kind);
+  return trust.view;
+}
+
+/** `appendBuilt` without the last check: for a change after which the chain isn't this account's to read. */
+async function append(
+  deps: SpaceDeps,
+  detail: Pick<SpaceDetail, 'view'>,
+  make: () => Promise<Made>,
+): Promise<boolean> {
   const spaceId = detail.view.space.id;
-  const me = detail.view.me.user;
   const attempt = async (): Promise<boolean> => {
     const { built, held = [] } = await make();
     if (!built.ok) throw new ChainRefused(built.reason, built.seq);
@@ -263,25 +278,18 @@ async function appendBuilt(
     );
     return true;
   };
-  const verified = async (): Promise<ChainView> => {
-    const trust = await checkSpaceChain(deps, spaceId, me);
-    if (trust.kind !== 'verified') throw new SpaceNotChecked(trust.kind);
-    return trust.view;
-  };
-  let appended: boolean;
   try {
-    appended = await attempt();
+    return await attempt();
   } catch (error) {
     if (!isApiError(error, 'space-chain-conflict')) throw error;
-    await verified();
+    await verifiedChain(deps, detail);
     try {
-      appended = await attempt();
+      return await attempt();
     } catch (again) {
       if (isApiError(again, 'space-chain-conflict')) throw new ChainConflict();
       throw again;
     }
   }
-  return { appended, chain: await verified() };
 }
 
 /** Makes the records of one change in the worker and appends them (see `appendBuilt`). */
@@ -794,11 +802,14 @@ export async function inviteMember(
   deps: SpaceDeps,
   spaceId: string,
   input: InviteInput,
-  detail?: Pick<SpaceDetail, 'view' | 'trust' | 'readable'>,
+  detail?: Pick<SpaceDetail, 'view' | 'members' | 'trust' | 'readable'>,
 ): Promise<unknown> {
   const custom = input.role === 'custom' ? input.custom : [];
   if (detail && isChained(detail, false)) {
     const found = await deps.api.lookup(spaceId, input.email.trim());
+    // Someone who declined is still in the space's records as invited.
+    if (detail.members.some((m) => m.user === found.account && m.state === 'revoked'))
+      await appendChange(deps, detail, { action: 'remove', member: found.account });
     return appendChange(deps, detail, {
       action: 'invite',
       member: found.account,
@@ -1152,6 +1163,31 @@ export async function offboardMember(
     };
   }
   return kind === 'remove' ? deps.api.remove(spaceId, user) : deps.api.revoke(spaceId, user);
+}
+
+/**
+ * Leaves the space: the removal of this account, which a confirmed member records of themselves. Declining an
+ * invitation is not a record (nobody here has this account's key yet), and the server takes it as it is.
+ */
+export async function leaveSpace(deps: SpaceDeps, detail: SpaceDetail): Promise<true> {
+  const spaceId = detail.view.space.id;
+  const member = detail.view.me.user;
+  await deps.published?.();
+  if (detail.view.me.state === 'confirmed' && isChained(detail, false)) {
+    await append(deps, detail, async () => ({
+      built: await deps.crypto.buildChainRecords({ spaceId, at: unixNow(deps), change: { action: 'remove', member } }),
+    }));
+  } else await deps.api.remove(spaceId, member);
+  return true;
+}
+
+/** Whether this account is the only owner of the space, which can't be left without one. */
+export function isOnlyOwner(detail: Pick<SpaceDetail, 'view' | 'members'>): boolean {
+  const { me } = detail.view;
+  return (
+    me.role === 'owner' &&
+    !detail.members.some((m) => m.user !== me.user && m.role === 'owner' && m.state === 'confirmed' && !m.erased)
+  );
 }
 
 /**

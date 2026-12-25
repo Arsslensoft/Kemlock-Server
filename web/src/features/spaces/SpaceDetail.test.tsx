@@ -5,11 +5,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import { NO_CHAIN } from '@/test/fake-space-crypto';
 import { renderWithIntl } from '@/test/render';
-import { ME, detail } from './fixtures';
+import { INFRA, ME, detail } from './fixtures';
 import { ChainRefused } from './model';
 import SpaceDetail from './SpaceDetail';
 
-const state = vi.hoisted(() => ({ trusted: false, marked: false, gone: false }));
+const state = vi.hoisted(() => ({ trusted: false, marked: false, gone: false, refusal: undefined as unknown }));
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(), useParams: () => ({ spaceId: '10000000-0000-4000-8000-000000000001' }) }));
 vi.mock('@/manifest/instance', () => ({
@@ -32,7 +32,7 @@ vi.mock('./chain', async (original) => ({
 vi.mock('./model', async (original) => ({
   ...(await original<typeof import('./model')>()),
   grantAccess: async () => {
-    throw new ChainRefused('invalid', null);
+    throw state.refusal ?? new ChainRefused('invalid', null);
   },
   itemsToReseal: async () => [],
   sealPending: async () => false,
@@ -100,6 +100,26 @@ describe('a change the chain refuses', () => {
     Object.assign(state, { trusted: true, marked: false });
     await grant();
     expect(await screen.findByRole('alert')).toHaveTextContent("The space's rules don't allow that change (invalid).");
+  });
+});
+
+describe('a change that would leave a collection with nobody to edit it', () => {
+  it('names the collection and what to do first', async () => {
+    const refusal = new ApiError(422, {
+      type: 'urn:kemlock:problem:collection-needs-editor',
+      title: 'Nobody else can edit a collection that holds items',
+      status: 422,
+      collections: [INFRA],
+    });
+    Object.assign(state, { trusted: true, marked: false, refusal });
+    renderWithIntl(
+      <QueryClientProvider client={new QueryClient()}>
+        <SpaceDetail />
+      </QueryClientProvider>,
+    );
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Grant' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nobody else can edit the collection “Infrastructure”');
+    state.refusal = undefined;
   });
 });
 

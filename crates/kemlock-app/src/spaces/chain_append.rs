@@ -98,6 +98,9 @@ pub enum AppendError {
     /// A record deletes a collection that still holds a live item (`422`
     /// `collection-not-empty`; docs/crypto.md, "Server rules").
     CollectionNotEmpty,
+    /// The records leave nobody who may edit a collection that holds items (`422`
+    /// `collection-needs-editor`; docs/crypto.md, "Removal and replacement").
+    NoEditorLeft(Vec<CollectionId>),
     /// The space takes signed writes only and a re-written `kem1` item carries no signature
     /// (`422` `signature-required`; docs/crypto.md, "Signed item writes").
     SignatureRequired,
@@ -231,10 +234,11 @@ where
 
         // The verified state at the stored head: a store keeps it, so this applies only the new
         // records and doesn't replay the chain (which one member could make long).
-        let (head, mut state) = match self.spaces.chain_state(space).await? {
-            Some((head, state)) => (Some(head), (*state).clone()),
-            None => (None, sc::State::empty()),
+        let (head, before) = match self.spaces.chain_state(space).await? {
+            Some((head, state)) => (Some(head), state),
+            None => (None, Arc::new(sc::State::empty())),
         };
+        let mut state = (*before).clone();
 
         // G3: a space that exists is for its members; an outsider is told nothing of it, not even
         // its head.
@@ -412,6 +416,11 @@ where
             ));
         }
 
+        let orphaned = self.left_without_editor(space, &before, &state).await?;
+        if !orphaned.is_empty() {
+            return Err(AppendError::NoEditorLeft(orphaned));
+        }
+
         // A11: exactly the boxes and names the commitments cover.
         let (seals, names) = self.cover(&space_bytes, &accepted, &request)?;
         let held = self.held(space, &accepted, &request).await?;
@@ -430,6 +439,7 @@ where
             Batch {
                 seals: &seals,
                 names: &names,
+                invited: &invited_here,
             },
             now,
         );
@@ -537,6 +547,48 @@ where
             }
             AppendOutcome::Stale(current) => Err(AppendError::Conflict(current)),
         }
+    }
+
+    /// The collections with live items that had a member who may edit them and have none after the
+    /// records. Such a collection can't be put right: its marked key is replaced only by someone who
+    /// writes its items again, and nobody can be given more access while the key is marked. A
+    /// collection whose key is marked already isn't asked for: nobody could be given access to it
+    /// first, so asking would keep in a member who must go.
+    async fn left_without_editor(
+        &self,
+        space: SpaceId,
+        before: &sc::State,
+        after: &sc::State,
+    ) -> Result<Vec<CollectionId>, AppendError> {
+        let edited = |state: &sc::State, collection: &sc::Id| {
+            state
+                .access_map(collection)
+                .iter()
+                .any(|(member, rights)| rights.edit && state.confirmed(member).is_some())
+        };
+        let lost: BTreeSet<CollectionId> = before
+            .collections
+            .iter()
+            .filter(|(id, info)| {
+                !info.marked
+                    && after.collections.contains_key(*id)
+                    && !edited(after, id)
+                    && edited(before, id)
+            })
+            .map(|(id, _)| CollectionId(Uuid::from_bytes(*id)))
+            .collect();
+        if lost.is_empty() {
+            return Ok(Vec::new());
+        }
+        let with_items: BTreeSet<CollectionId> = self
+            .spaces
+            .space_items(space)
+            .await?
+            .into_iter()
+            .filter(|item| !item.deleted)
+            .filter_map(|item| item.collection)
+            .collect();
+        Ok(lost.intersection(&with_items).copied().collect())
     }
 
     /// A10: a bundle a record carries is byte for byte the account's registered bundle.
