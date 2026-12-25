@@ -49,7 +49,6 @@ serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
 hex.workspace = true
-rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }

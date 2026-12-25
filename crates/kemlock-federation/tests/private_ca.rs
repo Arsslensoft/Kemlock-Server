@@ -3,7 +3,6 @@
 
 use kemlock_federation::addr::Trust;
 use kemlock_federation::net::connect_ws;
-use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,7 +10,7 @@ use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::crypto::aws_lc_rs;
-use tokio_rustls::rustls::pki_types::PrivateKeyDer;
+use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 const PEER: &str = "KEMLOCK_TEST_PEER";
 
@@ -25,20 +24,19 @@ async fn call_the_peer() {
     let _ = connect_ws(&peer, Trust::Admin).await;
 }
 
-/// Whether a server that trusts the authorities in `trusted` finishes a TLS handshake with a
-/// peer whose certificate `authority` signed.
-async fn shakes_hands(authority: &Issuer<'_, KeyPair>, trusted: &str) -> bool {
-    let key = KeyPair::generate().expect("a key");
-    let certificate = CertificateParams::new(vec!["localhost".to_owned()])
-        .and_then(|params| params.signed_by(&key, authority))
-        .expect("a certificate");
+/// Whether a server that trusts the authority in the file `trusted` finishes a TLS handshake with a
+/// peer whose certificate `home.pem` signed.
+async fn shakes_hands(trusted: &str) -> bool {
+    let certificate: &[u8] =
+        include_bytes!("../../kemlock-identity/tests/private_ca/localhost.der");
+    let key: &[u8] = include_bytes!("../../kemlock-identity/tests/private_ca/localhost.key.der");
     let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
         .expect("TLS versions")
         .with_no_client_auth()
         .with_single_cert(
-            vec![certificate.der().clone()],
-            PrivateKeyDer::Pkcs8(key.serialize_der().into()),
+            vec![CertificateDer::from(certificate)],
+            PrivateKeyDer::Pkcs8(key.into()),
         )
         .expect("a server configuration");
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
@@ -47,7 +45,13 @@ async fn shakes_hands(authority: &Issuer<'_, KeyPair>, trusted: &str) -> bool {
     let mut child = Command::new(std::env::current_exe().expect("this program"))
         .args(["--ignored", "--exact", "call_the_peer"])
         .env(PEER, format!("https://localhost:{port}"))
-        .env("SSL_CERT_FILE", trusted)
+        .env(
+            "SSL_CERT_FILE",
+            format!(
+                "{}/tests/../../kemlock-identity/tests/private_ca/{trusted}",
+                env!("CARGO_MANIFEST_DIR")
+            ),
+        )
         .env_remove("SSL_CERT_DIR")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -66,26 +70,9 @@ async fn shakes_hands(authority: &Issuer<'_, KeyPair>, trusted: &str) -> bool {
 
 #[tokio::test]
 async fn a_private_authority_is_trusted_when_the_machine_trusts_it() {
-    let authority = |name: &str| {
-        let mut params = CertificateParams::new(Vec::new()).expect("parameters");
-        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        params
-            .distinguished_name
-            .push(rcgen::DnType::CommonName, name);
-        let key = KeyPair::generate().expect("a key");
-        let pem = params.self_signed(&key).expect("a certificate").pem();
-        let file =
-            std::env::temp_dir().join(format!("kemlock-fed-{name}-{}.pem", std::process::id()));
-        std::fs::write(&file, pem).expect("the certificate is written");
-        (Issuer::new(params, key), file)
-    };
-    let (home, home_file) = authority("home");
-    let (_, other_file) = authority("other");
-    let trusted = shakes_hands(&home, &home_file.to_string_lossy()).await;
-    let stranger = shakes_hands(&home, &other_file.to_string_lossy()).await;
-    for file in [home_file, other_file] {
-        std::fs::remove_file(file).ok();
-    }
-    assert!(trusted, "the machine trusts this authority");
-    assert!(!stranger, "the machine does not trust this authority");
+    assert!(shakes_hands("home.pem").await, "the machine trusts it");
+    assert!(
+        !shakes_hands("other.pem").await,
+        "the machine does not trust it"
+    );
 }
