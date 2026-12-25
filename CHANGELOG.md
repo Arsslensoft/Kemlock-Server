@@ -10,6 +10,12 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-25
+
+A fix release: update from 0.5.0 in place. The server updates its database by itself as it starts, which
+takes a moment; as before any update, make a backup first. It came out of testing every feature on the web,
+the phone and the browser extension at the same time.
+
 ### Added
 
 - **The web vault follows the other devices at once.** While it is open it holds a live connection,
@@ -19,7 +25,6 @@ merged changes by their commit titles. This file keeps the summary that people r
 - **A warning when your vault has only one way in.** An account made by single sign-on has no master
   password, so only its signed-in devices can open its vault. The web vault now says so until there
   is a Recovery Kit or a passkey that opens the vault.
-
 - **An admin can copy a vault to another server at any time**, change which servers copy it, or stop
   copying it, on the Federation page. It could only be done while pairing.
 - **Leave a space, or decline an invitation, in the web vault.** Only the phone app offered it, and it
@@ -32,6 +37,14 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ### Changed
 
+- **The web vault works on a phone.** The links sit behind a Menu button, the header takes two lines
+  instead of four, and no page scrolls sideways.
+- Every page of the web vault and the admin console was gone through, on wide and phone screens. Cards,
+  buttons, switches and lists share one size and one spacing, and an empty section is no taller than its
+  words. Text boxes show an example of what to type.
+- "Not PQ" is now **"Not quantum-safe"**, with an explanation beside it. Event names, first-run setup,
+  single sign-on and federation say what they mean in plain words.
+- The page that opens for a passkey has the look of the sign-in page.
 - **Single sign-on and passkeys work from the Klavidor browser extension with nothing to set.** The
   server knows the ids of the extension in the Chrome Web Store and on Firefox Add-ons.
   `KEMLOCK_BROWSER_EXTENSION_IDS` is only for an extension of another id: it replaces the list, and
@@ -191,6 +204,33 @@ merged changes by their commit titles. This file keeps the summary that people r
 - A server with no other servers is no longer asked every few seconds where your vault is stored.
 - Websites and match rules, the Duplicates page and the Merge page fit narrow and laptop screens: no
   field one letter wide, no column out of view and no sideways scrolling on a phone.
+- **A page that can't load says why and lets you try again**, where it said "Loading" for ever, flickered
+  or showed an empty form.
+- A wrong master password on the lock screen, a wrong code or a wrong group of digits says so.
+- A member of a space is told when an item or a collection isn't open to them, and whom to ask.
+- The single sign-on form no longer refuses to save the scopes it showed.
+- Nothing offers a mailed code on a server that can't send mail.
+- An import skips the lines of separators a spreadsheet leaves at the end of a CSV file. Each became an
+  empty item.
+
+### Documentation
+
+- **Before you move a server to another address**, turn on an authenticator app and save a recovery code
+  in every account. Browsers tie passkeys and security keys to the address, so those made at the old one
+  don't work at the new one.
+
+### Known issues with paired servers
+
+These concern only servers that copy vaults to each other. They are older than this release and are being
+fixed.
+
+- When two people change the same item of a space at the same moment on two servers, the apps can hide the
+  item and say that it doesn't match what your devices signed. The item is still on the servers.
+- After a vault's home moves to another server, the phone app and the extension can ask to sign in again.
+  The master password works only at the server where the account was made.
+- After a space's home moves, its members and their rights can't be changed.
+- Stopping a copy, or ending a pairing, isn't told to the other server, which keeps what it has. Ask its admin
+  to remove it.
 
 ## [0.5.0] - 2026-12-24
 
@@ -879,7 +919,8 @@ The first release.
   - Contributing guide, DCO, code of conduct, governance, maintainers, support page, issue forms,
     a pull request template and code owners.
 
-[Unreleased]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.3.0...v0.4.0
