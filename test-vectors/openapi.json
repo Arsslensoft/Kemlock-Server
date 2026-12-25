@@ -17400,6 +17400,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "An item of a space whose collection this member may not edit"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -17408,7 +17418,7 @@
                 }
               }
             },
-            "description": "Not an item of this account, or this server has no federation"
+            "description": "Not an item this account syncs, or this server has no federation"
           },
           "409": {
             "content": {

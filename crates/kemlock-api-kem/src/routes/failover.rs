@@ -182,7 +182,8 @@ fn doc_device_key_verify() {}
     params(("id" = String, Path, description = "The item id")),
     responses(
         (status = 200, description = "The siblings the item's head replaced", body = ResolveResponse),
-        (status = 404, description = "Not an item of this account, or this server has no federation", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 403, description = "An item of a space whose collection this member may not edit", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "Not an item this account syncs, or this server has no federation", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "The head was already sent to another server: write a newer version", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]

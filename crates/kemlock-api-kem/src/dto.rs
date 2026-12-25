@@ -1008,6 +1008,17 @@ impl SiblingSetDto {
             versions: set.siblings.iter().map(ItemDto::from_item).collect(),
         }
     }
+
+    /// Names the collection of a space's item on each version, as its head's envelope does.
+    #[must_use]
+    pub fn in_collection(mut self, collection: Option<CollectionId>) -> Self {
+        self.versions = self
+            .versions
+            .into_iter()
+            .map(|version| version.in_collection(collection))
+            .collect();
+        self
+    }
 }
 
 /// What resolving an item's siblings did.

@@ -18,13 +18,14 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use kemlock_app::federation_view::FederationView;
 use kemlock_app::ports::{ItemStore, StoreError, TokenSigner, UserRepo};
 use kemlock_app::signed_writes::SetSignedWrites;
 use kemlock_app::spaces::sync_owners::owners_of;
-use kemlock_app::spaces::{SpaceRepo, SpacesError};
+use kemlock_app::spaces::{SpaceAccess, SpaceRepo, SpacesError};
 use kemlock_app::{AppError, SyncOutcome, b64url};
 use kemlock_domain::spaces::CollectionId;
-use kemlock_domain::{ItemId, Owner, Revision, SyncCursor};
+use kemlock_domain::{ItemId, Owner, Revision, SyncCursor, UserId};
 use std::collections::BTreeMap;
 
 /// A revision from an `If-Match` value: `4`, `"4"` or `W/"4"`.
@@ -466,16 +467,10 @@ where
                     .into_iter()
                     .collect()
             };
-            // The siblings of the account's own vault, listed on every page that isn't a 304, so a
-            // device that has just synced a head sees what sits beside it.
-            let siblings: Vec<SiblingSetDto> = match view {
-                Some(view) => view
-                    .siblings(Owner::User(caller.actor().user))
-                    .await
-                    .map_err(|e| Problem::from(AppError::from(e)))?
-                    .iter()
-                    .map(SiblingSetDto::from_set)
-                    .collect(),
+            // Listed on every page that isn't a 304, so a device that has just synced a head sees
+            // what sits beside it.
+            let siblings = match view {
+                Some(view) => siblings_for(env, &*view, caller.actor().user).await?,
                 None => Vec::new(),
             };
             let mut response = Json(SyncResponse {
@@ -501,6 +496,48 @@ where
     }
 }
 
+/// The siblings of everything the account syncs: its own vault and each space it is confirmed in.
+/// The same owners as the items, so nobody is sent a version of an item they aren't sent, and each
+/// version of a space's item names the item's collection, as the item does.
+async fn siblings_for<S, P, K, R>(
+    env: &Env<S, P, K, R>,
+    view: &dyn FederationView,
+    user: UserId,
+) -> Result<Vec<SiblingSetDto>, Problem>
+where
+    S: Store,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+    R: SpaceRepo + Clone + 'static,
+{
+    let mut shared = Vec::new();
+    let mut sets = Vec::new();
+    for owner in owners_of(&env.spaces, user).await? {
+        let found = view
+            .siblings(owner)
+            .await
+            .map_err(|e| Problem::from(AppError::from(e)))?;
+        if matches!(owner, Owner::Space(_)) {
+            shared.extend(found.iter().map(|set| set.item));
+        }
+        sets.extend(found);
+    }
+    let collections: BTreeMap<ItemId, CollectionId> = if shared.is_empty() {
+        BTreeMap::new()
+    } else {
+        env.spaces
+            .item_collections(&shared)
+            .await
+            .map_err(SpacesError::from)?
+            .into_iter()
+            .collect()
+    };
+    Ok(sets
+        .iter()
+        .map(|set| SiblingSetDto::from_set(set).in_collection(collections.get(&set.item).copied()))
+        .collect())
+}
+
 /// The problem for a store that wouldn't resolve: a head already sent to a peer can no longer
 /// replace its siblings, which the device fixes by writing a newer version.
 fn resolve_problem(e: StoreError) -> Problem {
@@ -519,7 +556,8 @@ fn resolve_problem(e: StoreError) -> Problem {
 
 /// `POST /kem/v1/items/{id}/siblings/resolve`: the device merged the item's siblings and wrote
 /// the result as a new revision; this drops the siblings and names them in that revision's
-/// lineage. 404 for an item outside the caller's own vault, and when the server has no
+/// lineage. For an item of the caller's own vault, or of a space by a member who may edit its
+/// collection (403 otherwise); 404 for an item the caller doesn't sync, and when the server has no
 /// federation; 409 when the revision was already sent to a peer.
 async fn resolve_siblings<S, P, K, R>(
     State(env): State<Env<S, P, K, R>>,
@@ -537,12 +575,27 @@ where
         .parse()
         .map_err(|_| Problem::bad_request("the item id isn't a UUID"))?;
     let view = view.ok_or_else(Problem::not_found)?;
-    let owner = Owner::User(caller.actor().user);
-    let stored = ItemStore::get(&env.api.store, id)
+    let user = caller.actor().user;
+    let owner = ItemStore::get(&env.api.store, id)
         .await
-        .map_err(|e| Problem::from(AppError::from(e)))?;
-    if stored.is_none_or(|item| item.owner != owner) {
+        .map_err(|e| Problem::from(AppError::from(e)))?
+        .ok_or_else(Problem::not_found)?
+        .owner;
+    // Someone who isn't sent the item learns nothing of it.
+    if !owners_of(&env.spaces, user).await?.contains(&owner) {
         return Err(Problem::not_found());
+    }
+    if let Owner::Space(space) = owner {
+        let collection = env
+            .spaces
+            .item_collections(&[id])
+            .await
+            .map_err(SpacesError::from)?
+            .first()
+            .map(|(_, collection)| *collection)
+            .ok_or_else(Problem::not_found)?;
+        // Dropping a version takes the right that writing the item takes.
+        SpaceAccess::load_and_authorize(&env.spaces, user, space, collection, None).await?;
     }
     let resolved = view
         .resolve_siblings(owner, id)

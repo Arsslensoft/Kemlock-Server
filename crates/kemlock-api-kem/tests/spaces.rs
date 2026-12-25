@@ -16,10 +16,12 @@ use axum::http::StatusCode;
 use common::{App, Client, Reply, Req, Session, b64, register_and_sign_in_with};
 use kemlock_api_kem::spaces_router;
 use kemlock_api_kem::testing::DpopSigner;
-use kemlock_app::federation_view::{FederationView, SharedView, SiblingSet, VaultServers};
+use kemlock_app::federation_view::{BoxFut, FederationView, SharedView, SiblingSet, VaultServers};
 use kemlock_app::notices::{BoxFuture, InvitationNotice, Notice, Outbox, SignInHint};
 use kemlock_app::ports::StoreError;
-use kemlock_domain::{ItemId, Owner, UserId};
+use kemlock_domain::{
+    ChangeId, Hlc, Item, ItemFormat, ItemId, ItemKind, Owner, Revision, ServerId, SpaceId, UserId,
+};
 use serde_json::{Value, json};
 use space_fakes::{FakeSpaces, name, sealed_key};
 use uuid::Uuid;
@@ -2412,4 +2414,196 @@ async fn inviting_by_email_is_limited_per_caller_apart_from_lookups() {
     let looked = sam.get(&lookup_uri(space, "nobody@example.org")).await;
     assert_eq!(looked.status, StatusCode::NOT_FOUND);
     assert_eq!(looked.problem(), "no-account");
+}
+
+// ---- the versions two servers wrote of a space's item --------------------------------------
+
+/// Federation as the sync and resolve routes see it: the versions held beside heads.
+#[derive(Default)]
+struct Beside {
+    sets: std::sync::Mutex<Vec<(Owner, SiblingSet)>>,
+    resolved: std::sync::Mutex<Vec<(Owner, ItemId)>>,
+}
+
+impl FederationView for Beside {
+    fn vault_servers(&self, _vault: Owner) -> BoxFut<'_, Result<Option<VaultServers>, StoreError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn siblings(&self, owner: Owner) -> BoxFut<'_, Result<Vec<SiblingSet>, StoreError>> {
+        Box::pin(async move {
+            let sets = self.sets.lock().expect("lock");
+            Ok(sets
+                .iter()
+                .filter(|(of, _)| *of == owner)
+                .map(|(_, set)| set.clone())
+                .collect())
+        })
+    }
+
+    fn resolve_siblings(&self, owner: Owner, item: ItemId) -> BoxFut<'_, Result<u64, StoreError>> {
+        Box::pin(async move {
+            self.resolved.lock().expect("lock").push((owner, item));
+            Ok(1)
+        })
+    }
+
+    fn is_replica_account(&self, _user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+impl Beside {
+    /// Holds a second version of the space's item `id` beside its head.
+    fn write_beside(&self, space: Uuid, id: Uuid) {
+        let owner = Owner::Space(SpaceId(space));
+        let item = ItemId(id);
+        let version = Item {
+            id: item,
+            owner,
+            kind: ItemKind::try_from("login".to_owned()).expect("a kind"),
+            format: ItemFormat::Kem1,
+            revision: Revision(1),
+            key_version: 1,
+            ciphertext: Some(vec![0x5a; 64]),
+            item_key: Some(vec![0x5b; 60]),
+            deleted_at: None,
+            updated_at: time::OffsetDateTime::UNIX_EPOCH,
+            change: ChangeId {
+                origin: ServerId::random(),
+                seq: 1,
+                hlc: Hlc(1),
+            },
+            signature: None,
+        };
+        let set = SiblingSet {
+            item,
+            siblings: vec![version],
+        };
+        self.sets.lock().expect("lock").push((owner, set));
+    }
+}
+
+/// The items a sync gave sibling versions of, each with the collection its versions name.
+async fn beside(person: &Person) -> Vec<(String, String)> {
+    let synced = person.get("/kem/v1/sync").await;
+    assert_eq!(synced.status, StatusCode::OK);
+    let json = synced.json();
+    let mut listed: Vec<(String, String)> = json["siblings"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|set| {
+            let id = set["itemId"].as_str().expect("an id");
+            let head = json["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .find(|item| item["id"] == id)
+                .expect("a sibling is only ever sent beside its item");
+            let collection = set["versions"][0]["collectionId"]
+                .as_str()
+                .expect("a collection");
+            assert_eq!(head["collectionId"], collection);
+            assert_eq!(set["versions"][0]["owner"], head["owner"]);
+            (id.to_owned(), collection.to_owned())
+        })
+        .collect();
+    listed.sort();
+    listed
+}
+
+#[tokio::test]
+async fn a_spaces_siblings_go_to_those_who_get_the_item_and_only_an_editor_drops_them() {
+    let view = std::sync::Arc::new(Beside::default());
+    let mut rig = Rig::new();
+    let shared: SharedView = view.clone();
+    rig.router = rig.router.clone().layer(axum::Extension(shared));
+    let sam = rig.person("sam@example.org").await;
+    let ana = rig.person("ana@example.org").await;
+    let vic = rig.person("vic@example.org").await;
+    let pat = rig.person("pat@example.org").await;
+    let zed = rig.person("zed@example.org").await;
+    let (space, everyone) = make_space(&sam).await;
+    join(&sam, &ana, space, everyone).await;
+    // Vic may only look; Pat is invited and not confirmed.
+    for (person, permission) in [(&vic, "view"), (&pat, "edit")] {
+        let invited = sam
+            .post(
+                &format!("/kem/v1/spaces/{space}/members"),
+                json!({
+                    "email": person.email,
+                    "role": "member",
+                    "grants": [{"collection": everyone.to_string(), "permission": permission}],
+                }),
+            )
+            .await;
+        assert_eq!(invited.status, StatusCode::CREATED, "{:?}", invited.json());
+        let accepted = person
+            .post(
+                &format!("/kem/v1/spaces/{space}/members/me/accept"),
+                json!({}),
+            )
+            .await;
+        assert_eq!(accepted.status, StatusCode::OK, "{:?}", accepted.json());
+    }
+    let confirmed = sam
+        .post(
+            &format!("/kem/v1/spaces/{space}/members/{}/confirm", vic.id),
+            confirm_body(&sam, &vic, space, everyone, 6),
+        )
+        .await;
+    assert_eq!(confirmed.status, StatusCode::OK, "{:?}", confirmed.json());
+    // Finance, which only Sam opens.
+    let finance = Uuid::new_v4();
+    let made = sam
+        .post(
+            &format!("/kem/v1/spaces/{space}/collections"),
+            json!({"id": finance.to_string(), "name": b64(&name(10)),
+                   "keys": [signed_key(&sam, space, Some(finance), 1, sam.id, 11)]}),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{:?}", made.json());
+
+    let (shared_item, finance_item) = (Uuid::new_v4(), Uuid::new_v4());
+    for (id, collection) in [(shared_item, everyone), (finance_item, finance)] {
+        let created = sam
+            .put_new(id, space_item(space, Some(collection), id, 1))
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        view.write_beside(space, id);
+    }
+
+    // Every confirmed member is sent every envelope of the space, and the siblings with them.
+    let mut both = vec![
+        (shared_item.to_string(), everyone.to_string()),
+        (finance_item.to_string(), finance.to_string()),
+    ];
+    both.sort();
+    for member in [&sam, &ana, &vic] {
+        assert_eq!(beside(member).await, both, "{}", member.email);
+    }
+    for outsider in [&pat, &zed] {
+        assert_eq!(beside(outsider).await, Vec::new(), "{}", outsider.email);
+    }
+
+    let resolve = |id: Uuid| format!("/kem/v1/items/{id}/siblings/resolve");
+    for (person, id, status) in [
+        (&zed, shared_item, StatusCode::NOT_FOUND),
+        (&pat, shared_item, StatusCode::NOT_FOUND),
+        (&vic, shared_item, StatusCode::FORBIDDEN),
+        (&ana, finance_item, StatusCode::FORBIDDEN),
+    ] {
+        let reply = person.post(&resolve(id), json!({})).await;
+        assert_eq!(reply.status, status, "{}: {:?}", person.email, reply.json());
+    }
+    assert!(view.resolved.lock().expect("lock").is_empty());
+
+    let reply = ana.post(&resolve(shared_item), json!({})).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    assert_eq!(reply.json()["resolved"], 1);
+    assert_eq!(
+        *view.resolved.lock().expect("lock"),
+        vec![(Owner::Space(SpaceId(space)), ItemId(shared_item))]
+    );
 }
