@@ -377,7 +377,9 @@ replicas and restarts and parallel guesses can't all pass it. Open second-step c
 account, the admin console's step-up, mailed setup codes, and the slowdown after many wrong
 passwords for one account are per replica. To keep a per-address limit as set, send each client
 address to one replica (a load balancer's source-address affinity) or divide the limit by the
-number of replicas in the console.
+number of replicas in the console. Prefer the affinity: a sign-in is counted by the replica that
+takes its first message, and given back by the one that takes the second, so without it a person
+who signs in more than 10 times in 15 minutes may have to wait.
 
 Key files. `server.key` seals the other keys of the data folder (`*.sealed`, and
 `federation-suites.txt`), and the database keeps a copy of each of those, so that every replica and

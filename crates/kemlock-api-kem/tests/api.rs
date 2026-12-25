@@ -636,6 +636,48 @@ async fn a_start_no_right_password_follows_is_a_guess_and_counts_for_its_address
 }
 
 #[tokio::test]
+async fn registering_an_address_that_has_an_account_counts_as_a_guess_at_its_password() {
+    let app = App::new(true);
+    let client = app.client();
+    register_and_sign_in(&client, "sam@example.org").await;
+    app.api.limits.guesses.set_limit(3);
+    // The answer to a registration's first message comes from the key of the account's sign-in: one
+    // counted sign-in, then registrations, would test passwords uncounted.
+    for path in [
+        "/kem/v1/auth/opaque/start",
+        "/kem/v1/accounts/register/start",
+        "/kem/v1/accounts/register/start",
+        "/kem/v1/auth/opaque/start",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (n, path) = path;
+        let request = if path.contains("register") {
+            kemlock_crypto::opaque::client_registration_start(&[9u8; 32])
+                .expect("start")
+                .1
+        } else {
+            kemlock_crypto::opaque::client_login_start(&[9u8; 32])
+                .expect("start")
+                .1
+        };
+        let reply = client
+            .post(
+                path,
+                json!({"email": " Sam@example.org", "request": b64(&request)}),
+            )
+            .await;
+        let expected = if n < 3 {
+            StatusCode::OK
+        } else {
+            StatusCode::TOO_MANY_REQUESTS
+        };
+        assert_eq!(reply.status, expected, "{n}: {path} {:?}", reply.json());
+    }
+}
+
+#[tokio::test]
 async fn wrong_passwords_lock_out_only_the_address_that_sent_them() {
     let app = App::new(true);
     let client = app.client();

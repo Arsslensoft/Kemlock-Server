@@ -84,7 +84,8 @@ merged changes by their commit titles. This file keeps the summary that people r
 - **0 in a storage limit means no limit, as the page says.** Saving 0 in "Attachments per person",
   "Attachments per space" or "Send files per person", for instance after trying another number,
   switched files off for everyone. A 0 set by the environment still switches them off, and the page
-  now says so.
+  now says so. If you saved a 0 to switch files off, set it in the environment instead, as
+  `KEMLOCK_USER_ATTACHMENT_LIMIT=0`.
 - **Settings: a value that can't be used is marked where you type it**, with what to type instead, and
   a save that fails says so in the card you saved. It said "Something went wrong" at the top of the
   page. A backup folder outside the data folder, a push relay without `https://` and a contact that is

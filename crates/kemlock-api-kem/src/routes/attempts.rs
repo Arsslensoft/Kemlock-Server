@@ -151,11 +151,12 @@ fn source_of(account: &str, ip: std::net::IpAddr) -> String {
     format!("{account}|{}", ip_key_64(ip))
 }
 
-/// Counts a sign-in start for `credential` (as `credential_id` makes it) from `ip` as one guess at
-/// the password, before the start is answered. The answer is what a guess needs: a client that
-/// finds the password wrong in it sends no finish, so what
-/// [`begin_password_attempt`] counts never meets it. A right password gives the count back
-/// ([`end_password_attempt`]); a start left unfinished stays counted.
+/// Counts a request that lets its sender test one password of `credential` (as `credential_id` makes
+/// it) from `ip`, before it is answered: a sign-in's first message, and a registration's for an
+/// address that may have an account, whose answer comes from the same key. A client that finds the
+/// password wrong in the answer sends no finish, so what [`begin_password_attempt`] counts never
+/// meets it. A right password gives the count back ([`end_password_attempt`]); a start left
+/// unfinished stays counted.
 pub(crate) fn begin_guess<S, P, K>(
     api: &Api<S, P, K>,
     credential: &str,
@@ -170,6 +171,36 @@ where
         .guesses
         .reserve(&source_of(&format!("acct:{credential}"), ip), api.now())
         .map_err(rate_limited)
+}
+
+/// Gives a guess back when its request got no answer: nothing could be tested with it.
+pub(crate) fn settle_guess<S, P, K, T, E>(
+    api: &Api<S, P, K>,
+    credential: &str,
+    ip: std::net::IpAddr,
+    answered: &Result<T, E>,
+) where
+    S: Store,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+{
+    if answered.is_err() {
+        api.limits
+            .guesses
+            .refund(&source_of(&format!("acct:{credential}"), ip), api.now());
+    }
+}
+
+/// Whether a password check ended with an error that is only told to whoever proved the password.
+fn proved_the_password(error: &AppError) -> bool {
+    matches!(
+        error,
+        AppError::AccountDisabled
+            | AppError::AccountBeingDeleted
+            | AppError::EmailNotConfirmed
+            | AppError::SsoRequired { .. }
+            | AppError::WebVaultDisabled
+    )
 }
 
 /// Starts a password attempt on `credential` (the account's sign-in name as `credential_id`
@@ -232,8 +263,9 @@ where
     // Then the account's turn: one at a time, a second apart.
     let Some(turn) = api.limits.finish_gate.enter(&account, &ip_key(ip)).await else {
         // The line is full: the request is refused, not run beside the others, so the number of
-        // password checks for one account stays bounded. It guessed nothing, so what it reserved
-        // goes back.
+        // password checks for one account stays bounded. It checked nothing, so what it reserved
+        // goes back. The guess its start counted does not: the start was answered, and whoever
+        // guesses could fill the line to be refused here and guess on for nothing.
         api.limits.account.refund(&source, now);
         if counted {
             api.limits.account_cap.refund(&account, now);
@@ -270,10 +302,12 @@ pub(crate) fn end_password_attempt<S, P, K, T>(
             give_back_cap(api, attempt, now);
         }
         Err(AppError::Unauthorized) => api.limits.account_slow.fail(&attempt.account, now),
-        // Not a wrong password: it doesn't add up toward the account's cap, and its start was no
-        // guess.
-        Err(_) => {
-            api.limits.guesses.refund(&attempt.source, now);
+        // Not a wrong password: it doesn't add up toward the account's cap. Its start stays a guess
+        // unless the password was proved: a state that ran out in the line says nothing of it.
+        Err(error) => {
+            if proved_the_password(error) {
+                api.limits.guesses.refund(&attempt.source, now);
+            }
             give_back_cap(api, attempt, now);
         }
     }

@@ -28,6 +28,7 @@
 //! routes need the store of pending changes, so they have a router of their own: see
 //! [`profile_router`].
 
+use super::attempts;
 use super::devices::token_response;
 use super::failover::may_use_device_key;
 use super::guard;
@@ -51,6 +52,7 @@ use kemlock_app::profile::{
     ConfirmEmailChange, Credentials, EmailChanges, NewCredentials, OtherDevices, Profile,
     ProfileError, ProfileRepo, ProfileView,
 };
+use kemlock_app::sign_in::credential_id;
 use kemlock_app::two_step::email_follows;
 use kemlock_crypto::bundle::Bundle;
 use kemlock_crypto::first_password::{self, FirstPassword};
@@ -635,15 +637,27 @@ where
 {
     guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
     let request: CredentialsStartRequest = body.json()?;
+    let message = decode("request", &request.request)?;
+    // For the address the account has, the answer tests one password of it, as a sign-in's does:
+    // whoever holds a stolen session would guess here instead. The finish asks for the password
+    // and gives the count back.
+    let user = UserRepo::by_id(&api.store, authed.actor.user)
+        .await
+        .map_err(AppError::from)?
+        .ok_or(AppError::Unauthorized)?;
+    let credential = credential_id(user.email.as_str());
+    attempts::begin_guess(&api, &credential, authed.ip)?;
     let started = credentials(&api, &repos)
         .start_with_protocol(
             authed.actor.user,
             request.email.as_deref(),
-            &decode("request", &request.request)?,
+            &message,
             &authed.jkt,
             request.auth_protocol_version,
         )
-        .await?;
+        .await;
+    attempts::settle_guess(&api, &credential, authed.ip, &started);
+    let started = started?;
     Ok(Json(CredentialsStartResponse {
         response: kemlock_app::b64url::encode(&started.response),
         ticket: kemlock_app::b64url::encode(&started.ticket),
