@@ -2,7 +2,10 @@
 // The phone is timed beside it by `x02-phone.sh`, which reads its screen.
 const k = P.kai, F = (n) => W + '/fix/' + n, read = (n) => readFileSync(F(n), 'utf8');
 const list = async () => (await Promise.all(['logins', 'codes', 'backupCodes', 'notes', 'cards', 'identities', 'files', 'keys', 'contacts'].map((c) => X.call(c).then((v) => v.map((i) => i.name ?? i.title ?? i.issuer ?? i.label)).catch((e) => ['ERR ' + c + e.message])))).flat();
-const make = (kind, name, f, slow) => step('X-02 web ' + name, async () => {
+// New names on each run, so that nothing of an earlier run is taken for a pass
+const run = Date.now().toString(36).slice(-5);
+const make = (kind, plain, f, slow) => step('X-02 web ' + plain, async () => {
+  const name = plain.replace('C ', `C${run} `);
   await go(k, '/vault/new?kind=' + kind, 500); await fill(k, 'Name', name); await f();
   const t = Date.now(); await click(k, 'Save'); await at(k, /^\/vault\/[0-9a-f-]{36}$/, slow ?? 15000); const saved = Date.now() - t;
   writeFileSync(W + '/tmp/made.txt', `${name}\t${Date.now()}\n`, { flag: 'a' });
@@ -13,10 +16,10 @@ await make('login', 'C Login', async () => { await fill(k, 'Username', 'kai.berg
 await make('otp', 'C Code', async () => { await fill(k, 'Issuer', 'Shop'); await fill(k, 'Account', 'kai'); await fill(k, 'Secret key', 'JBSWY3DPEHPK3PXP'); });
 await make('backup-codes', 'C Recovery', async () => { await fill(k, 'Service', 'Shop'); await fill(k, 'Codes', '4f2a-91c0\n7b3e-0d58\n1111-2222'); });
 await make('note', 'C Note', async () => { await fill(k, 'Note', 'Première ligne\nsecond line ✓'); });
-await make('file', 'C File', async () => { await k.getByLabel('Choose a file').setInputFiles(F('photo.bin')); await fill(k, 'Name', 'C File'); });
+await make('file', 'C File', async () => { await k.getByLabel('Choose a file').setInputFiles(F('photo.bin')); await fill(k, 'Name', `C${run} File`); });
 await make('card', 'C Card', async () => { await fill(k, 'Cardholder', 'KAI BERG'); await k.getByLabel('Card number').fill('4111111111111111'); await k.getByLabel('Expires').fill('11/29'); await k.getByLabel('Security code').fill('381'); await k.getByLabel('PIN').fill('4821'); });
 await make('identity', 'C Identity', async () => { await fill(k, 'First name', 'Kai'); await fill(k, 'Last name', 'Berg'); await fill(k, 'Email', 'kai@example.co'); await fill(k, 'Phone', '+45 12 34 56 78'); await fill(k, 'Address line 1', 'Havnegade 1'); await fill(k, 'City', 'Aarhus'); await fill(k, 'Postal code', '8000'); await fill(k, 'Country', 'Denmark'); });
-await make('contact', 'C Contact', async () => { await fill(k, 'Email', 'contact@example.co'); await fill(k, 'Public key', read('contact.pub')); });
+await make('contact', 'C Contact', async () => { await fill(k, 'Email', 'contact@example.co'); await fill(k, 'Public key', read('max.pub.asc')); });
 await make('certificate', 'C Certificate', async () => { await fill(k, 'Certificate', read('cert.pem')); await fill(k, 'Private key', read('ckey.pem')); });
-await make('ssh-key', 'C SSH', async () => { await k.getByLabel(/^Ed25519Works/).check(); await click(k, 'Generate key'); await sleep(1500); });
-await make('pgp-key', 'C PGP', async () => { await fill(k, 'Email address (for generating)', 'kai@example.co'); await k.getByLabel(/^Ed25519 \+ Curve25519/).check(); await click(k, 'Generate PGP key'); await sleep(3000); });
+await make('ssh-key', 'C SSH', async () => { await k.getByRole('radio', { name: /^Ed25519/ }).locator('xpath=ancestor::label').click(); await click(k, 'Generate key'); await sleep(1500); });
+await make('pgp-key', 'C PGP', async () => { await fill(k, 'Email address (for generating)', 'kai@example.co'); await k.getByRole('radio', { name: /^Ed25519/ }).locator('xpath=ancestor::label').click(); await click(k, 'Generate PGP key'); await sleep(3000); });

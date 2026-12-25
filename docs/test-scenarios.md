@@ -30,6 +30,19 @@ endpoint on a loopback address, so ntfy listens on the LAN address and
 requests a minute: a script that lets three people act at once has to pause, or the server refuses
 the next change.
 
+### A whole round
+
+`tools/full-test/drive/round.sh` runs every script of `drive/round.list` and ends with one table.
+Its lanes run side by side, each with its own browser driver, people and extension:
+
+    LANE=   PORT=7777 drive/webd.sh          # main: server A, and the phone signed in as Kai
+    LANE=f  PORT=7778 SERVER_A=… SERVER_B=… drive/webd.sh   # fed: two paired servers
+    drive/round.sh                            # all lanes, or: ONLY="x02 s11" drive/round.sh main
+
+A script makes new names on each run, so that nothing left from the run before passes for a result.
+The servers and the extension under test are copies (`EXT_DIST`, and the folder `net/server.sh`
+serves), so that a build made meanwhile can't change what is being tested.
+
 ## X: one vault, three devices (cross-integration)
 
 The same account is signed in on the web vault (W), the phone (P) and the extension (E), all open at

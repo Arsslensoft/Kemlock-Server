@@ -15,4 +15,4 @@ await sleep(500);
 await m.getByRole('textbox', { name: 'Email' }).fill('kai@example.co');
 await click(n, 'Send the invitation');
 await sleep(3000);
-say(`${name}: ${/kai@example\.co/.test(await m.innerText()) ? 'invited' : 'FAIL, no invitation'}`);
+await step('X-20 ' + name + ': Kai is invited', async () => { if (!/kai@example\.co/.test(await m.innerText())) throw new Error('no invitation'); });

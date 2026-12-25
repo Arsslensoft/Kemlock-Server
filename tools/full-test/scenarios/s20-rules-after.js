@@ -1,5 +1,5 @@
 // S-20, second half: run it a minute and a half after s20-rules.js, with Kai's page left alone.
-const SPACE = '/spaces/eb9990cc-d040-46e5-ba0b-1a1dbb1cef60', card = (p) => p.locator('section[aria-labelledby=h-rules]'), button = (p) => card(p).getByRole('button', { name: 'Save rules' });
+const SPACE = process.env.SPACE ?? st.sharedSpace, card = (p) => p.locator('section[aria-labelledby=h-rules]'), button = (p) => card(p).getByRole('button', { name: 'Save rules' });
 const rule = async (p, n, on) => { const s = card(p).getByRole('switch', { name: n }); if ((await s.isChecked()) !== on) await card(p).locator('label.switch', { hasText: n }).first().click(); };
 const saveRules = async (p) => { await button(p).click(); await proof(p, 'robin'); await sleep(2500); if (!(await button(p).isDisabled())) throw new Error('not saved: ' + (await card(p).innerText()).slice(-300)); };
 // The timeout binds the owner too: Robin has to be signed in again before the second step.

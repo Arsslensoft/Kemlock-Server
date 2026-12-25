@@ -1,6 +1,6 @@
 // S-20, third part: with two-step sign-in asked of who joins, someone without it is refused and told why; meanwhile a
 // page left alone for the space's timeout locks. Una has no second step.
-const SPACE = '/spaces/eb9990cc-d040-46e5-ba0b-1a1dbb1cef60', card = (p) => p.locator('section[aria-labelledby=h-rules]'), button = (p) => card(p).getByRole('button', { name: 'Save rules' });
+const SPACE = process.env.SPACE ?? st.sharedSpace, card = (p) => p.locator('section[aria-labelledby=h-rules]'), button = (p) => card(p).getByRole('button', { name: 'Save rules' });
 const saveRules = async (p) => { if (await button(p).isDisabled()) return 'nothing to save'; await button(p).click(); await proof(p, 'robin'); await sleep(2500); if (!(await button(p).isDisabled())) throw new Error('not saved: ' + (await card(p).innerText()).slice(-300)); };
 const r = await ensure('robin', SPACE), k = await ensure('kai', '/vault'); await go(k, '/vault', 800); await go(r, SPACE, 2500);
 await step('a timeout of a minute', async () => { await card(r).getByLabel('Session timeout').selectOption('1'); return saveRules(r); }); const from = Date.now();

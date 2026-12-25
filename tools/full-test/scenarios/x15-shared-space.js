@@ -8,6 +8,8 @@ await new Promise((ok) => execFile(process.env.HOME + '/Android/Sdk/platform-too
 const name = 'Shared ' + new Date().toISOString().slice(11, 19).replace(/:/g, ''), item = 'Key for ' + name;
 const compare = async (p, digits) => { const last = p.getByRole('textbox', { name: /last group/i }); if (await last.isVisible({ timeout: 3000 }).catch(() => false)) await last.fill(digits.at(-1)); };
 // The phone's list is long: its search field finds the login, or says that nothing matches
+// Without a phone attached its part is left out, and the result says so
+const attached = await new Promise((ok) => execFile(process.env.HOME + '/Android/Sdk/platform-tools/adb', ['-s', 'emulator-5556', 'get-state'], (e) => ok(!e))); if (!attached) say('   no phone: only W and E are checked');
 const onP = async () => {
   let l = await phone('l'); if (/Vault locked/.test(l)) l = await phone('fill', 'Master password', st.people.kai.phonePassword, '--', 'hide', '--', 'tap', 'Unlock', '--', 'sleep', '6', '--', 'l');
   if (!l.includes(item + ' ~Search')) { await phone('fill', 'Search the vault', item, '--', 'hide'); l = await phone('l'); } return l.includes(item + ' ~Search') && !/No matches/.test(l);
@@ -44,10 +46,10 @@ await step('X-15 a login Robin adds arrives on all three devices of Kai', async 
   await go(r, '/vault/new?kind=login', 1500); await rm.getByRole('textbox', { name: 'Name', exact: true }).fill(item); await rm.getByRole('textbox', { name: 'Password', exact: true }).fill('north door 1');
   await rm.getByLabel('Save to').selectOption({ label: name + ': Keys' });
   await go(k, '/vault', 1200); await k.getByPlaceholder('Search the vault').fill(item); await sleep(800); await click(r, 'Save'); await until('Robin has saved it', async () => /\/vault\/[0-9a-f-]{36}/.test(r.url())); itemPath = new URL(r.url()).pathname; st.sharedItemNew = itemPath;
-  await Promise.all([until('on Kai\'s web', onW), until('on Kai\'s extension', onE), until('on Kai\'s phone', onP, 45000)]);
+  await Promise.all([until('on Kai\'s web', onW), until('on Kai\'s extension', onE), attached && until('on Kai\'s phone', onP, 45000)]);
 });
 // A phone takes nothing off on the server's word alone: it says that Kai is out, and Kai removes the items
 await step('X-16 Robin takes Kai out, and the login leaves all three', async () => {
   await go(r, space, 1500); await rm.getByRole('button', { name: 'Remove Kai Berg' }).click(); await sleep(600); await click(r.getByRole('dialog'), 'Remove');
-  await Promise.all([until('gone from Kai\'s web', async () => !(await onW())), until('gone from Kai\'s extension', async () => !(await onE())), until('the phone asks Kai to remove it', async () => !(await onP()) || /no longer in a shared space/.test(await phone('l')), 45000)]);
+  await Promise.all([until('gone from Kai\'s web', async () => !(await onW())), until('gone from Kai\'s extension', async () => !(await onE())), attached && until('the phone asks Kai to remove it', async () => !(await onP()) || /no longer in a shared space/.test(await phone('l')), 45000)]);
 });

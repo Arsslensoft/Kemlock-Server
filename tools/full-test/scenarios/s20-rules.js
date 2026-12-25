@@ -1,6 +1,6 @@
 // S-20: an owner sets a space's rules in the web vault. Members see them, the web vault and the extension follow them,
 // and the owner takes them back. Robin owns the space, Kai is a member.
-const SPACE = '/spaces/eb9990cc-d040-46e5-ba0b-1a1dbb1cef60', RULES = ['Require single sign-on', 'Require two-step login', 'One space per member', 'No Sends', 'Always show email', 'No export of this space’s items', 'No sign-in with this space’s passkeys'];
+const SPACE = process.env.SPACE ?? st.sharedSpace, RULES = ['Require single sign-on', 'Require two-step login', 'One space per member', 'No Sends', 'Always show email', 'No export of this space’s items', 'No sign-in with this space’s passkeys'];
 const card = (p) => p.locator('section[aria-labelledby=h-rules]');
 const button = (p) => card(p).getByRole('button', { name: 'Save rules' });
 const setRules = async (p, on) => { for (const n of RULES) { const s = card(p).getByRole('switch', { name: n }); if ((await s.isChecked()) !== on.includes(n)) await card(p).locator('label.switch', { hasText: n }).first().click(); } };
