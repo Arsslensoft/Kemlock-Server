@@ -18,9 +18,18 @@ export function describeKitError(error: unknown): Described {
   return describeAccountError(error);
 }
 
+/** A security key or passkey that did not answer a fresh proof, which takes a PIN or a body check. */
+export class KeyProofError extends Error {
+  constructor() {
+    super('the key did not prove who holds it');
+    this.name = 'KeyProofError';
+  }
+}
+
 export function describeAccountError(error: unknown): Described {
   if (isUnavailable(error)) return { id: 'sharing.unavailable' };
   if (error instanceof WrongPasswordError) return { id: 'profile.error.wrong' };
+  if (error instanceof KeyProofError) return { id: 'security.proof.keyNotUsed' };
   if (error instanceof PasskeyError) {
     return { id: error.reason === 'cancelled' ? 'security.passkeys.cancelled' : 'security.passkeys.unavailable' };
   }
@@ -28,6 +37,13 @@ export function describeAccountError(error: unknown): Described {
     // Deleting the account is refused while it is the only owner of a space with others in it.
     if (error.status === 400 && error.detail?.includes('only owner of a space')) {
       return { id: 'security.delete.lastOwner' };
+    }
+    // The proof of a second step, which the server refuses in words only.
+    if (error.slug === 'invalid-request') {
+      if (error.detail?.includes('the code is wrong')) return { id: 'profile.error.proof' };
+      if (error.detail?.includes('a code was sent a moment ago')) return { id: 'security.proof.wait' };
+      // A key that only takes a touch is refused here: a proof asks for a PIN or a fingerprint.
+      if (error.detail?.includes("the security key's answer")) return { id: 'security.proof.keyNotUsed' };
     }
     switch (error.slug) {
       case 'space-keys-pending':

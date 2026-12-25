@@ -431,3 +431,16 @@ describe('the recovery code on a server with no mail', () => {
     expect(screen.queryByRole('button', { name: 'Use my master password' })).not.toBeInTheDocument();
   });
 });
+
+describe('after the first second step', () => {
+  it('says to keep the recovery code', async () => {
+    const user = userEvent.setup();
+    // The list has the new key by the time the add is over.
+    const props = card({ securityKeys: [{ id: 1, name: 'Desk' }], secondStepOn: false, proofNeeded: false });
+    expect(screen.queryByText(/Now show your recovery code/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Add a key' }));
+    await user.click(screen.getByRole('button', { name: 'Register the key' }));
+    expect(props.actions.addSecurityKey).toHaveBeenCalled();
+    expect(await screen.findByText(/Now show your recovery code/)).toBeInTheDocument();
+  });
+});

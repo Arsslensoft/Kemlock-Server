@@ -2,8 +2,9 @@ import { useQuery } from '@tanstack/react-query';
 import { createPasskeysApi } from '@/api/passkeys';
 import { createSecondStepsApi } from '@/api/twoStep';
 import { api } from '@/app/services';
-import { passkeysAvailable } from '@/lib/passkey';
+import { PasskeyError, passkeysAvailable } from '@/lib/passkey';
 import { proveWithKey } from '@/lib/webauthn';
+import { KeyProofError } from './errors';
 import type { KeyProof } from './ProofInput';
 import type { useRun } from './useRun';
 
@@ -28,5 +29,11 @@ export function useKeyProof(run: ReturnType<typeof useRun>['run']): KeyProof | u
   });
   const has = (keys.data?.length ?? 0) > 0 || (passkeys.data?.length ?? 0) > 0;
   if (!passkeysAvailable() || !has) return undefined;
-  return () => run(() => proveWithKey({ options: stepsApi.proofKeyOptions }));
+  return () =>
+    run(() =>
+      proveWithKey({ options: stepsApi.proofKeyOptions }).catch((error: unknown) => {
+        // The browser only says "not allowed": a cancelled touch and a key with no PIN look alike.
+        throw error instanceof PasskeyError && error.reason === 'cancelled' ? new KeyProofError() : error;
+      }),
+    );
 }

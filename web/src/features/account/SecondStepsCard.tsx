@@ -3,6 +3,7 @@ import type { SecurityKeyDto, TwoStepSetupDto } from '@/api/twoStep';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { CopyButton } from '@/ui/CopyButton';
+import { Notice } from '@/ui/Notice';
 import { reveal } from '@/ui/reveal';
 import { TextInput } from './controls';
 import { type KeyProof, ProofInput, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
@@ -150,6 +151,14 @@ export function SecondStepsCard({
   // Turning a second step off asks for a fresh proof: a code mailed to the account's address.
   const [removing, setRemoving] = useState<Removal | null>(null);
   const [proof, setProof] = useState<UiProof>('');
+  // The first step was just turned on here: the recovery code is what is left if it is lost.
+  const [justOn, setJustOn] = useState(false);
+  async function turnOn(change: Promise<boolean>): Promise<boolean> {
+    const first = !stepOn;
+    const done = await change;
+    if (done && first) setJustOn(true);
+    return done;
+  }
   function askToRemove(what: Removal) {
     setRemoving(what);
     setProof('');
@@ -182,7 +191,7 @@ export function SecondStepsCard({
         keyOnly={keyOnly}
         keyProof={keyProof}
         onAskProof={askProof}
-        onAdd={actions.addSecurityKey}
+        onAdd={(name, given) => turnOn(given === undefined ? actions.addSecurityKey(name) : actions.addSecurityKey(name, given))}
         onRemove={(slot) => askToRemove({ kind: 'key', slot })}
       />
       <EmailRows
@@ -195,7 +204,9 @@ export function SecondStepsCard({
         keyProof={keyProof}
         onAskProof={askProof}
         onBegin={actions.emailBegin}
-        onConfirm={actions.emailConfirm}
+        onConfirm={(address, code, given) =>
+          turnOn(given === undefined ? actions.emailConfirm(address, code) : actions.emailConfirm(address, code, given))
+        }
         onOff={() => askToRemove({ kind: 'email' })}
       />
       {removing ? (
@@ -224,6 +235,13 @@ export function SecondStepsCard({
             </Button>
           </div>
         </form>
+      ) : null}
+      {justOn && anotherOn ? (
+        <div className="panel-body">
+          <Notice tone="info" live>
+            <p>{t('security.nowRecovery')}</p>
+          </Notice>
+        </div>
       ) : null}
       <RecoveryRows
         has={loading ? undefined : hasRecoveryCode}

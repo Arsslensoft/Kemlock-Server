@@ -156,6 +156,18 @@ merged changes by their commit titles. This file keeps the summary that people r
 - **Single sign-on in a new browser asks for your master password** when your account has one. It only
   offered an approval from another device, a dead end for anyone without one at hand.
 - A sign-in refused because a shared space asks for single sign-on says so, not "Something went wrong".
+- When an admin resets your two-step login, you are told by mail.
+- **The Users page asks before it cuts someone off.** "Reset two-step", "Disable" and "Sign out
+  everywhere" acted on one press. They now name the person, say what happens and ask. They are in one
+  menu on each row, with "Erase", and your own row no longer offers what the server refused.
+  On a phone each person is a card.
+- A change the server refuses on the Users page says why, not "Something went wrong".
+- A wrong or used code on the Account security page says so, and so does asking for a new one too soon, not "Something went wrong".
+- The push relay switch can't be turned on without a relay address. It said "Saved." and did nothing.
+- After you turn on your first second step with a security key or an emailed code, the page says to
+  keep your recovery code, as it did after an authenticator app.
+- A security key with no PIN or fingerprint can't prove it is you, and the page now says so instead of
+  "The passkey was not made". A failed key at sign-in is no longer reported under the recovery code box.
 
 ## [0.5.0] - 2026-12-24
 

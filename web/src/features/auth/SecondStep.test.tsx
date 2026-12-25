@@ -116,4 +116,23 @@ describe('SecondStep', () => {
     await user.click(screen.getByRole('button', { name: 'Open the vault' }));
     expect(screen.getByRole('alert')).toHaveTextContent('That recovery code is wrong');
   });
+
+  it('says a failed security key beside the key, not under the recovery code box', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderWithIntl(
+      <SecondStep
+        methods={['webauthn']}
+        source="password"
+        error={{ id: 'password.keyRejected' }}
+        onCode={vi.fn()}
+        onSendMail={vi.fn(async () => undefined)}
+        onSecurityKey={vi.fn()}
+        onOver={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Use your security key' }));
+    await user.click(screen.getByRole('button', { name: 'Use your recovery code' }));
+    expect(screen.getByRole('textbox')).not.toHaveAccessibleDescription(/security key/);
+    expect(screen.getByText(/That security key wasn't accepted/)).toBeInTheDocument();
+  });
 });
