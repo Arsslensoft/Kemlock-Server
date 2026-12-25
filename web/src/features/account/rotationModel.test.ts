@@ -158,6 +158,8 @@ describe('rotateKeys', () => {
       [B, 4, 2],
     ]);
     expect(progress).toContain('items:2/2');
+    // There are none: "0 of 0" says nothing
+    expect(progress.filter((p) => p.startsWith('sends'))).toEqual([]);
     expect(progress.at(-1)).toBe('done:1/1');
     expect(api.abandon).not.toHaveBeenCalled();
     // The worker started, moved, and committed; it never aborted.

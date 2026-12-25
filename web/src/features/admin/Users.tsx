@@ -1,6 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import type { AdminInvite, AdminSpace, AdminUser, InviteIssued } from '@/api/admin';
+import { readEvery } from '@/app/readEvery';
 import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
@@ -448,6 +449,8 @@ export default function Users() {
   const { guard, dialog } = useReauth(admin);
   const users = useInfiniteQuery({
     queryKey: ['admin', 'users', search],
+    // Someone may be signing up with an invitation made here a moment ago.
+    refetchInterval: readEvery(30_000),
     queryFn: ({ pageParam }) =>
       admin.users({ search: search === '' ? undefined : search, limit: PAGE, offset: pageParam }),
     initialPageParam: 0,
@@ -459,7 +462,11 @@ export default function Users() {
     },
   });
   const spaces = useQuery({ queryKey: ['admin', 'spaces'], queryFn: () => admin.spaces({ limit: 200 }) });
-  const invites = useQuery({ queryKey: ['admin', 'invitations'], queryFn: () => admin.invitations() });
+  const invites = useQuery({
+    queryKey: ['admin', 'invitations'],
+    queryFn: () => admin.invitations(),
+    refetchInterval: readEvery(30_000),
+  });
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['admin'] });
   const act = useMutation({

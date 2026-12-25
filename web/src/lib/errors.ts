@@ -154,7 +154,11 @@ export function describeError(error: unknown): Described {
       case 'storage-limit-exceeded':
         return { id: 'error.storageTooBig' };
       case 'file-too-large':
-        return { id: 'itemForm.error.fileTooLarge' };
+        // In MB, rounded down: a file of the size it names must be one the server takes.
+        return {
+          id: 'itemForm.error.fileTooLarge',
+          values: { mb: Math.floor(Number(error.problem?.['maxSize'] ?? 0) / 104_857.6) / 10 },
+        };
       default:
         return { id: error.status >= 500 ? 'error.server' : 'error.generic' };
     }

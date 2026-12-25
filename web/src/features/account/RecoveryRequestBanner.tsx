@@ -43,7 +43,7 @@ export function RecoveryRequestBanner() {
             <Icon name="alert" />
             <p>
               {t('emergency.request.banner', { name: grant.granteeEmail })}
-              {left !== null ? ` · ${t('emergency.due', { days: left })}` : ''}
+              {left !== null ? ` ${t('emergency.due', { days: left })}.` : ''}
               {error ? ` ${t(error.id, error.values)}` : ''}
             </p>
             <Button

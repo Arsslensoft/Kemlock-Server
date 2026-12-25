@@ -130,8 +130,8 @@ startLive({
   open: () => session.getState().status === 'unlocked',
   subscribe: (listener) => session.subscribe(listener),
   connect: () => api.live(),
+  changed: forgetChainReads,
   sync: () => {
-    forgetChainReads();
     readAccess();
     return queryClient.invalidateQueries({ predicate: ({ queryKey }) => LIVE.test(queryKey.join()) });
   },

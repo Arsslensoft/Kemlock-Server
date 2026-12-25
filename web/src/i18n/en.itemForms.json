@@ -73,7 +73,7 @@
   "itemForm.file.removeNamed": "Remove {name}",
   "itemForm.file.required": "Choose a file.",
 
-  "itemForm.error.fileTooLarge": "That file is larger than this server takes.",
+  "itemForm.error.fileTooLarge": "That file is larger than the {mb, number} MB this server takes.",
 
   "itemForm.passkey.title": "Passkeys come from websites",
   "itemForm.passkey.body": "A passkey is made when a website asks for one, so there is nothing to type here. Sign up or add a passkey on the website, and Klavidor saves it to your vault.",

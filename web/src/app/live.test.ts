@@ -13,6 +13,7 @@ function rig() {
   const listeners = new Set<() => void>();
   let open = true;
   const sync = vi.fn(() => Promise.resolve());
+  const changed = vi.fn();
   const connect = vi.fn(() => {
     const socket = new FakeSocket();
     sockets.push(socket);
@@ -25,13 +26,14 @@ function rig() {
       return () => listeners.delete(listener);
     },
     connect,
+    changed,
     sync,
   });
   const setOpen = (next: boolean) => {
     open = next;
     for (const listener of listeners) listener();
   };
-  return { sockets, sync, connect, setOpen, stop };
+  return { sockets, sync, changed, connect, setOpen, stop };
 }
 
 const settle = () => vi.advanceTimersByTimeAsync(0);
@@ -50,6 +52,17 @@ describe('startLive', () => {
     sockets[0]!.onmessage!();
     await settle();
     expect(sync).toHaveBeenCalledTimes(2);
+  });
+
+  it('says that something changed for a frame, not because a socket opened', async () => {
+    const { sockets, changed } = rig();
+    await settle();
+    sockets[0]!.onopen!();
+    await settle();
+    expect(changed).not.toHaveBeenCalled();
+    // At once, though the sync itself waits a moment.
+    sockets[0]!.onmessage!();
+    expect(changed).toHaveBeenCalledTimes(1);
   });
 
   it('reads changes that come one after the other together', async () => {
