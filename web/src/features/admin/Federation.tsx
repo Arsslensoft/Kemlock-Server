@@ -549,9 +549,14 @@ export function FederationView({
                       {vault.replicas.length === 0
                         ? t('admin.fed.none')
                         : vault.replicas.map((id, index) => (
-                            <span className="tag mute" key={id}>
-                              {index + 1} {nameOf(id)}
-                            </span>
+                            <Fragment key={id}>
+                              <span className="tag mute">
+                                {index + 1} {nameOf(id)}
+                              </span>
+                              {vault.unaccepted?.[id] ? (
+                                <div className="adm-cell-sub">{t(`admin.fed.offer.${vault.unaccepted[id]}`)}</div>
+                              ) : null}
+                            </Fragment>
                           ))}
                       {(vault.withdrawing ?? [])
                         .filter((w) => !w.kept)

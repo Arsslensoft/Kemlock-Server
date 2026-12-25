@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { configQuery, hostOf } from '@/app/services';
-import type { AdminOverview } from '@/api/admin';
+import type { AdminOverview, FederationOverview } from '@/api/admin';
 import { type MessageId, useT } from '@/i18n';
 import { Icon, type IconName } from '@/ui/Icon';
 import { admin } from './client';
@@ -8,7 +8,7 @@ import { count } from './format';
 import { PushRelayPanel } from './PushRelay';
 import '@/styles/admin.css';
 
-export type AttentionKind = 'invited' | 'disabled' | 'overdue' | 'requests' | 'mail';
+export type AttentionKind = 'invited' | 'disabled' | 'overdue' | 'requests' | 'mail' | 'offers' | 'promotions' | 'homes';
 
 export interface Attention {
   kind: AttentionKind;
@@ -21,6 +21,9 @@ const ATTENTION: Record<AttentionKind, MessageId> = {
   overdue: 'admin.attention.overdue',
   requests: 'admin.attention.requests',
   mail: 'admin.attention.mail',
+  offers: 'admin.attention.offers',
+  promotions: 'admin.attention.promotions',
+  homes: 'admin.attention.homes',
 };
 
 /** What needs a look, from the counts of `GET /admin/v1/overview`: nothing here names a person. */
@@ -33,6 +36,24 @@ export function attentionFrom(overview: AdminOverview): Attention[] {
   if (overview.pendingInvites > 0) items.push({ kind: 'invited', count: overview.pendingInvites });
   if (overview.disabledUsers > 0) items.push({ kind: 'disabled', count: overview.disabledUsers });
   if (!overview.mailConfigured) items.push({ kind: 'mail', count: 1 });
+  return items;
+}
+
+/** What waits for this admin on the Federation page. */
+export function federationAttention(overview: FederationOverview): Attention[] {
+  const offers = overview.vaults.filter((vault) => vault.request).length;
+  const held = overview.vaults.flatMap((vault) => vault.heldPromotions ?? []);
+  const homes = overview.vaults.filter(
+    (vault) =>
+      vault.heldPromotions?.some((p) => p.split) ||
+      vault.withdrawing?.some((w) => w.kept === 'home') ||
+      (vault.stoppedBy?.length ?? 0) > 0,
+  ).length;
+  const items: Attention[] = [];
+  if (homes > 0) items.push({ kind: 'homes', count: homes });
+  const promotions = held.filter((p) => !p.split).length;
+  if (promotions > 0) items.push({ kind: 'promotions', count: promotions });
+  if (offers > 0) items.push({ kind: 'offers', count: offers });
   return items;
 }
 
@@ -126,6 +147,7 @@ export default function Overview() {
   const t = useT();
   const { data: config } = useQuery(configQuery);
   const attention = useQuery({ queryKey: ['admin', 'overview'], queryFn: () => admin.overview(), retry: false });
+  const federation = useQuery({ queryKey: ['admin', 'federation'], queryFn: () => admin.federation(), retry: false });
   return (
     <>
       <div>
@@ -164,7 +186,10 @@ export default function Overview() {
             />
           </section>
 
-          <AttentionCard items={attention.data ? attentionFrom(attention.data) : []} unavailable={attention.isError} />
+          <AttentionCard
+            items={attention.data ? [...(federation.data ? federationAttention(federation.data) : []), ...attentionFrom(attention.data)] : []}
+            unavailable={attention.isError}
+          />
         </div>
         <PushRelayPanel />
       </div>

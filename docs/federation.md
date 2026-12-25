@@ -1305,7 +1305,9 @@ the wire format: nothing is sent to the peer for it beyond an ordinary request.
 - **Placement.** `GET /kem/v1/placement` gives each server of a vault `status` (this server is
   always `online`), `lastSeen`, `latencyMs` and, while it is offline, `offlineSince`. The web
   vault's failover banner appears on its own when a vault's home is `offline`, and the storage page
-  shows each status. A `degraded` home is not an outage: no banner. A peer that answers with an identity key other than the pinned one is `key-mismatch`: not an outage, no banner, and the changes waiting for it cannot be dropped.
+  shows each status. Each server also carries `waiting`: its admin has not accepted the vault, or
+  declined it, so it holds no copy (the home knows this from the offers it made; the storage page and
+  the admin's Federation page say so rather than "online"). A `degraded` home is not an outage: no banner. A peer that answers with an identity key other than the pinned one is `key-mismatch`: not an outage, no banner, and the changes waiting for it cannot be dropped.
 - **Admin API.** Each peer of `/admin/v1/federation/peers` carries `health` (the status),
   `latencyMs`, `probeError`, `failingSince` and a `lastSeen` that is the later of its last session
   and its last answered probe. The admin federation screen shows it beside each peer.

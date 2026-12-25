@@ -25,6 +25,7 @@ use time::OffsetDateTime;
 /// A federation view over maps, with a record of what was resolved.
 #[derive(Default)]
 struct FakeView {
+    unaccepted: Mutex<Vec<ServerId>>,
     vaults: HashMap<Owner, VaultServers>,
     /// Vaults added once an account exists, whose id the test learns at sign-in.
     late_vaults: Mutex<HashMap<Owner, VaultServers>>,
@@ -130,6 +131,11 @@ impl FederationView for FakeView {
                 .cloned()
                 .unwrap_or_default())
         })
+    }
+
+    fn not_accepted(&self, _vault: Owner) -> BoxFut<'_, Result<Vec<ServerId>, StoreError>> {
+        let unaccepted = self.unaccepted.lock().expect("lock").clone();
+        Box::pin(async move { Ok(unaccepted) })
     }
 
     fn withheld_from(&self, _vault: Owner) -> BoxFut<'_, Result<Vec<ServerId>, StoreError>> {
@@ -817,6 +823,16 @@ async fn placement_says_which_server_is_down_and_what_waits_for_it() {
     assert_eq!(json["vaults"][0]["servers"][0]["withheld"], true);
     assert_eq!(json["vaults"][0]["servers"][1]["withheld"], false);
     view.withheld.lock().expect("lock").clear();
+
+    // A replica whose admin has not accepted the vault says so.
+    assert_eq!(json["vaults"][0]["servers"][0]["waiting"], false);
+    view.unaccepted.lock().expect("lock").push(home);
+    let json = client
+        .get_authed("/kem/v1/placement", &session.access_token)
+        .await
+        .json();
+    assert_eq!(json["vaults"][0]["servers"][0]["waiting"], true);
+    assert_eq!(json["vaults"][0]["servers"][1]["waiting"], false);
 
     // A slow server is degraded, and says nothing of when it went down.
     view.health.lock().expect("lock").insert(

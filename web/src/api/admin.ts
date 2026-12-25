@@ -591,6 +591,8 @@ export interface FedVault {
   withdrawing?: Array<{ peerId: string; kept: 'home' | 'own-account' | 'other' | null }>;
   /** Servers that stopped copying the vault to this one, which kept it. */
   stoppedBy?: string[];
+  /** At the home: the replicas that hold no copy, and what their admins said of the offer. */
+  unaccepted?: Record<string, 'pending' | 'declined'>;
 }
 
 export interface ConsistencyEntry {

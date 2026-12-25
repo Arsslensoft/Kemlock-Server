@@ -4536,6 +4536,10 @@
             "description": "`online`, `degraded`, `offline` or `unknown` (not probed yet), from this server's probes of\nthe peer. This server itself is always `online`.",
             "type": "string"
           },
+          "waiting": {
+            "description": "The replica's admin has not accepted the vault: it holds no copy. Known at the home.",
+            "type": "boolean"
+          },
           "withheld": {
             "description": "A cancel is in force: this vault's waiting changes are being withheld from this server, and\n`POST .../pending/{id}/resume` offers them again.",
             "type": "boolean"
@@ -4547,7 +4551,8 @@
           "role",
           "status",
           "withheld",
-          "inUse"
+          "inUse",
+          "waiting"
         ],
         "type": "object"
       },

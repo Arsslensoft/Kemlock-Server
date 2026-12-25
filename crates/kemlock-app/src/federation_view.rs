@@ -213,6 +213,12 @@ pub trait FederationView: Send + Sync {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    /// The replicas of `vault` that hold no copy: their admins have not accepted it, or declined
+    /// it. Known at the vault's home only.
+    fn not_accepted(&self, _vault: Owner) -> BoxFut<'_, Result<Vec<ServerId>, StoreError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// The servers `vault`'s changes are being withheld from (a cancel not yet taken back).
     fn withheld_from(&self, _vault: Owner) -> BoxFut<'_, Result<Vec<ServerId>, StoreError>> {
         Box::pin(async { Ok(Vec::new()) })

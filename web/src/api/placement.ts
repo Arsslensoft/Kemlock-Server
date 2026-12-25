@@ -33,6 +33,8 @@ export interface PlacementServer {
   withheld?: boolean;
   /** The apps of this vault are on it right now. */
   inUse: boolean;
+  /** The server's admin has not accepted the vault, so it holds no copy (absent from older servers). */
+  waiting?: boolean;
 }
 
 export interface PendingChange {

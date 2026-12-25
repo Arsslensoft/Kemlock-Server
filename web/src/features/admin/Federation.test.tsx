@@ -326,6 +326,15 @@ describe('FederationView', () => {
     expect(screen.queryByText(/has been offline/)).toBeNull();
   });
 
+  it('says a replica that has not accepted a vault does not hold it', () => {
+    view({
+      ...OVERVIEW,
+      vaults: [{ ...OVERVIEW.vaults[0]!, federated: true, replicas: [peer().serverId], unaccepted: { [peer().serverId]: 'pending' } }],
+      peers: [peer()],
+    });
+    expect(screen.getByText('Not accepted there yet')).toBeInTheDocument();
+  });
+
   it('says who runs a peer, and that one with no name has none', () => {
     view({ ...OVERVIEW, peers: [peer({ operator: 'other', operatorName: 'Example Co' })] });
     expect(screen.getByText('Run by Example Co, another organization')).toBeInTheDocument();

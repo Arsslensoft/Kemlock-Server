@@ -31,6 +31,8 @@ pub struct PlacementServer {
     pub health: PeerHealthView,
     /// A cancel is in force: this vault's waiting changes are being withheld from this server.
     pub withheld: bool,
+    /// Named as a replica, but its admin has not accepted the vault: it holds no copy.
+    pub waiting: bool,
 }
 
 /// One vault and the servers that hold it.
@@ -130,6 +132,7 @@ impl<D: DeviceRepo, Q: SpaceRepo> ReadPlacement<D, Q> {
                 continue;
             };
             let withheld = view.withheld_from(owner).await?;
+            let unaccepted = view.not_accepted(owner).await?;
             let mut servers = Vec::new();
             for s in &held.servers {
                 let in_use = same_address(&s.address, own_address);
@@ -149,6 +152,7 @@ impl<D: DeviceRepo, Q: SpaceRepo> ReadPlacement<D, Q> {
                     in_use,
                     health,
                     withheld: withheld.contains(&s.server),
+                    waiting: unaccepted.contains(&s.server),
                 });
             }
             // Changes waiting for a server that is down come first: they are the ones a person

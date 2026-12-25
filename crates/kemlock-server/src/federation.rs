@@ -34,6 +34,7 @@ use kemlock_domain::{DeviceId, ItemId, Owner, ServerId, UserId};
 use kemlock_federation::blobs::{BlobFetcher, BlobFiles, StoreFiles};
 use kemlock_federation::home::Policy;
 use kemlock_federation::job::PeerBlobFetcher;
+use kemlock_federation::message::OfferState;
 use kemlock_federation::net::Http;
 use kemlock_federation::outbox::Withholding;
 use kemlock_federation::ports::{PeerRepo, PeerState, ReplicaStore, VaultRepo};
@@ -397,11 +398,25 @@ where
 trait RunnerOps: Send + Sync {
     fn health(&self, peer: ServerId) -> PeerHealthView;
     fn reconcile_soon(&self, peer: ServerId, vault: Owner);
+    fn not_accepted(&self, vault: Owner) -> Vec<ServerId>;
 }
 
 impl<C: Connector + 'static> RunnerOps for PeerRunner<SqlStore, C> {
     fn reconcile_soon(&self, peer: ServerId, vault: Owner) {
         PeerRunner::reconcile_soon(self, peer, vault);
+    }
+
+    fn not_accepted(&self, vault: Owner) -> Vec<ServerId> {
+        self.status()
+            .into_iter()
+            .filter(|(_, status)| {
+                status.vaults.iter().any(|seen| {
+                    seen.vault == vault
+                        && matches!(seen.offer, Some(OfferState::Pending | OfferState::Declined))
+                })
+            })
+            .map(|(peer, _)| peer)
+            .collect()
     }
 
     fn health(&self, peer: ServerId) -> PeerHealthView {
@@ -485,6 +500,10 @@ impl FederationView for View {
                 promotion: settings.promotion,
             }))
         })
+    }
+
+    fn not_accepted(&self, vault: Owner) -> BoxFut<'_, Result<Vec<ServerId>, StoreError>> {
+        Box::pin(async move { Ok(self.runner.not_accepted(vault)) })
     }
 
     fn siblings(&self, owner: Owner) -> BoxFut<'_, Result<Vec<SiblingSet>, StoreError>> {

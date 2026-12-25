@@ -368,6 +368,7 @@
   "failover.status.inUse": "In use",
   "failover.status.online": "Online",
   "failover.status.unknown": "Status unknown",
+  "failover.status.waiting": "Not accepted there yet",
   "failover.waiting": "Changes waiting for another server",
   "failover.withheldFor": "Changes held back from {name}",
   "failover.withheldBody": "You chose not to send {name}'s copy the changes that were waiting. They are still on this server and on your other servers.",

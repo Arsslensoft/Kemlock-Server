@@ -84,6 +84,13 @@ the phone and the browser extension at the same time.
 - **`KEMLOCK_OPERATOR_NAME` names you to paired servers.** It was ignored there, so every server said
   "Run by you" and the warnings about another organization never appeared. A server with no name now
   shows as not named.
+- **A server that has not accepted a vault is no longer shown as holding it.** It says "Not accepted
+  there yet" or "Declined there" on the Federation page and on "Where your vault is stored", not
+  "Replica" and "Online".
+- **The Overview names what waits on the Federation page**: vaults to accept, requests to become a
+  vault's home, and vaults with two homes. It said "Nothing needs a look".
+- The Federation page no longer says Send links never leave this server: the Send links of a personal
+  vault go where the vault is copied.
 - **"Passwords hidden" hides them in the web vault too.** Someone given a collection of a space with that
   permission saw and copied its passwords there with one click; the extension and the phone app always
   hid them. The web vault now shows and copies neither the password nor a hidden custom field, keeps both

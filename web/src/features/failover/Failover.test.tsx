@@ -42,6 +42,20 @@ describe('StorageView', () => {
     expect(within(space).getAllByRole('listitem')[1]).toHaveTextContent('Online');
   });
 
+  it('does not call a replica that has not accepted the vault online', async () => {
+    const placement = {
+      ...PLACEMENT,
+      vaults: PLACEMENT.vaults.map((vault) => ({
+        ...vault,
+        servers: vault.servers.map((server, i) => (i === 1 ? { ...server, inUse: false, waiting: true } : server)),
+      })),
+    };
+    await renderInRouter(<StorageView placement={placement} onCancelPending={vi.fn()} />);
+    const items = within(screen.getByRole('list', { name: 'Servers of Your vault' })).getAllByRole('listitem');
+    expect(items[1]).toHaveTextContent('Not accepted there yet');
+    expect(items[1]).not.toHaveTextContent('Online');
+  });
+
   it('shows the changes waiting for the home server and stops sending them', async () => {
     const onCancelPending = vi.fn();
     await renderInRouter(<StorageView placement={PLACEMENT} onCancelPending={onCancelPending} />);

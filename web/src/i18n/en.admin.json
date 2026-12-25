@@ -309,6 +309,9 @@
   "admin.settings.key.rate_register_per_hour": "Sign-ups an hour, per address",
 
   "admin.attention.none": "Nothing needs a look.",
+  "admin.attention.offers": "{count, plural, one {# vault waits} other {# vaults wait}} to be accepted, on the Federation page",
+  "admin.attention.promotions": "{count, plural, one {# request to be a vault's home waits} other {# requests to be a vault's home wait}}, on the Federation page",
+  "admin.attention.homes": "{count, plural, one {# vault has} other {# vaults have}} two servers that call themselves its home, on the Federation page",
   "admin.attention.unavailable": "The admin API didn't answer, so this list isn't available.",
   "admin.attention.invited": "{count, plural, one {# invitation is} other {# invitations are}} still waiting",
   "admin.attention.disabled": "{count, plural, one {# account is} other {# accounts are}} disabled",
@@ -577,7 +580,9 @@
   "admin.fed.consistency.match": "{peer}: {vaults} match",
   "admin.fed.consistency.differ": "{peer}: {vaults} differ",
   "admin.fed.never": "Never leaves this server",
-  "admin.fed.neverBody": "Send links, admin settings, this server's own keys and local vaults. The event log, with its sign-ins and IP addresses, goes to a peer only when you send it and that peer pulls it.",
+  "admin.fed.neverBody": "Admin settings, this server's own keys, and local vaults with their Send links. A personal vault copied to another server takes its Send links with it. The event log, with its sign-ins and IP addresses, goes to a peer only when you send it and that peer pulls it.",
+  "admin.fed.offer.pending": "Not accepted there yet",
+  "admin.fed.offer.declined": "Declined there",
   "admin.fed.neverNote": "Each server keeps its own sign-in records; apps sign in to a replica with their device key.",
 
   "admin.pair.title": "Pair a server",

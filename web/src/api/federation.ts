@@ -421,6 +421,12 @@ function vaultOf(vault: WireVault): FedVault {
  */
 function vaultsOf(wire: WireOverview): FedVault[] {
   const vaults = wire.vaults.map(vaultOf);
+  for (const vault of vaults) {
+    for (const peer of wire.peers) {
+      const offer = peer.status?.vaults.find((seen) => seen.vault === vault.id)?.offer;
+      if (offer === 'pending' || offer === 'declined') vault.unaccepted = { ...vault.unaccepted, [peer.id]: offer };
+    }
+  }
   const homeName = (id: string) => {
     const known = wire.peers.find((peer) => peer.id === id);
     return known ? known.name || hostName(known.addresses[0]) || shortId(id) : shortId(id);

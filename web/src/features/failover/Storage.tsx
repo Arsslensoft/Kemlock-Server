@@ -12,6 +12,7 @@ import { timeAgo } from '@/features/vault/kinds';
 import { placementApi, placementQuery } from './queries';
 
 function statusOf(server: PlacementServer): { label: MessageId; tone: 'on' | 'off' | 'idle' } {
+  if (server.waiting) return { label: 'failover.status.waiting', tone: 'idle' };
   if (server.status === 'offline') return { label: 'failover.status.offline', tone: 'off' };
   if (server.status === 'unknown') return { label: 'failover.status.unknown', tone: 'idle' };
   if (server.status === 'degraded') return { label: 'failover.status.degraded', tone: 'off' };
