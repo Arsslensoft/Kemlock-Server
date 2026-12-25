@@ -10,6 +10,16 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+### Fixed
+
+- **A right password is no longer refused after a busy minute.** When the server answered "too many
+  requests" just after the vault's password, the page lost the account's address and then called the
+  right password wrong until it was reloaded.
+- **The Devices page says what a signed-out app keeps.** A phone or a browser extension keeps the
+  items it already has, behind its own lock, so a lost one means changing the important passwords
+  too. An app connected from that page now shows up in it without a reload.
+- **An open web vault reads the next change within 20 seconds**, even if an earlier read never ended.
+
 ## [0.5.1] - 2026-12-25
 
 A fix release: update from 0.5.0 in place. The server updates its database by itself as it starts, which
