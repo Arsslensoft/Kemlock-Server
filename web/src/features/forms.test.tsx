@@ -130,7 +130,7 @@ describe('SetupServerForm', () => {
     const user = userEvent.setup({ delay: null });
     await user.click(screen.getByRole('switch', { name: /Encrypted backups/ }));
     await user.click(screen.getByRole('button', { name: 'Save and finish' }));
-    expect(await screen.findByText(/age recipient/i, { selector: '.error' })).toBeInTheDocument();
+    expect(await screen.findByText(/isn't an age key backups can use/, { selector: '.error' })).toBeInTheDocument();
     expect(onSubmit).not.toHaveBeenCalled();
   });
 });
