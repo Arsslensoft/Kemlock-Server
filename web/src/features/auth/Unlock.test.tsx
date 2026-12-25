@@ -153,6 +153,26 @@ describe('Unlock', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent("That isn't your master password.");
   });
 
+  it('still opens the same account after the server refused the read that follows the password', async () => {
+    const { secretKeyVersion: _none, ...plain } = await mocks.api.preloginInfo();
+    mocks.api.preloginInfo.mockResolvedValue(plain);
+    const keys = await mocks.api.accountKeys();
+    mocks.api.accountKeys
+      .mockRejectedValueOnce(new ApiError(429, { type: 'urn:kemlock:problem:rate-limited', title: 'slow down', status: 429 }))
+      .mockResolvedValue({ ...keys, wrappedRootKey: encodeB64(new TextEncoder().encode('wrapped:user-1')) });
+    const user = userEvent.setup({ delay: null });
+    renderWithIntl(<Unlock />);
+    await user.type(await screen.findByLabelText('Master password', { selector: 'input' }), 'correct horse battery');
+    await user.click(screen.getByRole('button', { name: 'Open the vault' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(session.getState().status).toBe('signed-out');
+    expect(screen.getByText(/signed in as ada@example\.co/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Open the vault' }));
+    await vi.waitFor(() => expect(mocks.afterSignIn).toHaveBeenCalledOnce());
+    expect(mocks.api.opaqueStart).toHaveBeenLastCalledWith(expect.objectContaining({ email: 'ada@example.co' }));
+  });
+
   async function toTheCode() {
     const { secretKeyVersion: _none, ...plain } = await mocks.api.preloginInfo();
     mocks.api.preloginInfo.mockResolvedValue(plain);
