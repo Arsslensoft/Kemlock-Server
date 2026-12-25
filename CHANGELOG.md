@@ -10,6 +10,11 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+### Fixed
+
+- **Single sign-on works from the Firefox extension.** Firefox never opened the provider's page, and the
+  extension said the sign-in was cancelled. Nothing to set or update in the extension.
+
 ## [0.5.0] - 2026-12-24
 
 **Kemlock Server is now Klavidor Server.** This is the first release under the new name. Your

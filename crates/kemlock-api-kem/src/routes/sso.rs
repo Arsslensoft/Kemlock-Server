@@ -1,5 +1,5 @@
-//! Single sign-on: `POST /kem/v1/auth/sso/start`, `GET /kem/v1/auth/sso/callback`,
-//! `POST /kem/v1/auth/sso/finish` and `POST /kem/v1/auth/sso/backchannel-logout`.
+//! Single sign-on: `POST /kem/v1/auth/sso/start`, `GET /kem/v1/auth/sso/open`,
+//! `GET /kem/v1/auth/sso/callback`, `POST /kem/v1/auth/sso/finish` and `POST /kem/v1/auth/sso/backchannel-logout`.
 //!
 //! The flow is the Klavidor app's plan (decision 9 of `add-kemlock-server-sync`): the phone sends
 //! a PKCE challenge, a state of its own and a DPoP proof to `start` and opens the provider's
@@ -31,7 +31,7 @@ use kemlock_app::ports::{TokenSigner, TwoFactorMethod};
 use kemlock_app::sso::config::APP_REDIRECT;
 use kemlock_app::sso::{
     CallbackInput, FinishInput, GroupSync, OidcProvider, SsoCallback, SsoConfig, SsoError,
-    SsoFinish, SsoLogout, SsoRepos, SsoStart, StartInput,
+    SsoFinish, SsoLogout, SsoOpen, SsoRepos, SsoStart, StartInput,
 };
 use kemlock_app::{Sessions, SignedIn, TokenPair};
 use kemlock_domain::DeviceKind;
@@ -91,7 +91,8 @@ pub(crate) struct StartRequest {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StartResponse {
-    /// Open this in the system browser.
+    /// Open this in the system browser: the provider's address, or for Firefox's extension the
+    /// server's own `/kem/v1/auth/sso/open`, which redirects there.
     pub authorization_url: String,
     /// What the provider is called, for the sign-in sheet.
     pub provider_name: String,
@@ -264,6 +265,42 @@ where
     }))
 }
 
+/// `GET /kem/v1/auth/sso/open`: sends the browser on to the provider's address that `start` sealed
+/// into `to`. It isn't counted with the sign-in attempts: it checks nothing a person could guess,
+/// and Firefox asks for it twice in one sign-in.
+async fn handle_open<S, P, K>(
+    State(api): State<Api<S, P, K>>,
+    query: Result<Query<HashMap<String, String>>, QueryRejection>,
+) -> Result<Response, Problem>
+where
+    S: Store,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+{
+    let Query(query) = query.map_err(|_| Problem::bad_request("the query string isn't valid"))?;
+    let address = SsoOpen {
+        seal: api.crypto.clone(),
+        env: api.crypto.clone(),
+    }
+    .execute(query.get("to").map(String::as_str).unwrap_or_default())?;
+    send_on(&address)
+}
+
+/// Sends the browser to `address`. It holds a code or a state: kept out of caches and referrers.
+fn send_on(address: &str) -> Result<Response, Problem> {
+    let location = HeaderValue::from_str(address)
+        .map_err(|_| Problem::bad_request("the redirect isn't valid"))?;
+    let mut response = StatusCode::SEE_OTHER.into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::LOCATION, location);
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        HeaderName::from_static("referrer-policy"),
+        HeaderValue::from_static("no-referrer"),
+    );
+    Ok(response)
+}
+
 /// `GET /kem/v1/auth/sso/callback`: where the provider sends the browser. Redirects on to the
 /// app with a one-time code (or the provider's error); it signs nobody in.
 async fn handle_callback<S, P, K>(
@@ -288,18 +325,7 @@ where
         code: query.get("code").cloned(),
         error: query.get("error").cloned(),
     })?;
-    let location = HeaderValue::from_str(&redirect)
-        .map_err(|_| Problem::bad_request("the redirect isn't valid"))?;
-    let mut response = StatusCode::SEE_OTHER.into_response();
-    let headers = response.headers_mut();
-    headers.insert(header::LOCATION, location);
-    // The code is in the URL: keep it out of caches and referrers.
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(
-        HeaderName::from_static("referrer-policy"),
-        HeaderValue::from_static("no-referrer"),
-    );
-    Ok(response)
+    send_on(&redirect)
 }
 
 /// `POST /kem/v1/auth/sso/finish`: exchanges the one-time code, with the PKCE verifier and the
@@ -453,7 +479,7 @@ where
     response
 }
 
-/// The four SSO routes. Merge the result into the main router:
+/// The five SSO routes. Merge the result into the main router:
 ///
 /// ```ignore
 /// router(api.clone()).merge(sso_router(api, SsoRuntime::new(repos, provider, groups)))
@@ -472,6 +498,7 @@ where
             "/kem/v1/auth/sso/start",
             post(handle_start::<S, P, K, R, O, G>),
         )
+        .route("/kem/v1/auth/sso/open", get(handle_open::<S, P, K>))
         .route("/kem/v1/auth/sso/callback", get(handle_callback::<S, P, K>))
         .route(
             "/kem/v1/auth/sso/finish",
@@ -504,6 +531,17 @@ where
 )]
 #[allow(dead_code)]
 fn doc_sso_start() {}
+
+#[utoipa::path(
+    get, path = "/kem/v1/auth/sso/open", tag = "sso",
+    params(("to" = String, Query, description = "The provider's address, sealed by `start`")),
+    responses(
+        (status = 303, description = "Redirects to the provider"),
+        (status = 400, description = "The address has expired or isn't valid", body = ProblemDoc, content_type = "application/problem+json"),
+    )
+)]
+#[allow(dead_code)]
+fn doc_sso_open() {}
 
 #[utoipa::path(
     get, path = "/kem/v1/auth/sso/callback", tag = "sso",
@@ -549,6 +587,7 @@ fn doc_sso_backchannel_logout() {}
 #[openapi(
     paths(
         doc_sso_start,
+        doc_sso_open,
         doc_sso_callback,
         doc_sso_finish,
         doc_sso_backchannel_logout

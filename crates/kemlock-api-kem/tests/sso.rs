@@ -568,18 +568,19 @@ async fn the_merged_router_still_serves_the_rest_of_the_api() {
 }
 
 #[test]
-fn the_sso_openapi_document_names_the_four_routes() {
+fn the_sso_openapi_document_names_the_five_routes() {
     let doc = serde_json::to_value(SsoApiDoc::openapi()).expect("serialises");
     let paths = doc["paths"].as_object().expect("paths");
     for (path, method) in [
         ("/kem/v1/auth/sso/start", "post"),
+        ("/kem/v1/auth/sso/open", "get"),
         ("/kem/v1/auth/sso/callback", "get"),
         ("/kem/v1/auth/sso/finish", "post"),
         ("/kem/v1/auth/sso/backchannel-logout", "post"),
     ] {
         assert!(paths[path][method].is_object(), "{method} {path}");
     }
-    assert_eq!(paths.len(), 4);
+    assert_eq!(paths.len(), 5);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -628,6 +629,62 @@ async fn a_browser_extension_on_the_list_signs_in_through_its_own_address() {
         .await;
     assert_eq!(finished.status, StatusCode::OK, "{:?}", finished.json());
     assert_eq!(finished.json()["status"], "signed_in");
+}
+
+/// Firefox refuses to open an address whose `redirect_uri` isn't the extension's own, so it is
+/// given the server's, which redirects to the provider's.
+#[tokio::test]
+async fn firefox_is_sent_to_the_provider_through_the_server() {
+    const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
+    let sso = sso_on(App::with_extension_ids(&[HASH]));
+    let client = sso.device();
+    let mut body = browser_start_body(&sso, "kemlock-browser");
+    let redirect = format!("https://{HASH}.extensions.allizom.org/");
+    body["redirect"] = json!(redirect);
+    let started = client.post("/kem/v1/auth/sso/start", body).await;
+    assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
+    let started = started.json();
+    let url = started["authorizationUrl"].as_str().expect("a URL");
+    let to = url
+        .strip_prefix("https://kemlock.test")
+        .expect("the server's own address");
+    assert!(to.starts_with("/kem/v1/auth/sso/open?to="), "{to}");
+    assert!(!to.contains("redirect_uri"), "{to}");
+
+    let visit = || Req {
+        no_proof: true,
+        ..Req::default()
+    };
+    // Once out of sight and once in the window
+    for _ in 0..2 {
+        let opened = client.send("GET", to, visit()).await;
+        assert_eq!(opened.status, StatusCode::SEE_OTHER);
+        let location = opened.header("location").expect("a Location header");
+        assert!(
+            location.starts_with("https://idp.test/authorize?"),
+            "{location}"
+        );
+        assert_eq!(opened.header("cache-control"), Some("no-store"));
+        assert_eq!(opened.header("referrer-policy"), Some("no-referrer"));
+    }
+    // It leads only where the server sealed it to
+    for bad in [
+        "/kem/v1/auth/sso/open".to_owned(),
+        "/kem/v1/auth/sso/open?to=https://evil.example/".to_owned(),
+        format!("{}A", &to[..to.len() - 2]),
+    ] {
+        let refused = client.send("GET", &bad, visit()).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{bad}");
+        assert_eq!(refused.problem(), "sso-state-invalid");
+        assert!(refused.header("location").is_none());
+    }
+
+    let redirected = sso.browser(&client, "provider-code-1").await;
+    let location = redirected.header("location").expect("a Location header");
+    assert!(
+        location.starts_with(&format!("{redirect}?code=")),
+        "{location}"
+    );
 }
 
 #[tokio::test]

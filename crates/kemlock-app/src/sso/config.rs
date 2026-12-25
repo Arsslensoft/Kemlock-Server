@@ -20,6 +20,10 @@ const FIREFOX_REDIRECT_HOST: &str = ".extensions.allizom.org";
 /// The path of the server's callback, which the provider redirects the browser to.
 pub const CALLBACK_PATH: &str = "/kem/v1/auth/sso/callback";
 
+/// The path that sends a browser on to the provider, for a browser that can't be given the
+/// provider's address itself ([`SsoConfig::opens_here_first`]).
+pub const OPEN_PATH: &str = "/kem/v1/auth/sso/open";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SsoConfig {
     /// `KEMLOCK_DOMAIN`: the address clients use, without a trailing slash.
@@ -56,6 +60,23 @@ impl SsoConfig {
     /// The address the provider sends the browser back to.
     pub fn callback_url(&self) -> String {
         format!("{}{CALLBACK_PATH}", self.domain)
+    }
+
+    /// The server's own address that sends the browser on to the provider, `to` being that address
+    /// sealed.
+    pub fn open_url(&self, to: &str) -> String {
+        format!("{}{OPEN_PATH}?to={to}", self.domain)
+    }
+
+    /// Whether the browser must be sent to the provider through the server. Firefox's
+    /// `identity.launchWebAuthFlow` reads the `redirect_uri` of the address it is given and refuses
+    /// one that isn't the extension's own. The provider's address names the server's callback
+    /// there, so Firefox would never open it. A redirect on the way isn't looked at.
+    pub fn opens_here_first(&self, redirect: &str) -> bool {
+        redirect
+            .strip_prefix("https://")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(host, _)| host.ends_with(FIREFOX_REDIRECT_HOST))
     }
 
     /// Whether the server may end the browser's trip at `redirect`: the Klavidor apps' own
@@ -212,6 +233,19 @@ mod tests {
             "https://vault.example.org/sso-done",
             DeviceKind::KemlockBrowser
         ));
+    }
+
+    #[test]
+    fn only_firefox_is_sent_to_the_provider_through_the_server() {
+        let c = with_extensions();
+        for path in ["/", "/sso"] {
+            assert!(c.opens_here_first(&format!(
+                "https://{FIREFOX_HASH}.extensions.allizom.org{path}"
+            )));
+            assert!(!c.opens_here_first(&format!("https://{CHROME_ID}.chromiumapp.org{path}")));
+        }
+        assert!(!c.opens_here_first("kemlock://sso"));
+        assert!(!c.opens_here_first("https://vault.example.org/sso-done"));
     }
 
     #[test]
