@@ -2884,6 +2884,115 @@ fn a_record_of_its_own_vouches_for_the_chain_in_another_browser_of_the_account()
 }
 
 #[wasm_bindgen_test]
+fn the_rules_of_a_space_are_set_by_its_owners_and_admins_only() {
+    let (space, general, theo) = ([0xC1u8; 16], [0xC2u8; 16], [0xC3u8; 16]);
+    let (mut owner, _, _) = open_signed_account([0xC4; 16]);
+    let (mut member, bundle, signature) = open_signed_account(theo);
+    let created = owner
+        .create_chained_space(&space, &general, "Example Co", "General", AT)
+        .expect("create");
+    let mut chain = Vec::new();
+    append(&mut chain, &serde_json::to_value(created).expect("json"));
+    let off = verdict_json(&mut owner, &space, &chain)["policies"].clone();
+    assert_eq!(off["requireSso"], false);
+    assert_eq!(off["masterPassword"]["minLength"], 0);
+    assert_eq!(
+        off["sessionTimeout"],
+        json!({"action": "none", "minutes": 0})
+    );
+
+    let theo_text = uuid_text(&theo);
+    make(
+        &mut owner,
+        &space,
+        &mut chain,
+        json!({"action": "invite", "member": theo_text, "role": "member", "custom": [], "grants": []}),
+    );
+    make(
+        &mut owner,
+        &space,
+        &mut chain,
+        json!({"action": "confirm", "member": theo_text,
+               "bundle": b64::encode(&bundle.to_bytes()),
+               "bundleSignature": b64::encode(&signature),
+               "fingerprint": b64::encode(&bundle.fingerprint())}),
+    );
+
+    let set = |policies: Value| json!({"action": "policies", "policies": policies});
+    let first = make(
+        &mut owner,
+        &space,
+        &mut chain,
+        set(json!({"requireSso": true, "noPasskeyUse": true,
+                   "sessionTimeout": {"action": "log-out", "minutes": 5}})),
+    );
+    assert_eq!(first["records"].as_array().expect("records").len(), 1);
+    assert!(first["seals"].as_array().expect("seals").is_empty());
+    let view = verdict_json(&mut owner, &space, &chain)["policies"].clone();
+    assert_eq!(view["requireSso"], true);
+    assert_eq!(view["noPasskeyUse"], true);
+    assert_eq!(
+        view["sessionTimeout"],
+        json!({"action": "log-out", "minutes": 5})
+    );
+    assert_eq!(view["twoStep"], false);
+
+    // A rule left out stays as it is.
+    let mut mp = off["masterPassword"].clone();
+    mp["minLength"] = json!(16);
+    make(
+        &mut owner,
+        &space,
+        &mut chain,
+        set(json!({"twoStep": true, "masterPassword": mp})),
+    );
+    let view = verdict_json(&mut owner, &space, &chain)["policies"].clone();
+    assert_eq!(view["requireSso"], true);
+    assert_eq!(view["twoStep"], true);
+    assert_eq!(view["masterPassword"]["minLength"], 16);
+    assert_eq!(view["accountRecovery"], false);
+
+    // The set has to differ from the current one, and keep to the record's ranges.
+    for same_or_wrong in [
+        json!({}),
+        json!({"twoStep": true}),
+        json!({"sessionTimeout": {"action": "none", "minutes": 5}}),
+        json!({"sessionTimeout": {"action": "lock", "minutes": 525601}}),
+    ] {
+        let out = built(&owner, &space, set(same_or_wrong.clone()));
+        assert_eq!(out["ok"], false, "{same_or_wrong}");
+    }
+    // Account recovery is not the page's to set, and there are no other rules.
+    for unknown in ["accountRecovery", "somethingElse"] {
+        assert!(serde_json::from_value::<Change>(set(json!({unknown: true}))).is_err());
+    }
+
+    // A plain member may not set the rules; an Admin may.
+    verdict_json(&mut member, &space, &chain);
+    member.accept_first_contact(&space).expect("first contact");
+    let refused = built(&member, &space, set(json!({"disableSend": true})));
+    assert_eq!(refused["ok"], false);
+    assert_eq!(refused["reason"], "not allowed");
+    make(
+        &mut owner,
+        &space,
+        &mut chain,
+        json!({"action": "role", "member": theo_text, "role": "admin", "custom": []}),
+    );
+    verdict_json(&mut member, &space, &chain);
+    make(
+        &mut member,
+        &space,
+        &mut chain,
+        set(json!({"disableSend": true})),
+    );
+    assert_eq!(
+        verdict_json(&mut owner, &space, &chain)["policies"]["disableSend"],
+        true
+    );
+}
+
+#[wasm_bindgen_test]
 fn every_kind_a_manager_needs_is_built_and_verifies_with_the_shared_verifier() {
     let (space, general, finance, ops) = ([0xA1u8; 16], [0xA2u8; 16], [0xA3u8; 16], [0xA4u8; 16]);
     let (me, theo) = ([0xA5u8; 16], [0xA6u8; 16]);
