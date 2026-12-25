@@ -1403,28 +1403,37 @@ describe("a space whose home moved", () => {
   it('has its Owner sign one move, which must have made this server the home', () => {
     expect(spaceMove({ epoch: 1 }, held(), true)).toEqual({
       kind: 'sign',
-      moves: [{ promotion: 'p2', servers: [keyed('here')] }],
+      address: 'https://here.example',
+      moves: [{ epoch: 2, promotion: 'p2', servers: [keyed('here')] }],
     });
   });
 
-  it('signs each move it missed, oldest first', () => {
-    expect(spaceMove({ epoch: 1 }, held({ epoch: 3, promotion: 'p3', earlierPromotions: ['p2'] }), true)).toEqual({
+  /** A move to a home that has since been unpaired: the server gave its key with the record. */
+  const through = { promotion: 'p2', serverId: 'gone', identityKey: 'key-gone' };
+
+  it('signs each move it missed, oldest first, each under the key of the home it made', () => {
+    const twice = held({ epoch: 3, promotion: 'p3', earlierPromotions: [through] });
+    expect(spaceMove({ epoch: 1 }, twice, true)).toMatchObject({
       kind: 'sign',
       moves: [
-        { promotion: 'p2', servers: [keyed('here'), keyed('there')] },
-        { promotion: 'p3', servers: [keyed('here')] },
+        { epoch: 2, promotion: 'p2', servers: [keyed('gone')] },
+        { epoch: 3, promotion: 'p3', servers: [keyed('here')] },
       ],
     });
     // Only the records the chain hasn't named.
-    expect(spaceMove({ epoch: 2 }, held({ epoch: 3, promotion: 'p3', earlierPromotions: ['p2'] }), true)).toEqual({
-      kind: 'sign',
-      moves: [{ promotion: 'p3', servers: [keyed('here')] }],
+    expect(spaceMove({ epoch: 2 }, twice, true)).toMatchObject({
+      moves: [{ epoch: 3, promotion: 'p3', servers: [keyed('here')] }],
     });
   });
 
   it('signs nothing without a record for every move', () => {
     expect(spaceMove({ epoch: 1 }, held({ epoch: 3 }), true)).toEqual({ kind: 'unproven' });
     expect(spaceMove({ epoch: 1 }, held({ promotion: null }), true)).toEqual({ kind: 'unproven' });
+    // A record whose home's key the server no longer holds proves nothing.
+    const keyless = { promotion: 'p2', serverId: 'gone' };
+    expect(spaceMove({ epoch: 1 }, held({ epoch: 3, promotion: 'p3', earlierPromotions: [keyless] }), true)).toEqual({
+      kind: 'unproven',
+    });
   });
 
   it('leaves it to an Owner, at the home', () => {
@@ -1432,12 +1441,13 @@ describe("a space whose home moved", () => {
     expect(spaceMove({ epoch: 1 }, held({ serverId: 'there' }), true)).toEqual({
       kind: 'owner',
       address: 'https://here.example',
+      you: true,
     });
   });
 
   const moved = (loaded: ReturnType<typeof chainedDeps>['loaded']) => ({
     ...loaded,
-    moved: spaceMove({ epoch: 1 }, held({ epoch: 3, promotion: 'p3', earlierPromotions: ['p2'] }), true)!,
+    moved: spaceMove({ epoch: 1 }, held({ epoch: 3, promotion: 'p3', earlierPromotions: [through] }), true)!,
   });
 
   it('is told of the move when it is opened', async () => {
@@ -1468,20 +1478,75 @@ describe("a space whose home moved", () => {
     expect(api.appendChain).not.toHaveBeenCalled();
   });
 
+  /** The fake worker's chain moves to the next epoch with each fence the server takes. */
+  function movingChain() {
+    const run = chainedDeps();
+    const fenced = () => {
+      const chain = run.crypto.chain as ChainView;
+      run.crypto.chain = { ...chain, epoch: chain.epoch + 1 };
+    };
+    run.api.appendChain.mockImplementation(async () => {
+      fenced();
+      return { link: 'bGluaw', seq: 0 };
+    });
+    // More than the head the worker holds, so each read verifies the chain again.
+    const record = { entry: 'ZQ', signature: 'cw' };
+    run.api.chain.mockResolvedValue([record, record]);
+    return { ...run, fenced };
+  }
+  const p2 = { action: 'fence', promotion: 'p2', servers: [keyed('gone')] };
+  const p3 = { action: 'fence', promotion: 'p3', servers: [keyed('here')] };
+  const conflict = () =>
+    new ApiError(409, { type: 'urn:kemlock:problem:space-chain-conflict', title: 'The chain moved', status: 409 });
+
   it('confirms each move with a fence of its own, one request each, in order', async () => {
-    const { spaceDeps, loaded, api, crypto } = chainedDeps();
+    const { spaceDeps, loaded, api, crypto } = movingChain();
     await confirmMove(spaceDeps, moved(loaded));
-    expect(crypto.changes).toEqual([
-      { action: 'fence', promotion: 'p2', servers: [keyed('here'), keyed('there')] },
-      { action: 'fence', promotion: 'p3', servers: [keyed('here')] },
-    ]);
+    expect(crypto.changes).toEqual([p2, p3]);
     expect(api.appendChain).toHaveBeenCalledTimes(2);
+  });
+
+  it('passes over a move another Owner confirmed while this one was being sent', async () => {
+    const { spaceDeps, loaded, api, crypto, fenced } = movingChain();
+    api.appendChain.mockImplementationOnce(async () => {
+      fenced();
+      throw conflict();
+    });
+    await confirmMove(spaceDeps, moved(loaded));
+    // The first was signed once and not again; only the second went in from here.
+    expect(crypto.changes).toEqual([p2, p3]);
+    expect(api.appendChain).toHaveBeenCalledTimes(2);
+  });
+
+  it('succeeds with nothing left to sign, from a page that hadn’t read that it was done', async () => {
+    const { spaceDeps, loaded, api, crypto, fenced } = movingChain();
+    const detail = moved(loaded);
+    fenced();
+    fenced();
+    await confirmMove(spaceDeps, detail);
+    expect(crypto.changes).toEqual([]);
+    expect(api.appendChain).not.toHaveBeenCalled();
+  });
+
+  it('signs only the move still missing after one went in and the next failed', async () => {
+    const { spaceDeps, loaded, api, crypto } = movingChain();
+    const detail = moved(loaded);
+    api.appendChain.mockImplementationOnce(api.appendChain.getMockImplementation()!);
+    api.appendChain.mockImplementationOnce(async () => {
+      throw new NetworkError('offline');
+    });
+    await expect(confirmMove(spaceDeps, detail)).rejects.toBeInstanceOf(NetworkError);
+    await confirmMove(spaceDeps, detail);
+    expect(crypto.changes).toEqual([p2, p3, p3]);
   });
 
   it('sends nothing for a record the worker refuses', async () => {
     const { spaceDeps, loaded, api, crypto } = chainedDeps();
     crypto.built = { ok: false, reason: 'bad promotion', seq: null };
-    await expect(confirmMove(spaceDeps, moved(loaded))).rejects.toMatchObject({ reason: 'bad promotion' });
+    await expect(confirmMove(spaceDeps, moved(loaded))).rejects.toMatchObject({
+      name: 'FenceRefused',
+      reason: 'bad promotion',
+    });
     expect(api.appendChain).not.toHaveBeenCalled();
   });
 });

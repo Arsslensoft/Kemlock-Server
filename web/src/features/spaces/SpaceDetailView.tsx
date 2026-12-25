@@ -319,7 +319,7 @@ function MovedNotice({
       <b>{t('space.moved.title')}</b>
       {moved.kind === 'sign' ? (
         <>
-          <p>{t('space.moved.sign')}</p>
+          <p>{moved.address ? t('space.moved.signAt', { address: moved.address }) : t('space.moved.sign')}</p>
           <div className="actions">
             <Button variant="primary" isDisabled={busy || !onConfirm} onPress={() => onConfirm?.()}>
               {t('space.moved.confirm')}
@@ -328,8 +328,10 @@ function MovedNotice({
         </>
       ) : moved.kind === 'unproven' ? (
         <p>{t('space.moved.unproven')}</p>
-      ) : detail.view.me.role === 'owner' && moved.address ? (
-        <p>{t('space.moved.youAt', { address: moved.address })}</p>
+      ) : moved.you ? (
+        <p>
+          {moved.address ? t('space.moved.youAt', { address: moved.address }) : t('space.moved.you')}
+        </p>
       ) : (
         <>
           <p>{t('space.moved.owner')}</p>

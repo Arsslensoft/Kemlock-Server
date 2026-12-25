@@ -5,8 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import { NO_CHAIN } from '@/test/fake-space-crypto';
 import { renderWithIntl } from '@/test/render';
-import { INFRA, ME, detail } from './fixtures';
-import { ChainRefused, type SpaceMove } from './model';
+import { INFRA, ME, detail, spaceView } from './fixtures';
+import { ChainRefused, FenceRefused, SpaceMoved, type SpaceMove } from './model';
 import SpaceDetail from './SpaceDetail';
 
 const state = vi.hoisted(() => ({
@@ -15,6 +15,8 @@ const state = vi.hoisted(() => ({
   gone: false,
   refusal: undefined as unknown,
   moved: undefined as SpaceMove | undefined,
+  role: 'owner' as 'owner' | 'member',
+  loads: 0,
 }));
 const confirmMove = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => {}));
 const setPolicies = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ appended: true })));
@@ -50,9 +52,12 @@ vi.mock('./model', async (original) => ({
   setPolicies,
   confirmMove,
   loadSpaceDetail: async () => {
+    state.loads += 1;
     if (state.gone) throw new ApiError(404, undefined);
+    const view = spaceView();
     return state.trusted
       ? detail({
+          view: { ...view, me: { ...view.me, role: state.role } },
           ...(state.moved ? { moved: state.moved } : {}),
           trust: {
             kind: 'verified',
@@ -171,53 +176,93 @@ describe('the rules of a space', () => {
 });
 
 describe('a space whose home moved', () => {
-  const open = () =>
+  const HOME = 'https://nas.example.org';
+  const sign: SpaceMove = { kind: 'sign', address: HOME, moves: [] };
+  const open = (moved: SpaceMove | undefined, role: 'owner' | 'member' = 'owner', marked = false) => {
+    confirmMove.mockClear();
+    Object.assign(state, { trusted: true, marked, gone: false, refusal: undefined, moved, role });
     renderWithIntl(
       <QueryClientProvider client={new QueryClient()}>
         <SpaceDetail />
       </QueryClientProvider>,
     );
+  };
+  const press = () => userEvent.setup().click(screen.getByRole('button', { name: 'Confirm the move' }));
 
-  it('is confirmed as an Owner opens it, and can be confirmed again if that failed', async () => {
-    Object.assign(state, {
-      trusted: true,
-      marked: false,
-      refusal: undefined,
-      moved: { kind: 'sign', moves: [] },
-    });
-    confirmMove.mockRejectedValueOnce(new ChainRefused('bad promotion', null));
-    open();
+  it('is confirmed only by the Owner’s press, which is told where it moved', async () => {
+    confirmMove.mockReset();
+    open(sign);
+    expect(await screen.findByText(`It now lives at ${HOME}. Confirm the move only if you expected it. Until then nothing about its people can change.`)).toBeVisible();
+    expect(confirmMove).not.toHaveBeenCalled();
+    await press();
+    await waitFor(() => expect(confirmMove).toHaveBeenCalledTimes(1));
+    state.role = 'owner';
+  });
+
+  it('reads the space again after a confirmation that failed, and can try again', async () => {
+    open(sign);
+    await screen.findByText('This space moved to another server');
+    confirmMove.mockRejectedValueOnce(new FenceRefused('bad promotion'));
+    const loads = state.loads;
+    await press();
     expect(await screen.findByText("The record of the move didn't check out, so nothing was signed.")).toBeVisible();
-    expect(screen.getByText('This space moved to another server')).toBeVisible();
-    expect(confirmMove).toHaveBeenCalledTimes(1);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Confirm the move' }));
+    await waitFor(() => expect(state.loads).toBeGreaterThan(loads));
+    await press();
     await waitFor(() => expect(confirmMove).toHaveBeenCalledTimes(2));
   });
 
-  it('tells anyone else that an Owner has to open it, and where', async () => {
-    confirmMove.mockClear();
-    Object.assign(state, { trusted: true, moved: { kind: 'owner', address: 'https://nas.example.org' } });
-    open();
-    expect(await screen.findByText(/They need to open it at https:\/\/nas\.example\.org\.|Open this space at https:\/\/nas\.example\.org/)).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Confirm the move' })).toBeNull();
-    expect(confirmMove).not.toHaveBeenCalled();
+  it('says the confirmation was refused, keys waiting or not', async () => {
+    open(sign, 'owner', true);
+    await screen.findByText('This space moved to another server');
+    confirmMove.mockRejectedValueOnce(new FenceRefused('invalid'));
+    await press();
+    expect(await screen.findByText('The confirmation of the move was refused (invalid).')).toBeVisible();
   });
 
-  it('gives that reason when a change is refused for it', async () => {
-    Object.assign(state, {
-      trusted: true,
-      moved: undefined,
-      refusal: new ApiError(422, {
+  it('tells a member that an Owner has to open it, and where', async () => {
+    open({ kind: 'owner', address: HOME }, 'member');
+    expect(await screen.findByText(`They need to open it at ${HOME}.`)).toBeVisible();
+    expect(screen.getByText('An owner has to open this space before anything about its people can change. Your items still work.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Confirm the move' })).toBeNull();
+  });
+
+  it('tells an Owner on another server to open it there themselves', async () => {
+    open({ kind: 'owner', address: HOME, you: true });
+    expect(await screen.findByText(`Open this space at ${HOME} to confirm the move. Until then nothing about its people can change.`)).toBeVisible();
+    expect(screen.queryByText(/An owner has to/)).toBeNull();
+  });
+
+  it.each<[string, unknown, string]>([
+    ['an Owner who can confirm it', new SpaceMoved(sign), 'This space moved to another server. Confirm the move first, with the button above.'],
+    [
+      'an Owner on another server',
+      new SpaceMoved({ kind: 'owner', address: HOME, you: true }),
+      `This space moved to another server. Open it at ${HOME} and confirm the move first.`,
+    ],
+    [
+      'a member',
+      new SpaceMoved({ kind: 'owner' }),
+      'This space moved to another server. An owner has to open it before anything about its people can change.',
+    ],
+    [
+      'a move nothing proves',
+      new SpaceMoved({ kind: 'unproven' }),
+      "This space moved to another server, and the move can't be checked here. Nothing about its people can change until it can.",
+    ],
+    [
+      'a move the page had not read',
+      new ApiError(422, {
         type: 'urn:kemlock:problem:space-chain-refused',
         title: 'The record was refused',
         status: 422,
         reason: 'bad epoch',
       }),
-    });
-    open();
+      'This space moved to another server since this page read it. Reload the page to see what to do.',
+    ],
+  ])('gives a change refused for the move its own reason: %s', async (_who, refusal, words) => {
+    open(undefined);
+    state.refusal = refusal;
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Grant' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'This space moved to another server. An owner has to open it before anything about its people can change.',
-    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(words);
   });
 });

@@ -32,8 +32,11 @@ export interface VaultServersDto {
   servers: Array<{ serverId: string; address: string; identityKey: string; role: 'home' | 'replica' }>;
   /** The signed promotion record that made this epoch, base64url; null at epoch 1. */
   promotion: string | null;
-  /** For a space that moved more than once: the records before `promotion`, oldest first. */
-  earlierPromotions?: string[];
+  /**
+   * For a space that moved more than once: the records before `promotion`, oldest first, each with
+   * the server it made the home and that server's key, when the server still holds it.
+   */
+  earlierPromotions?: Array<{ promotion: string; serverId: string; identityKey?: string }>;
 }
 
 export interface SetupVerifyRequest {

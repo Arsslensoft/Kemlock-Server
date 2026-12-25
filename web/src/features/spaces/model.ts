@@ -136,6 +136,8 @@ export type SpaceServers = VaultServersDto & { serverId: string };
 
 /** One move of a space's home its chain hasn't named yet: what one `fence` record needs. */
 export interface MissedMove {
+  /** The epoch the chain has once this move is confirmed. */
+  epoch: number;
   promotion: string;
   servers: ChainHomeServer[];
 }
@@ -145,10 +147,13 @@ export interface MissedMove {
  * does, nothing about its members, rights or keys can change.
  */
 export type SpaceMove =
-  /** This server is the home and this account an Owner: the moves to sign, oldest first. */
-  | { kind: 'sign'; moves: MissedMove[] }
-  /** An Owner has to open the space, at `address` when this server isn't its home. */
-  | { kind: 'owner'; address?: string }
+  /** This server, at `address`, is the home and this account an Owner: the moves to sign, oldest first. */
+  | { kind: 'sign'; address?: string; moves: MissedMove[] }
+  /**
+   * An Owner has to open the space, at `address` when this server isn't its home. `you`: this
+   * account is an Owner.
+   */
+  | { kind: 'owner'; address?: string; you?: true }
   /** This server didn't give the records a `fence` needs. */
   | { kind: 'unproven' };
 
@@ -158,30 +163,44 @@ export function spaceMove(chain: Pick<ChainView, 'epoch'>, held: SpaceServers, o
   if (missed <= 0) return undefined;
   const home = held.servers.find((server) => server.role === 'home');
   if (!home || home.serverId !== held.serverId) {
-    return { kind: 'owner', ...(home?.address ? { address: home.address } : {}) };
+    return { kind: 'owner', ...(home?.address ? { address: home.address } : {}), ...(owner ? { you: true as const } : {}) };
   }
   if (!owner) return { kind: 'owner' };
-  const records = [...(held.earlierPromotions ?? []), ...(held.promotion ? [held.promotion] : [])];
-  if (!held.promotion || missed > records.length) return { kind: 'unproven' };
-  const keyed = (server: SpaceServers['servers'][number]) => ({
-    server: server.serverId,
-    identityKey: server.identityKey,
-  });
-  return {
-    kind: 'sign',
-    moves: records.slice(-missed).map((promotion, index) => ({
-      promotion,
-      // The last move is the one that made this server the home.
-      servers: index === missed - 1 ? [keyed(home)] : held.servers.map(keyed),
-    })),
-  };
+  const earlier = held.earlierPromotions ?? [];
+  if (!held.promotion || missed - 1 > earlier.length) return { kind: 'unproven' };
+  const records = [
+    ...earlier.slice(earlier.length - (missed - 1)),
+    // The last move is the one that made this server the home.
+    { promotion: held.promotion, serverId: home.serverId, identityKey: home.identityKey },
+  ];
+  const moves: MissedMove[] = [];
+  for (const [index, { promotion, serverId, identityKey }] of records.entries()) {
+    // The server holds no key for that home any more: nothing here could check the record.
+    if (!identityKey) return { kind: 'unproven' };
+    moves.push({ epoch: chain.epoch + index + 1, promotion, servers: [{ server: serverId, identityKey }] });
+  }
+  return { kind: 'sign', ...(home.address ? { address: home.address } : {}), moves };
 }
 
 /** A change to a space whose home moved, before an Owner's client signed the `fence`. */
 export class SpaceMoved extends Error {
-  constructor() {
+  readonly move: SpaceMove;
+
+  constructor(move: SpaceMove) {
     super("the space's home moved and its chain doesn't say so yet");
     this.name = 'SpaceMoved';
+    this.move = move;
+  }
+}
+
+/** A `fence` that the worker wouldn't sign, or the server wouldn't take. */
+export class FenceRefused extends Error {
+  readonly reason: string;
+
+  constructor(reason: string) {
+    super(`the move of the space wasn't confirmed (${reason})`);
+    this.name = 'FenceRefused';
+    this.reason = reason;
   }
 }
 
@@ -273,7 +292,7 @@ function isChained(detail: Pick<SpaceDetail, 'trust' | 'readable' | 'moved'>, ne
     throw new SpaceNotChecked(trust.kind);
   }
   // The home takes no record but the `fence` until that is in ("Accepting records", A4).
-  if (detail.moved) throw new SpaceMoved();
+  if (detail.moved) throw new SpaceMoved(detail.moved);
   return true;
 }
 
@@ -382,12 +401,33 @@ function appendChange(
 
 /**
  * Signs a `fence` for each move of the space's home its chain hasn't named, oldest first, so its
- * members and rights can be changed again. The worker checks each record before it signs.
+ * members and rights can be changed again. The worker checks each record before it signs. A move
+ * another Owner or tab has confirmed meanwhile, going by the chain read before each, is passed
+ * over.
  */
 export async function confirmMove(deps: SpaceDeps, detail: Pick<SpaceDetail, 'view' | 'moved'>): Promise<void> {
   if (detail.moved?.kind !== 'sign') return;
-  for (const { promotion, servers } of detail.moved.moves) {
-    await appendChange(deps, detail, { action: 'fence', promotion, servers });
+  const spaceId = detail.view.space.id;
+  for (const { epoch, promotion, servers } of detail.moved.moves) {
+    const confirmed = async () => (await verifiedChain(deps, detail)).epoch >= epoch;
+    try {
+      // `confirmed` is inside, so a retry after a conflict reads the chain again.
+      await appendBuilt(deps, detail, async () => ({
+        built: (await confirmed())
+          ? { ok: true, records: [], seals: [], names: [] }
+          : await deps.crypto.buildChainRecords({
+              spaceId,
+              at: unixNow(deps),
+              change: { action: 'fence', promotion, servers },
+            }),
+      }));
+    } catch (error) {
+      // Refused, or two conflicts in a row: it may be in all the same.
+      if (await confirmed().catch(() => false)) continue;
+      if (error instanceof ChainRefused) throw new FenceRefused(error.reason);
+      if (isApiError(error, 'space-chain-refused')) throw new FenceRefused(String(error.problem?.['reason'] ?? ''));
+      throw error;
+    }
   }
 }
 

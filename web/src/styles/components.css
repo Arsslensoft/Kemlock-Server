@@ -644,6 +644,11 @@
   color: var(--text);
   font-weight: 600;
 }
+/* A long address breaks inside the notice rather than widen a phone's page. */
+.notice .stack {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .notice a:not(.btn) {
   color: var(--accent-text);
 }
