@@ -51,7 +51,7 @@ describe('StorageView', () => {
     expect(onCancelPending).toHaveBeenCalledWith('me', 's1');
   });
 
-  it('does not offer to drop changes while every server answers', async () => {
+  it('says nothing of changes on their way to a server that answers', async () => {
     const placement: Placement = {
       ...PLACEMENT,
       vaults: PLACEMENT.vaults.map((vault) => ({
@@ -60,7 +60,8 @@ describe('StorageView', () => {
       })),
     };
     await renderInRouter(<StorageView placement={placement} onCancelPending={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'Do not send these changes' })).toBeDisabled();
+    expect(screen.queryByText(/3 changes waiting for Home server/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Do not send these changes' })).not.toBeInTheDocument();
   });
 
   it('says what each app is using', async () => {
@@ -155,7 +156,8 @@ describe('a server that met another key', () => {
     await renderInRouter(<StorageView placement={mismatch} onCancelPending={vi.fn()} />);
     const yours = screen.getByRole('list', { name: 'Servers of Your vault' });
     expect(within(yours).getAllByRole('listitem')[0]).toHaveTextContent('Key does not match');
-    expect(screen.getByRole('button', { name: 'Do not send these changes' })).toBeDisabled();
+    expect(screen.getByText(/3 changes waiting for Home server/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Do not send these changes' })).not.toBeInTheDocument();
   });
 });
 

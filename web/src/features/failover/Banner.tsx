@@ -21,7 +21,7 @@ export function FailoverBannerView({ placement }: { placement: Placement | null 
       <Icon name="cloudOff" />
       <p>{rich('failover.banner', { home: first.home.name, replica })}</p>
       <Link to="/storage" className={buttonClass({ size: 'small' })}>
-        {t('failover.where')}
+        {t('failover.title')}
       </Link>
     </div>
   );

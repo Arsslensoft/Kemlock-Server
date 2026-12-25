@@ -354,7 +354,7 @@
   "failover.lede": "Which servers hold each vault, and which one your apps are using now.",
   "failover.banner": "<b>Your home server, {home}, is offline. Syncing through {replica}.</b> Changes to members and keys wait until it's back.",
   "failover.aReplica": "a replica",
-  "failover.where": "Where your vault is stored",
+  "failover.where": "Your servers",
   "failover.whereBody": "Its home first, then its replicas in order. Your apps go back to the home once it has been up for 5 minutes.",
   "failover.serversOf": "Servers of {name}",
   "failover.home": "Home",

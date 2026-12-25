@@ -671,6 +671,10 @@
 .tbl tbody tr:hover td {
   background: var(--hover-wash);
 }
+/* A switch's few words stay on one line; the table scrolls sideways before they break. */
+.tbl .switch {
+  white-space: nowrap;
+}
 .tbl .name {
   display: flex;
   align-items: center;

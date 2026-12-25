@@ -6,7 +6,7 @@ import { renderWithIntl } from '@/test/render';
 import { FederationView } from './Federation';
 import { NOW, OVERVIEW, fakeLabels, peer } from './fixtures';
 
-function view(overview: FederationOverview = OVERVIEW, more: { onUnpair?: (peer: unknown) => void } = {}) {
+function view(overview: FederationOverview = OVERVIEW, more: Partial<Parameters<typeof FederationView>[0]> = {}) {
   const handlers = {
     onNavigate: vi.fn(),
     onSetLogs: vi.fn(),
@@ -60,6 +60,39 @@ describe('FederationView', () => {
     const home = peers.getByRole('row', { name: /Home server/ });
     await user.click(within(home).getByRole('switch', { name: 'Send our logs' }));
     expect(onSetLogs).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Home server' }), false, true);
+  });
+
+  it('copies a vault to the servers chosen, in the order they were chosen', async () => {
+    const onSetCopies = vi.fn();
+    const shareable = [{ id: 'user:1', name: 'kai@example.co', kind: 'personal' as const, members: null, sizeBytes: 2048 }];
+    view(OVERVIEW, { shareable, onSetCopies });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Copy a vault' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Copy a vault to another server' }));
+    expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.selectOptions(dialog.getByLabelText('Vault'), 'user:1');
+    await user.click(dialog.getByRole('checkbox', { name: 'Office server' }));
+    await user.click(dialog.getByRole('checkbox', { name: 'Home server' }));
+    expect(dialog.getByRole('checkbox', { name: '2. Home server' })).toBeChecked();
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    const id = (name: string) => OVERVIEW.peers.find((p) => p.name === name)?.serverId;
+    expect(onSetCopies).toHaveBeenCalledWith('user:1', [id('Office server'), id('Home server')]);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('stops copying a vault when no server is left, and says what that leaves behind', async () => {
+    const onSetCopies = vi.fn();
+    const office = OVERVIEW.peers.find((p) => p.name === 'Office server');
+    const [, mine] = OVERVIEW.vaults;
+    if (!office || !mine) throw new Error('the fixture changed');
+    view({ ...OVERVIEW, vaults: [{ ...mine, federated: true, replicas: [office.serverId], request: null }] }, { onSetCopies });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: `Choose the servers that copy ${mine.name ?? ''}` }));
+    const dialog = within(screen.getByRole('dialog', { name: `Servers that copy ${mine.name ?? ''}` }));
+    await user.click(dialog.getByRole('checkbox', { name: 'Office server' }));
+    expect(dialog.getByRole('status')).toHaveTextContent('What it already holds stays there.');
+    await user.click(dialog.getByRole('button', { name: 'Stop copying' }));
+    expect(onSetCopies).toHaveBeenCalledWith(mine.id, []);
   });
 
   it('tells the admin which servers must be upgraded before writes are signed', () => {

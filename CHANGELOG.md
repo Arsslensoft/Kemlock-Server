@@ -20,6 +20,9 @@ merged changes by their commit titles. This file keeps the summary that people r
   password, so only its signed-in devices can open its vault. The web vault now says so until there
   is a Recovery Kit or a passkey that opens the vault.
 
+- **An admin can copy a vault to another server at any time**, change which servers copy it, or stop
+  copying it, on the Federation page. It could only be done while pairing.
+
 ### Changed
 
 - **Single sign-on and passkeys work from the Klavidor browser extension with nothing to set.** The
@@ -53,6 +56,8 @@ merged changes by their commit titles. This file keeps the summary that people r
 - **Two paired servers copy vaults when their certificates come from a private authority.** They paired
   and then never connected again: the lasting connection trusted only public authorities.
 - The first changes after another server accepts a vault reach it within a minute; it took up to five.
+- "Where your vault is stored" no longer warns of changes waiting for a server that is up: they are on
+  their way.
 - After pairing, the server that showed the code asks plainly whether it may connect to the other one
   when that is on a private network. It said "offline", and the approval was hidden under a sentence
   about a changed identity key.

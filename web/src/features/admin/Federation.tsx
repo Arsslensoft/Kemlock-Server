@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useState } from 'react';
-import { type AddressChange, type FedVault, type FederationOverview, type KeyRotation, type Peer, type PeerState, isCopyFromAnotherServer } from '@/api/admin';
+import { type AddressChange, type FedVault, type FederationOverview, type KeyRotation, type Peer, type PeerState, type ShareableVault, isCopyFromAnotherServer } from '@/api/admin';
 import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import { readEvery } from '../../app/readEvery';
 import { admin } from './client';
+import { CopiesDialog } from './Copies';
 import { clock, dateTime, bytes, relative, shortId, span } from './format';
 import { type LabelsOf, KeyBadge } from './keys';
 import { type AdminNav, useAdminNav } from './nav';
@@ -117,6 +118,10 @@ export interface FederationViewProps {
   onClearContest?: (peer: Peer) => void;
   /** Unpairs a contested peer, to pair it again with a new code. */
   onUnpair?: (peer: Peer) => void;
+  /** The vaults homed here that no other server holds yet. */
+  shareable?: ShareableVault[] | undefined;
+  /** Sets which servers copy a vault, in the order apps turn to them; none makes it local again. */
+  onSetCopies?: (owner: string, replicas: string[]) => void;
   labelsOf?: LabelsOf;
   busy?: boolean;
   error?: unknown;
@@ -144,6 +149,8 @@ export function FederationView({
   onAcceptRehome,
   onClearContest,
   onUnpair,
+  shareable,
+  onSetCopies,
   labelsOf,
   busy,
   error,
@@ -155,6 +162,8 @@ export function FederationView({
   const [down, setDown] = useState(false);
   // The contested peer whose Unpair was pressed, until the dialog is answered.
   const [unpairing, setUnpairing] = useState<Peer | null>(null);
+  // The vault whose copies are being chosen, or "new" for one no other server holds yet.
+  const [copying, setCopying] = useState<FedVault | 'new' | null>(null);
   const nameOf = (id: string) => (id === self.serverId ? self.name : (peers.find((p) => p.serverId === id)?.name ?? id.slice(0, 8)));
   const stateOf = (id: string): PeerState =>
     id === self.serverId ? self.state : (peers.find((p) => p.serverId === id)?.state ?? 'online');
@@ -409,6 +418,11 @@ export function FederationView({
       <section className="card" aria-labelledby="h-vaults">
         <div className="adm-head">
           <h2 id="h-vaults">{t('admin.fed.vaults')}</h2>
+          {onSetCopies && peers.length > 0 ? (
+            <Button size="small" isDisabled={busy} onPress={() => setCopying('new')}>
+              {t('admin.fed.copies.add')}
+            </Button>
+          ) : null}
         </div>
         <p className="hint adm-pad">{t('admin.fed.vaultsHint')}</p>
         {/* It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1). */}
@@ -520,6 +534,16 @@ export function FederationView({
                             ) : null}
                           </Fragment>
                         ))}
+                        {homeHere && onSetCopies ? (
+                          <Button
+                            size="small"
+                            isDisabled={busy}
+                            aria-label={t('admin.fed.copies.change.of', { name })}
+                            onPress={() => setCopying(vault)}
+                          >
+                            {t('admin.fed.copies.change')}
+                          </Button>
+                        ) : null}
                         {/* A request to change the set of a vault held here doesn't take promoting away. */}
                         {vault.federated && !homeHere && !vault.request?.newVault ? (
                           <Button
@@ -809,6 +833,19 @@ export function FederationView({
           </div>
         </section>
       </div>
+      {copying !== null && onSetCopies ? (
+        <CopiesDialog
+          vault={copying === 'new' ? null : copying}
+          shareable={shareable}
+          peers={peers}
+          onClose={() => setCopying(null)}
+          onSave={(owner, replicas) => {
+            onSetCopies(owner, replicas);
+            setCopying(null);
+          }}
+        />
+      ) : null}
+
       <ConfirmDialog
         isOpen={unpairing !== null}
         onOpenChange={(open) => {
@@ -926,6 +963,16 @@ export default function Federation() {
       guard((grant) => admin.refuseDemotion(v.vault.id, grant, v.newHomeId)),
     onSuccess: refresh,
   });
+  const shareable = useQuery({
+    queryKey: ['admin', 'federation', 'shareable'],
+    queryFn: () => admin.shareable(),
+    enabled: (overview.data?.peers.length ?? 0) > 0,
+  });
+  const copies = useMutation({
+    mutationFn: (v: { owner: string; replicas: string[] }) =>
+      guard((grant) => admin.setVaultPolicy(v.owner, v.replicas.length > 0 ? 'federated' : 'local', v.replicas, grant)),
+    onSuccess: refresh,
+  });
   if (overview.isPending) return <Loading />;
   if (!overview.data) return <LoadFailed title="admin.federation" error={overview.error} retrying={overview.isFetching} onRetry={() => void overview.refetch()} />;
   return (
@@ -953,6 +1000,8 @@ export default function Federation() {
         onRefuseAddresses={(change) => refuseAddresses.mutate(change)}
         onClearContest={(peer) => clearContest.mutate(peer)}
         onUnpair={(peer) => unpair.mutate(peer)}
+        shareable={shareable.data}
+        onSetCopies={(owner, replicas) => copies.mutate({ owner, replicas })}
         busy={
           logs.isPending ||
           check.isPending ||
@@ -967,7 +1016,8 @@ export default function Federation() {
           approveAddresses.isPending ||
           refuseAddresses.isPending ||
           clearContest.isPending ||
-          unpair.isPending
+          unpair.isPending ||
+          copies.isPending
         }
         error={
           logs.error ??
@@ -984,7 +1034,8 @@ export default function Federation() {
           approveAddresses.error ??
           refuseAddresses.error ??
           clearContest.error ??
-          unpair.error
+          unpair.error ??
+          copies.error
         }
       />
       {dialog}
