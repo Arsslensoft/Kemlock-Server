@@ -1,0 +1,8 @@
+// node proxy.js <https port> <http target port> [bind address]: https in front of a plain server, websockets and streams too.
+const https=require('https'),http=require('http'),net=require('net'),fs=require('fs');
+const P=+process.argv[2],T=+process.argv[3],B=process.argv[4]||'127.0.0.1';
+const s=https.createServer({key:fs.readFileSync('leaf.key'),cert:fs.readFileSync('leaf.pem')},(q,r)=>{
+ const t=Date.now();const p=http.request({host:'127.0.0.1',port:T,method:q.method,path:q.url,headers:{...q.headers,'x-forwarded-proto':'https','x-forwarded-for':'127.0.0.1'}},a=>{r.writeHead(a.statusCode,a.headers);r.flushHeaders();a.pipe(r);fs.appendFileSync(`access-${P}.log`,`${new Date().toISOString()} ${a.statusCode} ${q.method} ${q.url} ${Date.now()-t}ms ${/^chrome-ext|^moz-ext/.test(q.headers.origin||'')||!q.headers['sec-fetch-site']&&/Chrome/.test(q.headers['user-agent']||'')?'E':/Mozilla/.test(q.headers['user-agent']||'')?(q.headers['sec-fetch-site']==='same-origin'?'W':'E'):'P'}\n`)});
+ p.on('error',e=>{r.writeHead(502);r.end(String(e))});r.on('close',()=>p.destroy());q.pipe(p)});
+s.on('upgrade',(q,sock,h)=>{const u=net.connect(T,'127.0.0.1',()=>{u.write(`${q.method} ${q.url} HTTP/1.1\r\n`+Object.entries(q.headers).map(([k,v])=>`${k}: ${v}`).join('\r\n')+'\r\n\r\n');u.write(h);u.once('data',d=>fs.appendFileSync(`access-${P}.log`,`${new Date().toISOString()} ${d.toString('latin1').split('\r\n')[0].slice(9)} UPGRADE ${q.url} ${q.headers.origin||''} auth=${!!q.headers.authorization} protocols=${(q.headers['sec-websocket-protocol']||'').split(',').map(x=>x.trim().slice(0,15))}\n`));u.pipe(sock);sock.pipe(u)});u.on('error',()=>sock.destroy());sock.on('error',()=>u.destroy())});
+s.listen(P,B);

@@ -1,0 +1,3 @@
+[v]
+basicConstraints=critical,CA:TRUE
+subjectAltName=DNS:localhost,DNS:mail.klavidor.test,IP:127.0.0.1,IP:10.0.2.2,IP:10.0.0.158

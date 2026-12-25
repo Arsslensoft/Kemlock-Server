@@ -1,0 +1,12 @@
+// F-07: a space of server A, copied to server B. Paul's account is on A, Frida's on B, and both may edit. What one changes shows on the
+// other's open page, and what Paul lets Frida do holds on B too. Set st.space to the path of that space and st.shared to its login's.
+const p = await ensure('paul', '/spaces'), fr = await ensure('frida', '/spaces'); const pm = p.locator('main'), fm = fr.locator('main'); await trust(fr, st.space, p);
+const tag = Date.now() % 1e5; await go(p, st.shared, 1200); await go(fr, st.shared, 1200);
+const rename = async (q, name) => { const m = q.locator('main'); await m.getByRole('button', { name: 'Edit', exact: true }).or(m.getByRole('link', { name: 'Edit', exact: true })).first().click(); const f = m.getByRole('textbox', { name: 'Name', exact: true }); await f.fill(name); await click(q, 'Save'); await until(name + ' is saved', async () => (await m.innerText()).includes(name)); };
+const lets = async (what) => { await go(p, st.space, 1500); await pm.getByLabel('Person or group').selectOption({ label: 'Frida Moss' }); await pm.getByLabel('Permission').selectOption({ label: what }); await click(p, 'Grant'); await until('A says ' + what, async () => new RegExp('Frida Moss → [^\\n]*\\n+' + what + '\\n').test(await pm.innerText())); };
+const canEdit = async () => (await fm.getByRole('button', { name: 'Edit', exact: true }).or(fm.getByRole('link', { name: 'Edit', exact: true })).count()) > 0;
+await step('F-07 Paul edits on A, and it shows on B', async () => { const n = 'Drill A ' + tag; await rename(p, n); return (await until('on B', async () => (await fm.innerText()).includes(n), 60000)) + ' ms'; });
+await step('F-07 Frida edits on B, and it shows on A', async () => { const n = 'Drill B ' + tag; await rename(fr, n); return (await until('on A', async () => (await pm.innerText()).includes(n), 60000)) + ' ms'; });
+await step('F-07 Paul lets Frida only look: B takes the edit away', async () => { await lets('Can view'); const ms = await until('B offers no Edit', async () => !(await canEdit()), 60000); return ms + ' ms'; });
+await step('F-07 Paul lets Frida edit again', async () => { await lets('Can edit'); return (await until('B offers Edit', canEdit, 60000)) + ' ms'; });
+await step('F-07 on B, Frida is a member and cannot change who is in the space', async () => { await go(fr, st.space, 1500); const t = await text(fr, 1500); if (!/Your role: Member/.test(t) || /Invite people|Change role/.test(t)) throw new Error(t); return t.slice(0, 300); });

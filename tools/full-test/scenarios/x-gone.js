@@ -1,0 +1,3 @@
+// A tab open while the server is updated: the style sheet of a page it hasn't shown yet is gone
+await signIn('noa'); const n = P.noa, nm = n.locator('main'); await sleep(1500); await n.reload(); await sleep(3000); say(n.url()); let blocked = 0; await n.route('**/assets/account-*.css', (q) => (blocked++ === 0 ? q.fulfill({ status: 404, contentType: 'text/plain', body: 'gone' }) : q.continue()));
+const t0 = await n.evaluate(() => performance.timeOrigin); await go(n, '/spaces', 3500); say('blocked', blocked, 'new document', (await n.evaluate(() => performance.timeOrigin)) !== t0, n.url(), (await nm.innerText()).slice(0, 200).replace(/\n+/g, ' | ')); await n.unroute('**/assets/account-*.css');

@@ -1,0 +1,3 @@
+#!/bin/bash
+# runs the JavaScript on stdin in the open browser; PORT chooses the driver
+exec curl -sN -m ${T:-110} --data-binary @- http://127.0.0.1:${PORT:-7777}/

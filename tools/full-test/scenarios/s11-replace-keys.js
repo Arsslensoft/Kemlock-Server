@@ -1,0 +1,7 @@
+// S-11: after someone was removed (x15-shared-space.js), the space's keys are replaced. Who is still in reads the old items and every new save.
+const r = await ensure('robin', '/spaces'), k = await ensure('kai', '/spaces'); const rm = r.locator('main'), km = k.locator('main');
+const [space, item] = [process.env.SPACE ?? st.sharedSpace, process.env.ITEM ?? st.sharedItem]; if (!space || !item) throw new Error('Set SPACE and ITEM to paths that Robin and Kai can both open');
+const rev = async (m) => Number((await m.innerText()).match(/revision (\d+)/)?.[1]);
+await trust(k, space, r); await go(k, item, 2000); const before = await rev(km);
+await step('S-11 the keys are replaced', async () => { await go(r, space, 1500); await rm.getByRole('button', { name: 'Replace the keys' }).click(); await sleep(700); const d = r.getByRole('dialog'); if (await d.isVisible().catch(() => false)) await d.getByRole('button').last().click(); await until('no space waits for its keys', async () => !/waits for its keys/.test(await rm.innerText()), 25000); });
+await step('S-11 a save under the new keys reaches the other member', async () => { await go(r, item, 1500); await rm.getByRole('link', { name: 'Edit', exact: true }).click(); await sleep(1500); await rm.getByRole('textbox', { name: 'Password', exact: true }).fill('north door ' + Date.now()); await click(r, 'Save'); await until('Kai has the new revision', async () => (await rev(km)) > before, 25000); });
