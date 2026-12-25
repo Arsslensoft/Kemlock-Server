@@ -52,6 +52,13 @@ export function describeAccountError(error: unknown): Described {
         return { id: 'space.error.fingerprint' };
       case 'last-owner':
         return { id: 'space.error.lastOwner' };
+      // The rules of a space someone wants to join, or of one they are in.
+      case 'policy-two-step-required':
+        return { id: 'space.error.twoStep' };
+      case 'policy-single-space':
+        return { id: 'space.error.singleSpace' };
+      case 'policy-other-space-single':
+        return { id: 'space.error.otherSpaceSingle' };
       // Profile: the name, the master password and the address.
       // A passkey that is the last thing to sign in with or to open the vault.
       case 'last-way-in':

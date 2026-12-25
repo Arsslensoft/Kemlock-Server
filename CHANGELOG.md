@@ -26,7 +26,7 @@ merged changes by their commit titles. This file keeps the summary that people r
   could not decline an invitation to a space whose changes are signed, which is every newer one. Who
   manages the space's people sees "Declined" and can invite them again.
 - **Set a space's rules in the web vault.** Owners and admins turn on what members have to do or
-  can't do (single sign-on only, two-step sign-in to join, no Sends, no export and more) in a Rules
+  can't do (single sign-on only, two-step login to join, no Sends, no export and more) in a Rules
   section of the space; members see which are on. Nothing could set them on a space whose changes
   are signed.
 

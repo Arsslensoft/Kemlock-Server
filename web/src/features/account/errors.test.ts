@@ -11,6 +11,14 @@ describe('the words for a refused account change', () => {
     expect(describeAccountError(refused('email-change-stale'))).toEqual({ id: 'confirmEmail.stale' });
   });
 
+  it('names the rule that keeps someone from joining a space', () => {
+    expect(describeAccountError(refused('policy-two-step-required'))).toEqual({ id: 'space.error.twoStep' });
+    expect(describeAccountError(refused('policy-single-space'))).toEqual({ id: 'space.error.singleSpace' });
+    expect(describeAccountError(refused('policy-other-space-single'))).toEqual({
+      id: 'space.error.otherSpaceSingle',
+    });
+  });
+
   it('says what the Recovery Kit keeps open, not what a passkey does', () => {
     expect(describeKitError(refused('last-way-in'))).toEqual({ id: 'security.kit.lastWayIn' });
     expect(describeKitError(refused('email-change-stale'))).toEqual({ id: 'confirmEmail.stale' });

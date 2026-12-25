@@ -30,7 +30,7 @@ describe('the rules of a space, for an owner or an admin', () => {
     show();
     expect(screen.getAllByRole('switch').map((s) => s.getAttribute('aria-label'))).toEqual([
       'Require single sign-on',
-      'Require two-step sign-in',
+      'Require two-step login',
       'One space per member',
       'No Sends',
       'Always show email',
@@ -47,7 +47,7 @@ describe('the rules of a space, for an owner or an admin', () => {
 
   it('saves all the changes at once, and only those, without asking again', async () => {
     const { onSave, offersSso, user } = show({ detail: loaded({ disableExport: true }, 'admin') });
-    await user.click(rule('Require two-step sign-in'));
+    await user.click(rule('Require two-step login'));
     await user.click(rule('No export of this space’s items'));
     await user.selectOptions(screen.getByRole('combobox', { name: 'Minimum master password length' }), '16 characters');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Session timeout' }), '5 minutes');
