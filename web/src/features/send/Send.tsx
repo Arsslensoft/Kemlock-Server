@@ -178,23 +178,25 @@ export function SendView({
                     <div className="hint">{parts.join(' · ')}</div>
                   </div>
                   {spent ? <span className="tag">{t('send.expired')}</span> : null}
-                  {!spent && row.link ? (
+                  <div className="actions start">
+                    {!spent && row.link ? (
+                      <Button
+                        size="small"
+                        aria-label={t('send.copyLinkFor', { name: row.name })}
+                        onPress={() => onCopy(row)}
+                      >
+                        {copiedId === row.id ? t('copy.done') : t('send.copyLink')}
+                      </Button>
+                    ) : null}
                     <Button
                       size="small"
-                      aria-label={t('send.copyLinkFor', { name: row.name })}
-                      onPress={() => onCopy(row)}
+                      aria-label={t('send.deleteFor', { name: row.name })}
+                      isDisabled={deleting}
+                      onPress={() => setConfirming(row)}
                     >
-                      {copiedId === row.id ? t('copy.done') : t('send.copyLink')}
+                      {t('send.delete')}
                     </Button>
-                  ) : null}
-                  <Button
-                    size="small"
-                    aria-label={t('send.deleteFor', { name: row.name })}
-                    isDisabled={deleting}
-                    onPress={() => setConfirming(row)}
-                  >
-                    {t('send.delete')}
-                  </Button>
+                  </div>
                 </div>
               );
             })

@@ -1313,13 +1313,49 @@ html[style*='scrollbar-gutter']:has(.overlay) {
 .crumbs {
   overflow-wrap: anywhere;
 }
+/* The names of the pages above stay whole: only the last part, the item's own name, breaks. */
+.crumbs a,
+.crumbs .btn {
+  flex: none;
+}
 .tbl .name > span:not(.tile) {
   min-width: 104px;
   overflow-wrap: anywhere;
 }
 /* What a list can do without on a narrow screen: the item's own page has it. */
 @media (max-width: 640px) {
-  .tbl .wide-only {
+  .tbl .wide-only,
+  .tbl .vault-pill svg {
+    display: none;
+  }
+  /* A table whose rows end in several buttons: each row becomes a block, with the buttons under it. */
+  .tbl.folds thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .tbl.folds tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 14px 20px;
+    border-top: 1px solid var(--border);
+  }
+  .tbl.folds td {
+    padding: 0;
+    border: 0;
+  }
+  .tbl.folds td:first-child,
+  .tbl.folds td:last-child {
+    flex: 1 1 100%;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+  .tbl.folds .actions > .btn,
+  .tbl.folds .actions > .btn.p {
+    flex: none;
+  }
+  .tbl.folds td:last-child:has(.actions:empty) {
     display: none;
   }
 }
