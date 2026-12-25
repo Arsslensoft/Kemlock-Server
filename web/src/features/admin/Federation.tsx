@@ -168,7 +168,14 @@ export function FederationView({
     const order = terms.replicas.join() === vault.replicas.join() ? null : terms.replicas;
     return { home: terms.home === vault.homeId ? null : terms.home, adds, removes, order };
   };
-  const offline = peers.filter((p) => p.state === 'offline');
+  // The server that showed the code never had the other one's address typed in: when it is on a
+  // private network it waits here for the admin, and until then the other server can't be called.
+  const firstCall = (change: AddressChange) =>
+    change.addresses.length === 1 && peers.some((p) => p.serverId === change.peerId && p.address === change.addresses[0]);
+  const toAllow = (addressChanges ?? []).filter(firstCall);
+  const moved = (addressChanges ?? []).filter((change) => !firstCall(change));
+  const waits = (peer: Peer) => peer.state === 'offline' && toAllow.some((change) => change.peerId === peer.serverId);
+  const offline = peers.filter((p) => p.state === 'offline' && !waits(p));
   const promoted = vaults.find((v) => v.id === promoting);
 
   return (
@@ -184,14 +191,33 @@ export function FederationView({
       />
       {error ? <ErrorNotice error={error} /> : null}
 
+      {toAllow.map((change) => (
+        <div className="adm-banner" role="status" key={change.peerId}>
+          <p>
+            <b>{t('admin.fed.allow', { name: nameOf(change.peerId), address: change.addresses[0] ?? '' })}</b>{' '}
+            {t('admin.fed.allowBody')}
+          </p>
+          {onApproveAddresses ? (
+            <Button
+              size="small"
+              variant="primary"
+              isDisabled={busy}
+              aria-label={t('admin.fed.allow.of', { name: nameOf(change.peerId) })}
+              onPress={() => onApproveAddresses(change)}
+            >
+              {t('admin.fed.allow.button')}
+            </Button>
+          ) : null}
+        </div>
+      ))}
+
       {offline.map((peer) => (
         <div className="adm-banner" role="status" key={peer.serverId}>
           <p>
             <b>
               {t('admin.fed.offline', {
                 name: peer.name,
-                for: span(Math.max(0, Math.round((now ?? Date.now() / 1000) - (peer.offlineSince ?? 0)))),
-                since: peer.offlineSince === null ? '' : clock(peer.offlineSince),
+                since: peer.offlineSince === null ? '' : dateTime(peer.offlineSince),
               })}
             </b>{' '}
             {t('admin.fed.offlineBody', { name: peer.name })}
@@ -270,7 +296,11 @@ export function FederationView({
                     </div>
                   </td>
                   <td>
-                    <span className={stateTag(peer.state)}>{t(STATE[peer.state])}</span>
+                    {waits(peer) ? (
+                      <span className="tag warn">{t('admin.fed.state.allow')}</span>
+                    ) : (
+                      <span className={stateTag(peer.state)}>{t(STATE[peer.state])}</span>
+                    )}
                     <div className="adm-cell-sub">
                       {peer.lastSeen === null
                         ? t('admin.fed.lastSeen.never')
@@ -700,14 +730,14 @@ export function FederationView({
         </section>
       ) : null}
 
-      {addressChanges && addressChanges.length > 0 ? (
+      {moved.length > 0 ? (
         <section className="card" aria-labelledby="h-addresses">
           <div className="adm-head">
             <h2 id="h-addresses">{t('admin.fed.addresses.title')}</h2>
           </div>
           <p className="hint adm-pad">{t('admin.fed.addresses.hint')}</p>
           <ul className="adm-list">
-            {addressChanges.map((change) => (
+            {moved.map((change) => (
               <li key={change.peerId}>
                 <div>
                   <b>{nameOf(change.peerId)}</b>
@@ -902,6 +932,8 @@ export default function Federation() {
     <>
       <FederationView
         overview={overview.data}
+        // "Last seen" is told as of the last answer, so it moves on though nothing else changed.
+        now={overview.dataUpdatedAt / 1000}
         onNavigate={navigate}
         onSetLogs={(peer, send, pull) => logs.mutate({ peer, send, pull })}
         onCheckKeys={() => check.mutate()}

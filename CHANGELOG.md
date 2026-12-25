@@ -50,6 +50,13 @@ merged changes by their commit titles. This file keeps the summary that people r
   page offered only another device.
 - Single sign-on works with a provider whose certificate comes from a private authority that the
   server's machine trusts (`SSL_CERT_FILE` in a container). It accepted only public ones.
+- **Two paired servers copy vaults when their certificates come from a private authority.** They paired
+  and then never connected again: the lasting connection trusted only public authorities.
+- After pairing, the server that showed the code asks plainly whether it may connect to the other one
+  when that is on a private network. It said "offline", and the approval was hidden under a sentence
+  about a changed identity key.
+- Pairing says when a code is wrong or used, or when the other server can't be reached. Several
+  buttons of the Federation page no longer report an error after doing what was asked.
 - Account security no longer says that an account without a master password signs in with one.
 - The web vault no longer logs a blocked script in the browser's console at every load.
 - **Single sign-on works from the Firefox extension.** Firefox never opened the provider's page, and the

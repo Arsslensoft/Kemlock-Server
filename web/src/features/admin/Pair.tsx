@@ -10,6 +10,7 @@ import {
   type Peer,
   type ServerView,
 } from '@/api/admin';
+import { isApiError } from '@/api/errors';
 import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { CopyButton } from '@/ui/CopyButton';
@@ -212,7 +213,15 @@ export function PairView({
         // The server's own name comes with the pairing session; until then the lede leaves it out.
         lede={session ? t('admin.pair.lede', { name: session.self.name }) : t('admin.pair.ledeBare')}
       />
-      {error ? <ErrorNotice error={error} /> : null}
+      {isApiError(error, 'pairing-failed') || isApiError(error, 'peer-unavailable') ? (
+        <Notice tone="error" live>
+          <p>
+            {t(isApiError(error, 'pairing-failed') ? 'admin.pair.error.refused' : 'admin.pair.error.unreachable')}
+          </p>
+        </Notice>
+      ) : error ? (
+        <ErrorNotice error={error} />
+      ) : null}
 
       <section className="card" aria-labelledby="h-s1">
         <div className="adm-head">

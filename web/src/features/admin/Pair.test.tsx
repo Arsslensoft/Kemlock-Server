@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { PairingState } from '@/api/admin';
+import { ApiError } from '@/api/errors';
 import { I18nProvider } from '@/i18n';
 import { renderWithIntl } from '@/test/render';
 import { NOW, SESSION, peer } from './fixtures';
@@ -44,7 +45,7 @@ describe('PairView, step 1', () => {
   it('shows this server\'s one-time code with its expiry, and makes a new one on request', async () => {
     const { onNewCode } = view({ code: { code: 'HXQ7-42MD-R9KT', expiresAt: NOW + 540 }, session: null });
     expect(screen.getByText('HXQ7-42MD-R9KT')).toBeInTheDocument();
-    expect(screen.getByText(/Works once\. Expires at .*, in 9 minutes\./)).toBeInTheDocument();
+    expect(screen.getByText(/Good for one try, right or wrong\. Expires at .*, in 9 minutes\./)).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Make a new code' }));
     expect(onNewCode).toHaveBeenCalled();
   });
@@ -79,6 +80,16 @@ describe('PairView, the connect form', () => {
     expect(screen.getByLabelText('Its address')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('Its one-time code')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('Its address')).toHaveAccessibleDescription(/Type the web address/);
+  });
+
+  it('says whether the code or the address is at fault', () => {
+    const problem = (status: number, slug: string) =>
+      new ApiError(status, { type: `urn:kemlock:problem:${slug}`, title: slug, status });
+    view({ code: null, session: null }, { error: problem(400, 'pairing-failed') });
+    expect(screen.getByRole('alert')).toHaveTextContent('good for one try');
+    cleanup();
+    view({ code: null, session: null }, { error: problem(502, 'peer-unavailable') });
+    expect(screen.getByRole('alert')).toHaveTextContent('could not be reached');
   });
 });
 

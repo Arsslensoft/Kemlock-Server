@@ -636,6 +636,10 @@
   position: relative;
   overflow-x: auto;
 }
+/* The last row, coloured under the pointer, ends where the card's rounded corners do. */
+.card > .table-wrap:last-child {
+  border-radius: 0 0 calc(var(--radius-card) - 1px) calc(var(--radius-card) - 1px);
+}
 .tbl {
   width: 100%;
   border-collapse: collapse;
