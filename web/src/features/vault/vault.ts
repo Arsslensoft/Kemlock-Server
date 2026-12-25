@@ -849,6 +849,10 @@ async function judgeServed(deps: VaultDeps, store: VaultStore, dto: ItemDto): Pr
     const listed = await listedExactly(deps, store, dto);
     if (stale()) return;
     if (!listed) {
+      // The floor must not come to say that this copy was accepted.
+      if (kept) floor.set(dto.id, kept);
+      else floor.delete(dto.id);
+      store.dirtyFloors.add(dto.owner);
       await hold(deps, store, floor, dto, 'older');
       return;
     }

@@ -279,6 +279,18 @@ describe('syncing with write signatures', () => {
     expect((await floors.load(ACCOUNT, OWN))[B]).toEqual({ revision: 1, hash, deleted: false });
   });
 
+  it('goes on refusing a live copy at the revision of a deletion it saw', async () => {
+    const floors = memoryFloorStore();
+    const run = setup(floors);
+    await run.sync(await signedItem(crypto, tombstone(B, 2)));
+    const back = await signedItem(crypto, await sealed(B, 2));
+    for (let read = 0; read < 2; read += 1) {
+      await run.sync(back);
+      expect(run.store.items.has(B)).toBe(false);
+      expect((await floors.load(ACCOUNT, OWN))[B]?.deleted).toBe(true);
+    }
+  });
+
   it('takes what a restored server serves as the base, however far behind the floor', async () => {
     const floors = memoryFloorStore();
     await setup(floors).sync(await signedItem(crypto, await sealed(A, 5)));
@@ -1002,6 +1014,23 @@ describe('what a space serves a browser that never saw it', () => {
     expect(run.shown()).toBeUndefined();
     // The listed copy shown beside it lets it in.
     await run.serve(undefined, run.listedCopy);
+    expect(run.shown()).toBe('other');
+  });
+
+  it('holds a copy until an answer serves the listed one, which an unchanged one does not', async () => {
+    // Siblings come on the last page of an answer that isn't 304, and a sibling that arrives
+    // without a new head moves no cursor: the next change of anything the account syncs ends it.
+    const run = await twoServers();
+    await run.serve(run.other);
+    run.deps.api.sync = async () => ({ notModified: true, cursor: 'c' });
+    await syncVault(run.deps, run.store);
+    expect(run.shown()).toBeUndefined();
+    const another = await inSpace(B, 1, 'another');
+    run.deps.api.sync = async () => ({
+      notModified: false,
+      page: { items: [another], cursor: 'd', more: false, siblings: [{ itemId: A, versions: [run.listedCopy] }] },
+    });
+    await syncVault(run.deps, run.store);
     expect(run.shown()).toBe('other');
   });
 
