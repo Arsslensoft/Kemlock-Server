@@ -223,11 +223,16 @@ impl SqlStore {
                 .one(self.reader())
                 .await
                 .store()?
-                .is_some_and(|account| account.opaque_record.is_none());
+                .is_some_and(|account| !has_password(&account));
             kept.insert(user, (name, paired && without_password));
         }
         Ok(kept)
     }
+}
+
+/// Whether a password record is held for the account: an older one, or an OPAQUE 4.0 one.
+fn has_password(account: &users::Model) -> bool {
+    account.opaque_record.is_some() || account.opaque2_record.is_some()
 }
 
 /// Has what `origin` says of the account `user`, which is its copy again, apply without waiting
@@ -332,7 +337,7 @@ impl AdminUserRepo for SqlStore {
             .one(&txn)
             .await
             .store()?
-            .is_some_and(|account| account.opaque_record.is_none());
+            .is_some_and(|account| !has_password(&account));
         let (Some(origin), true) = (origin, paired && without_password) else {
             txn.rollback().await.store()?;
             return Ok(false);

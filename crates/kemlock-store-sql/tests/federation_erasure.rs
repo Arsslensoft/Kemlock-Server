@@ -2418,6 +2418,23 @@ async fn a_kept_account_still_loses_devices_its_server_signs_out_and_can_be_give
         .await
         .expect("a password from before it was kept");
     assert_eq!(AdminUserRepo::give_back_kept(&store, cat).await, Ok(false));
+    // A newer password counts as one too.
+    let mut newer = vec![0; kemlock_domain::OPAQUE2_RECORD_LEN];
+    newer[0] = 2;
+    kept.opaque_record = Some(newer);
+    UserRepo::update(&store, &kept).await.expect("a password");
+    assert_eq!(
+        UserRepo::opaque2_record(&store, cat)
+            .await
+            .map(|r| r.is_some()),
+        Ok(true)
+    );
+    assert_eq!(AdminUserRepo::give_back_kept(&store, cat).await, Ok(false));
+    let row = AdminUserRepo::user_row(&store, cat)
+        .await
+        .expect("read")
+        .expect("a row");
+    assert!(!row.can_return);
 }
 
 /// Whoever held the account as a copy could leave ways back into it: allowing it here takes them
