@@ -8,7 +8,7 @@
 
 use crate::home::VaultFederation;
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
-use crate::members::{MemberAccount, SignedOutDevice};
+use crate::members::{MemberAccount, MemberDevice, SignedOutDevice};
 use crate::message::OfferState;
 use crate::ports::Peer;
 use kemlock_app::ports::StoreError;
@@ -430,6 +430,20 @@ pub trait MemberStore: Send + Sync {
         _user: UserId,
         _vouched: &[ServerId],
         _devices: &[SignedOutDevice],
+    ) -> impl Future<Output = R<u64>> + Send {
+        ready(Ok(0))
+    }
+
+    /// For an account kept from `origin` that no admin has allowed yet: signs out each device
+    /// held here that another server listed for it (one that never registered at this server) and
+    /// that `listed`, what `origin` lists for it now, no longer holds. A registration is still
+    /// listed under the same id and time, with the same key where the device here has one. It
+    /// only ever takes away. Returns how many devices went.
+    fn sign_out_unlisted_devices(
+        &self,
+        _origin: ServerId,
+        _user: UserId,
+        _listed: &[MemberDevice],
     ) -> impl Future<Output = R<u64>> + Send {
         ready(Ok(0))
     }

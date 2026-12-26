@@ -1251,12 +1251,16 @@ for a fresh sign-in and is audited). Until then its profile says `awaitsAdmin` a
 Kit and emergency contacts: whoever held it as a copy could have left them, and the person adds
 their own again. The devices already listed keep working, and the dialog says how many there are.
 
-While it still waits, the server it was kept from may go on signing its devices out, in the
-signed-out lists of its spaces, so a device lost there stops signing in here too. Nothing else it
-says is taken: no new device, key, password or role. Where that server is paired again and the
-account has no password here, an admin may instead let it look after the account again (Users,
-"Let <host> look after it again", step-up and audit, `POST /admin/v1/users/{id}/give-back`): the
-account is a copy of that server once more.
+While it still waits, the server it was kept from may go on signing its devices out, so a device
+lost there stops signing in here too: by the signed-out lists of its spaces, and, where it homes a
+shared space that has the person as a member, by the account record it sends. That record is refused
+as a whole, but a device it no longer lists (the same id and registration time, and the same key
+where the device here has one) is signed out, unless the device registered at this server itself.
+Records of two spaces have no order between them, so a device that the newest record of any of those
+spaces still lists stays. Nothing else the server says is taken: no new device, key, password or
+role. Where that server is paired again and the account has no password here, an admin may instead
+let it look after the account again (Users, "Let <host> look after it again", step-up and audit,
+`POST /admin/v1/users/{id}/give-back`): the account is a copy of that server once more.
 
 It stays kept. If the server it came from shares a space with that person again, the space treats
 them as any account that lives here and was not in it: they are left out (the log says so). An offer

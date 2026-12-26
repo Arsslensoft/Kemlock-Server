@@ -886,6 +886,13 @@ impl<S: FedStore> Replica<S> {
         for record in &signed_out {
             self.apply_signed_out_record(record).await;
         }
+        // Kept and not allowed yet: no record is applied, but this may be the member record that
+        // says the account's newest list counts.
+        if let Ok(Some(from)) = self.store.kept_from(user).await
+            && from == settings.home
+        {
+            self.sign_out_unlisted(from, user).await;
+        }
         // Never an old record over a newer copy.
         if let Some(record) = account
             && matches!(self.may_apply_again(record, settings.home).await, Ok(true))

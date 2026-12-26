@@ -184,6 +184,10 @@ struct Extras {
     accounts_applied: Vec<(ServerId, UserId)>,
     /// The signed-out lists applied, as (the home that signed them, the user).
     sign_outs_applied: Vec<(ServerId, UserId)>,
+    /// What `kept_from` answers, where a test says.
+    kept: HashMap<UserId, ServerId>,
+    /// The sign-outs of unlisted devices asked for: the origin, the user and the ids listed.
+    listed_for_kept: Vec<(ServerId, UserId, Vec<kemlock_domain::DeviceId>)>,
     /// The vaults whose home records can't be read, as a corrupt row leaves them.
     unreadable: HashSet<Owner>,
     /// The accounts that live here, for `member_account`.
@@ -442,6 +446,16 @@ impl MemoryStore {
     /// The signed-out lists applied so far, as (the home that signed them, the user).
     pub fn applied_sign_outs(&self) -> Vec<(ServerId, UserId)> {
         self.extras().sign_outs_applied.clone()
+    }
+
+    /// Makes `user` an account kept from `origin` that no admin has allowed yet.
+    pub fn set_kept_from(&self, user: UserId, origin: ServerId) {
+        self.extras().kept.insert(user, origin);
+    }
+
+    /// The sign-outs of unlisted devices asked for so far: the origin, the user and what it lists.
+    pub fn listed_for_kept(&self) -> Vec<(ServerId, UserId, Vec<kemlock_domain::DeviceId>)> {
+        self.extras().listed_for_kept.clone()
     }
 
     /// The space records applied at this replica, in order.
@@ -1359,6 +1373,23 @@ impl crate::extra::MemberStore for MemoryStore {
         _devices: &[crate::members::SignedOutDevice],
     ) -> Result<u64, StoreError> {
         self.extras().sign_outs_applied.push((signer, user));
+        Ok(0)
+    }
+
+    async fn kept_from(&self, user: UserId) -> Result<Option<ServerId>, StoreError> {
+        Ok(self.extras().kept.get(&user).copied())
+    }
+
+    async fn sign_out_unlisted_devices(
+        &self,
+        origin: ServerId,
+        user: UserId,
+        listed: &[crate::members::MemberDevice],
+    ) -> Result<u64, StoreError> {
+        let mut ids: Vec<_> = listed.iter().map(|device| device.id).collect();
+        ids.sort();
+        ids.dedup();
+        self.extras().listed_for_kept.push((origin, user, ids));
         Ok(0)
     }
 

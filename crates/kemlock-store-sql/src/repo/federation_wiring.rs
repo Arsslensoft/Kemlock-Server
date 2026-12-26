@@ -1025,6 +1025,38 @@ impl MemberStore for SqlStore {
         Ok(gone)
     }
 
+    async fn sign_out_unlisted_devices(
+        &self,
+        origin: ServerId,
+        user: UserId,
+        listed: &[MemberDevice],
+    ) -> Result<u64, StoreError> {
+        // Asked of the marker now: allowed or given back since, the account loses nothing here.
+        if self.kept_from(user).await? != Some(origin) {
+            return Ok(0);
+        }
+        let held = devices::Entity::find()
+            .filter(devices::Column::UserId.eq(user.0))
+            // A device that registered here is this server's to judge: `origin` never listed it.
+            .filter(devices::Column::RegisteredJkt.is_null())
+            .all(self.writer())
+            .await
+            .store()?;
+        let mut gone = 0;
+        for device in held {
+            let still = listed.iter().any(|said| {
+                said.id.0 == device.id
+                    && said.created_at == device.created_at.unix_timestamp()
+                    && (device.dpop_jkt.is_none() || said.dpop_jkt == device.dpop_jkt)
+            });
+            if !still {
+                DeviceRepo::remove_signed_out(self, DeviceId(device.id)).await?;
+                gone += 1;
+            }
+        }
+        Ok(gone)
+    }
+
     async fn member_records_replayed(&self) -> Result<bool, StoreError> {
         Ok(self.setting(RECORDS_REPLAYED_SETTING).await?.is_some())
     }

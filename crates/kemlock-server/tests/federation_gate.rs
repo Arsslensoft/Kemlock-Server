@@ -3199,3 +3199,124 @@ async fn a_kept_account_stays_kept_and_takes_a_password_once_an_admin_allows_it(
             .is_some()
     );
 }
+
+/// A registration of `user` with the key `key`, made now.
+fn keyed_device(user: UserId, key: &DpopSigner) -> Device {
+    Device {
+        id: DeviceId::random(),
+        user,
+        name: "A device".to_owned(),
+        kind: DeviceKind::KemlockAndroid,
+        dpop_jkt: Some(key.thumbprint()),
+        created_at: OffsetDateTime::now_utc(),
+        last_seen_at: OffsetDateTime::now_utc(),
+    }
+}
+
+/// Homes `space` on `a`, copies it to `b`, has its member save something of their own at `b`, and
+/// stops and starts the copy again: `b` keeps the account, which the space now comes without.
+async fn keep_at_the_replica(a: &Node, b: &Node, space: SpaceId, member: UserId) {
+    let vault = Owner::Space(space);
+    replicate_space(a, b, space).await;
+    ItemStore::put(
+        b.store(),
+        draft(ItemId::random(), Owner::User(member), None, 1, 2_000),
+    )
+    .await
+    .expect("an item");
+    a.facade
+        .set_policy(vault, Policy::Local, Vec::new())
+        .await
+        .expect("no longer shared");
+    a.visit(b).await;
+    replicate_space(a, b, space).await;
+    assert_eq!(
+        MemberStore::account_standing(b.store(), member)
+            .await
+            .expect("a read"),
+        AccountStanding::Local,
+        "kept"
+    );
+}
+
+/// The server a kept account came from says nothing this one takes, but for one thing: a device
+/// it no longer lists is signed out here too, by the account record it sends.
+#[tokio::test]
+async fn an_account_record_from_the_server_a_kept_account_came_from_signs_devices_out() {
+    let fabric = Arc::new(Fabric::default());
+    let a = Node::new("gone-a", &fabric).await;
+    let b = Node::new("gone-b", &fabric).await;
+    pair(&a, &b).await;
+    let owner = new_user("owner@example.org");
+    let mut member = new_user("kim@example.org");
+    for user in [&owner, &member] {
+        UserRepo::insert(a.store(), user).await.expect("an account");
+    }
+    let [phone_key, tablet_key, laptop_key, new_key] =
+        [(); 4].map(|()| Arc::new(DpopSigner::es256()));
+    let phone = keyed_device(member.id, &phone_key);
+    let tablet = keyed_device(member.id, &tablet_key);
+    for device in [&phone, &tablet] {
+        DeviceRepo::upsert(a.store(), device)
+            .await
+            .expect("a device");
+    }
+    let (space, _) = make_space(&a, &[&owner, &member], false).await;
+    keep_at_the_replica(&a, &b, space, member.id).await;
+    // Registered at B itself while it waits: A never listed it.
+    let laptop = keyed_device(member.id, &laptop_key);
+    DeviceRepo::register(b.store(), &laptop)
+        .await
+        .expect("registered");
+    let user = member.id;
+    let at_b = async || {
+        let mut ids: Vec<DeviceId> = DeviceRepo::list(b.store(), user)
+            .await
+            .expect("devices")
+            .iter()
+            .map(|d| d.id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    let sorted = |mut ids: Vec<DeviceId>| {
+        ids.sort();
+        ids
+    };
+    assert_eq!(at_b().await, sorted(vec![phone.id, tablet.id, laptop.id]));
+
+    // At A the tablet is signed out, a device is added and the name changes.
+    DeviceRepo::remove_signed_out(a.store(), tablet.id)
+        .await
+        .expect("signed out");
+    let added = keyed_device(member.id, &new_key);
+    DeviceRepo::upsert(a.store(), &added)
+        .await
+        .expect("a device");
+    member.name = Some("Said by A".to_owned());
+    member.updated_at = OffsetDateTime::now_utc();
+    UserRepo::update(a.store(), &member).await.expect("renamed");
+    a.visit(&b).await;
+    b.visit(&a).await;
+
+    assert_eq!(at_b().await, sorted(vec![phone.id, laptop.id]));
+    assert!(refuses_device(&Phone::new(&b, &tablet_key), tablet.id).await);
+    Phone::new(&b, &phone_key).sign_in(phone.id).await;
+    let held = UserRepo::by_id(b.store(), member.id)
+        .await
+        .expect("a read")
+        .expect("the account");
+    assert_ne!(held.name, member.name, "nothing else is taken");
+
+    // Once an admin allowed the account, A has no say in it at all.
+    assert_eq!(
+        AdminUserRepo::allow_kept(b.store(), member.id).await,
+        Ok(true)
+    );
+    DeviceRepo::remove_signed_out(a.store(), phone.id)
+        .await
+        .expect("signed out");
+    a.visit(&b).await;
+    b.visit(&a).await;
+    assert_eq!(at_b().await, sorted(vec![phone.id, laptop.id]));
+}

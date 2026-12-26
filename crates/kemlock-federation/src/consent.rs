@@ -16,6 +16,8 @@ use crate::message::{OfferState, Request, Response};
 use crate::ports::{PeerState, StoredHomeRecord};
 use crate::publish::{entity_key, whole_records};
 use crate::replicate::{Channel, FedStore, Replica};
+use crate::spaces::SpaceRecord;
+use kemlock_domain::spaces::MemberState;
 use kemlock_domain::{Owner, ServerId, UserId};
 use std::collections::HashMap;
 
@@ -573,9 +575,13 @@ impl<S: FedStore> Replica<S> {
                 return true;
             }
         };
-        if !matches!(record.vault, Owner::Space(_))
-            || !self.belongs_to(record.vault, gone.user).await
-        {
+        if !matches!(record.vault, Owner::Space(_)) {
+            return true;
+        }
+        // A kept account is left out of the space when it is shared again, and the server it was
+        // kept from may still sign its devices out.
+        let kept = self.store.kept_from(gone.user).await;
+        if kept != Ok(Some(record.signer)) && !self.belongs_to(record.vault, gone.user).await {
             return true;
         }
         // The servers this space has a record of the account by. A space whose home was never
@@ -713,6 +719,72 @@ impl<S: FedStore> Replica<S> {
         Ok(())
     }
 
+    /// Signs out the devices of the kept account `user` that `origin`, the server it was kept
+    /// from, no longer lists. `false` when the store failed, so it is worth doing again.
+    ///
+    /// Home records are ordered within one vault only, and nothing orders the account records of
+    /// two. So what is read is the newest record of every vault `origin` is the home of and still
+    /// shares, and a device any of them lists stays: an older record never signs out what a newer
+    /// one lists. A space whose records don't have the person as a member any more is left out,
+    /// since its account record is as old as the day they left it.
+    pub(crate) async fn sign_out_unlisted(&self, origin: ServerId, user: UserId) -> bool {
+        let Ok(vaults) = self.store.list_vaults().await else {
+            return false;
+        };
+        let key = user.0.as_bytes();
+        let mut listed: Option<Vec<members::MemberDevice>> = None;
+        for settings in vaults {
+            if settings.home != origin
+                || settings.policy != Policy::Federated
+                || self.home_stopped_sharing(origin, settings.owner)
+            {
+                continue;
+            }
+            // Not read is not "lists nothing": nothing goes until every vault can be read.
+            let records = match self.held_home_records(settings.owner).await {
+                Ok(records) => whole_records(&records),
+                Err(e) => {
+                    tracing::warn!(error = %e, "the records of a vault could not be read");
+                    return false;
+                }
+            };
+            let newest = |kind: &str| {
+                records.iter().rev().find(|r| {
+                    r.signer == origin
+                        && r.kind == kind
+                        && entity_key(&r.payload).as_deref() == Some(key.as_slice())
+                })
+            };
+            let belongs = match settings.owner {
+                Owner::User(owner) => owner == user,
+                Owner::Space(space) => newest(crate::spaces::KIND_MEMBER).is_some_and(|r| {
+                    matches!(
+                        SpaceRecord::from_record(space, &r.kind, &r.payload),
+                        Ok(Some(SpaceRecord::Member(m))) if m.state == MemberState::Confirmed
+                    )
+                }),
+            };
+            let account = newest(members::KIND)
+                .and_then(carried_account)
+                .filter(|account| belongs && account.id == user);
+            if let Some(account) = account {
+                listed.get_or_insert_default().extend(account.devices);
+            }
+        }
+        let Some(listed) = listed else {
+            return true;
+        };
+        if let Err(e) = self
+            .store
+            .sign_out_unlisted_devices(origin, user, &listed)
+            .await
+        {
+            tracing::warn!(error = %e, "a kept account's devices could not be signed out");
+            return false;
+        }
+        true
+    }
+
     /// Applies a `member-account` or `member-heir` home record this server stored as applied.
     /// `false` when the store failed, so it is worth doing again.
     pub(crate) async fn apply_member_record(&self, record: &HomeRecord) -> bool {
@@ -730,6 +802,18 @@ impl<S: FedStore> Replica<S> {
         };
         if origin.is_some() && !matches!(record.vault, Owner::Space(_)) {
             return true;
+        }
+        // Kept from the server that signed this, and not allowed yet: the record is refused as a
+        // whole, and only the devices it no longer lists are signed out.
+        match self.store.kept_from(account.id).await {
+            Ok(Some(from)) if origin.is_none() && from == record.signer => {
+                return self.sign_out_unlisted(from, account.id).await;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(error = %e, "a member account could not be read");
+                return false;
+            }
         }
         // The home may only publish accounts that belong to its vault: the owner of a personal
         // vault, or a confirmed member of a space as this server knows it. Otherwise the home of
@@ -869,11 +953,13 @@ mod tests {
     use super::*;
     use crate::extra::FedAdminRepo as _;
     use crate::memory::MemoryStore;
-    use crate::ports::VaultRepo;
+    use crate::ports::{HomeStatus, VaultRepo};
     use crate::suite::Suite;
     use crate::testing::identity;
-    use kemlock_domain::{DeviceKind, KdfParams, SpaceId, UserId};
+    use kemlock_domain::spaces::{CustomPermissions, Member, SpaceRole};
+    use kemlock_domain::{DeviceId, DeviceKind, KdfParams, SpaceId, UserId};
     use std::sync::Arc;
+    use time::OffsetDateTime;
 
     const NOW: u64 = 1_800_000_000;
 
@@ -963,6 +1049,95 @@ mod tests {
             .await;
         assert_eq!(r.store.applied_accounts(), vec![(home, member)]);
     }
+    /// Nothing orders the account records of two vaults, so a device any of the newest ones
+    /// lists stays, whichever of them arrived last.
+    #[tokio::test]
+    async fn an_older_record_signs_out_nothing_a_newer_one_of_a_kept_account_lists() {
+        let r = replica();
+        let me = r.server_id();
+        let origin = ServerId::random();
+        let user = UserId::random();
+        r.store.set_kept_from(user, origin);
+        let listing = |ids: &[DeviceId]| {
+            let mut account = account(user);
+            account.devices = ids
+                .iter()
+                .map(|&id| members::MemberDevice {
+                    id,
+                    ..account.devices[0].clone()
+                })
+                .collect();
+            account
+        };
+        let mut made = 0;
+        let mut held = async |space: SpaceId, kind: &str, payload: Vec<u8>| {
+            made += 1;
+            let record = HomeRecord {
+                vault: Owner::Space(space),
+                index: crate::home::home_index(1, made),
+                epoch: 1,
+                kind: kind.to_owned(),
+                payload,
+                signer: origin,
+            };
+            let stored = StoredHomeRecord {
+                signed: Vec::new(),
+                record: record.clone(),
+                status: HomeStatus::Applied,
+            };
+            r.store.put_home_record(&stored).await.expect("held");
+            record
+        };
+        let [phone, tablet, watch, laptop] = [(); 4].map(|()| DeviceId::random());
+        let [first, second, left] = [(); 3].map(|()| SpaceId::random());
+        for space in [first, second, left] {
+            let vault = Owner::Space(space);
+            r.store
+                .put_vault(&VaultFederation::federated(vault, origin, vec![me]))
+                .await
+                .expect("a vault");
+        }
+        let member = |space| {
+            SpaceRecord::Member(Member {
+                space,
+                user,
+                role: SpaceRole::Member,
+                custom: CustomPermissions::NONE,
+                state: MemberState::Confirmed,
+                invited_by: user,
+                invited_at: OffsetDateTime::UNIX_EPOCH,
+                accepted_at: None,
+                sealed_space_key: None,
+                sealed_by: None,
+                key_version: None,
+                confirmation: None,
+                revoked_at: None,
+            })
+            .payload(space)
+        };
+        let kind = crate::spaces::KIND_MEMBER;
+        held(first, kind, member(first)).await;
+        held(second, kind, member(second)).await;
+        held(first, members::KIND, listing(&[phone, watch]).to_payload()).await;
+        held(first, members::KIND, listing(&[phone, tablet]).to_payload()).await;
+        let older = held(second, members::KIND, listing(&[phone]).to_payload()).await;
+        // Frozen on the day the person left that space.
+        let gone = SpaceRecord::MemberGone(user).payload(left);
+        held(left, kind, gone).await;
+        let frozen = held(left, members::KIND, listing(&[laptop]).to_payload()).await;
+
+        let mut both = vec![phone, tablet];
+        both.sort();
+        for record in [&older, &frozen] {
+            r.apply_home_record(record).await;
+        }
+        assert_eq!(
+            r.store.listed_for_kept(),
+            vec![(origin, user, both.clone()), (origin, user, both)]
+        );
+        assert!(r.store.applied_accounts().is_empty(), "refused as a whole");
+    }
+
     #[tokio::test]
     async fn a_copy_whose_bundle_does_not_verify_under_its_own_key_is_refused() {
         let r = replica();
