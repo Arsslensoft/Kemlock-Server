@@ -182,6 +182,16 @@ verifying the email of a new account (below) does not change this answer. What l
 
 If who has an account is private, keep sign-ups closed and invite people.
 
+### Turning the web vault off (`KEMLOCK_ALLOW_WEB_VAULT`)
+
+On by default. With "Allow the web vault" off in the console, or `KEMLOCK_ALLOW_WEB_VAULT=false`, nobody can
+sign in to this server from a browser; the phone app and the browser extension go on working. That
+covers admins too, and the admin console is part of the same pages: whoever is signed in stays signed
+in, but nobody new gets in.
+
+To open it again after the last admin signed out, start the server with `KEMLOCK_ALLOW_WEB_VAULT=true`. The
+variable wins over what the console saved, so the web vault stays on for as long as it is set.
+
 ### Verifying the email of a new account (`KEMLOCK_SIGNUPS_VERIFY`)
 
 Off by default. When it is on and the server can send mail (`KEMLOCK_SMTP_HOST` is set), an account made on

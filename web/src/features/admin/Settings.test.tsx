@@ -353,6 +353,13 @@ describe('the hint under each switch', () => {
     ).toBeInTheDocument();
   });
 
+  it('warns that turning the web vault off shuts admins out, and says how to undo it', () => {
+    view({ settings: [setting({ key: 'allow_web_vault', group: 'security', kind: 'bool', value: 'true' })] });
+    expect(screen.getByRole('switch', { name: 'Allow the web vault' })).toHaveAccessibleDescription(
+      /admins included.*KEMLOCK_ALLOW_WEB_VAULT=true/,
+    );
+  });
+
   it('is the description of its switch, not part of its name', () => {
     view({ settings: SWITCHES });
     const named = (name: string) => screen.getByRole('switch', { name });
