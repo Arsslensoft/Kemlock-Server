@@ -79,6 +79,19 @@ function Offer({
   );
 }
 
+/** A server's address and country, without the address where the name over it already says all of it. */
+function ServerPlace({ server }: { server: { name: string; address: string; country?: string | null } }) {
+  const address = server.address === `https://${server.name}` ? '' : server.address;
+  if (!address && !server.country) return null;
+  return (
+    <div className="adm-cell-sub adm-break">
+      {address ? <span className="mono">{address}</span> : null}
+      {address && server.country ? ' · ' : ''}
+      {server.country}
+    </div>
+  );
+}
+
 function stateTag(state: PeerState): string {
   return state === 'online'
     ? 'tag ok'
@@ -361,13 +374,9 @@ export function FederationView({
               <tr>
                 <td>
                   <div>
-                    {self.name} <span className="hint">{t('admin.fed.thisServer')}</span>
+                    {self.name} <span className="hint adm-whole">{t('admin.fed.thisServer')}</span>
                   </div>
-                  <div className="adm-cell-sub adm-break">
-                    <span className="mono">{self.address}</span>
-                    {self.database ? ` · ${self.database}` : ''}
-                    {self.country ? ` · ${self.country}` : ''}
-                  </div>
+                  <ServerPlace server={self} />
                   <div className="adm-cell-sub">{t('admin.fed.runByYou')}</div>
                 </td>
                 <td data-label={t('admin.fed.col.state')}>
@@ -391,11 +400,7 @@ export function FederationView({
                 <tr key={peer.serverId}>
                   <td>
                     <div>{peer.name}</div>
-                    <div className="adm-cell-sub adm-break">
-                      <span className="mono">{peer.address}</span>
-                      {peer.database ? ` · ${peer.database}` : ''}
-                      {peer.country ? ` · ${peer.country}` : ''}
-                    </div>
+                    <ServerPlace server={peer} />
                     <div className="adm-cell-sub">
                       {t(...runBy(peer))}
                     </div>
@@ -568,7 +573,7 @@ export function FederationView({
                       <div className="adm-cell-sub adm-break">
                         {vault.waitingChanges > 0
                           ? t('admin.fed.waiting', { n: vault.waitingChanges })
-                          : vault.kind === 'personal'
+                          : vault.kind === 'personal' && vault.ownerEmail !== name
                             ? (vault.ownerEmail ?? '')
                             : ''}
                       </div>

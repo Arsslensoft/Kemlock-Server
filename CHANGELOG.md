@@ -38,6 +38,9 @@ merged changes by their commit titles. This file keeps the summary that people r
   connected to this one, as what is saved here does. They saw it at their next look, up to 30
   seconds later.
 - A server that stops is shown as offline after about 3 minutes, not up to 5.
+- **The tables of the Federation page line up.** On a phone a row's name, its details and its
+  buttons started at three different places, and on a wide screen addresses and e-mails broke in the
+  middle of a word. An address or an owner is no longer written twice.
 - A sign-in request names the other device's network as 203.0.113.x, not as 203.0.113.0/24.
 - **The web vault no longer saves a second contact for a PGP key, or the same code twice.** The apps
   keep one of each, so the other one disappeared at the next sync. It now names the one you have.

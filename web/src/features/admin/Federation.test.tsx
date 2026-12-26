@@ -73,6 +73,21 @@ describe('FederationView', () => {
     expect(screen.getAllByText('Run by you')).toHaveLength(2);
   });
 
+  it('writes an address only where the server’s name does not say it already, and an owner once', () => {
+    const [peer, ...others] = OVERVIEW.peers;
+    const [vault] = OVERVIEW.vaults;
+    if (!peer || !vault) throw new Error('nothing to show');
+    view({
+      ...OVERVIEW,
+      peers: [{ ...peer, name: 'vault.example.co', address: 'https://vault.example.co' }, ...others],
+      vaults: [{ ...vault, kind: 'personal', ownerEmail: 'ada@example.co', waitingChanges: 0 }],
+    });
+    expect(screen.getAllByText('vault.example.co').length).toBeGreaterThan(0);
+    expect(screen.queryByText('https://vault.example.co')).toBeNull();
+    for (const other of others) expect(screen.getAllByText(other.address).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('ada@example.co')).toHaveLength(1);
+  });
+
   it('turns the event-log switches on and off one at a time', async () => {
     const { onSetLogs } = view();
     const user = userEvent.setup();

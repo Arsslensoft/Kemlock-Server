@@ -196,6 +196,7 @@
 /* What scrolls under the buttons must not show through, so the row's wash goes over the surface. */
 .tbl.adm-pinned tbody tr:hover td:last-child {
   background: linear-gradient(var(--hover-wash), var(--hover-wash)), var(--surface);
+  background-clip: padding-box;
 }
 .tbl.adm-pinned .adm-row-actions {
   flex-direction: column;
@@ -209,18 +210,27 @@
  * Federation's two tables have many columns. They give up padding, and let titles, addresses and
  * names break, so that nothing scrolls under the buttons at 1280 px.
  */
-.card .tbl.adm-fed :is(th, td) {
-  padding-left: 8px;
-  padding-right: 8px;
-}
-.card .tbl.adm-fed :is(th, td):first-child {
-  padding-left: 20px;
-}
-.card .tbl.adm-fed :is(th, td):last-child {
-  padding-right: 16px;
+@media (min-width: 641px) {
+  .card .tbl.adm-fed :is(th, td) {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .card .tbl.adm-fed :is(th, td):first-child {
+    padding-left: 20px;
+  }
+  .card .tbl.adm-fed :is(th, td):last-child {
+    padding-right: 16px;
+  }
+  /* An address or an e-mail is what a row is known by: it breaks only when it is a long one. */
+  .card .tbl.adm-fed td:first-child .adm-break {
+    min-width: 200px;
+  }
 }
 .tbl.adm-fed th {
   white-space: normal;
+}
+.adm-whole {
+  white-space: nowrap;
 }
 .adm-fed .adm-break {
   min-width: 150px;
