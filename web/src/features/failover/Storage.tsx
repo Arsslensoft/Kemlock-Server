@@ -10,7 +10,7 @@ import { Notice } from '@/ui/Notice';
 import '@/styles/tools.css';
 import { timeAgo } from '@/features/vault/kinds';
 import { useVaults } from '@/features/vault/vaults';
-import { placementApi, placementQuery } from './queries';
+import { placementApi, placementPageQuery, placementQuery } from './queries';
 
 function statusOf(server: PlacementServer): { label: MessageId; tone: 'on' | 'off' | 'idle' } {
   if (server.waiting) return { label: 'failover.status.waiting', tone: 'idle' };
@@ -179,7 +179,7 @@ export function named(placement: Placement, labelOf: (owner: string) => string):
 export default function Storage() {
   const t = useT();
   const client = useQueryClient();
-  const { data, isLoading, error } = useQuery(placementQuery);
+  const { data, isLoading, error } = useQuery(placementPageQuery);
   // The server can't read a space's name, so it sends the start of its id: the names are opened here.
   const vaults = useVaults([]);
   const cancel = useMutation({

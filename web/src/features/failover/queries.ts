@@ -15,3 +15,6 @@ export const placementQuery = queryOptions({
   staleTime: (query) => (query.state.data === null ? 300_000 : 10_000),
   retry: false,
 });
+
+/** For the page about where the vault is stored: an admin may have started copying since the last answer. */
+export const placementPageQuery = queryOptions({ ...placementQuery, refetchOnMount: 'always' });
