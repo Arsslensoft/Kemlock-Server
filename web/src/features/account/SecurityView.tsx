@@ -201,8 +201,6 @@ export function SecurityView({
             <CryptoDetails />
           </section>
 
-          {ownFingerprint ? <FingerprintCard fingerprint={ownFingerprint} hint={t('security.fingerprint.hint')} /> : null}
-
           <section className="card" aria-labelledby="h-2fa">
             <div className="card-head">
               <div className="grow">
@@ -382,6 +380,7 @@ export function SecurityView({
         <div className="acct-col">
           {firstPassword ? <FirstPasswordCard {...firstPassword} /> : null}
           <EmergencyCard {...emergency} />
+          {ownFingerprint ? <FingerprintCard fingerprint={ownFingerprint} hint={t('security.fingerprint.hint')} /> : null}
 
           {signedWrites ? <SignedWritesCard {...signedWrites} /> : null}
           {deleteAccount ? <DeleteAccountCard {...deleteAccount} /> : null}
