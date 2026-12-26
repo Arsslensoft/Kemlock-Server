@@ -17,7 +17,8 @@ const onP = async () => {
 // The web lists 25 at a time, so its search is filled in too
 const onW = async () => await km.getByRole('link', { name: item }).count() > 0;
 const onE = async () => JSON.stringify(await X.call('logins', {})).includes(item);
-const r = await ensure('robin', '/spaces'), k = await ensure('kai', '/spaces'); const rm = r.locator('main'), km = k.locator('main');
+// A new Robin each time: a space can't be deleted, and an account in dozens of them reaches the limit of requests a minute.
+const r = await newcomer('robin15', 'Robin Hale'); await go(r, '/spaces', 1200); const k = await ensure('kai', '/spaces'); const rm = r.locator('main'), km = k.locator('main');
 await X.open(); if (!(await X.call('popup')).state.unlocked) await X.call('unlock', { password: st.people.kai.extensionPassword });
 const kaiFp = await numbers(k), robinFp = await numbers(r); let space, itemPath;
 await step('X-15 Robin makes a space and invites Kai', async () => {

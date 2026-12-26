@@ -104,7 +104,7 @@ each other.
 | M-03 | Send a signed message | GnuPG says the signature is good | No | pass (FairEmail, K-9) |
 | M-04 | Send an encrypted and signed message to Max | The server's copy holds no plain text; GnuPG opens it with Max's key | No | pass (FairEmail, K-9, Thunderbird) |
 | M-05 | Open a message GnuPG encrypted to Ada and signed as Max | The text shows, with a good signature from Max | No | pass (FairEmail, K-9, Thunderbird) |
-| M-06 | The same with an attachment | The file is the same (SHA-256) | No | pass (FairEmail, K-9, Thunderbird); SHA-256 compared for a file of 150 kB saved by Thunderbird |
+| M-06 | The same with an attachment | The file is the same (SHA-256) | No | pass (FairEmail, K-9, Thunderbird); SHA-256 compared for files that Thunderbird saved and FairEmail opened |
 | M-07 | Open a message changed after it was signed | The app says the signature is bad | No | pass (FairEmail, K-9, Thunderbird). For a mail that is only signed, K-9 and Thunderbird show a grey question mark, which says "end-to-end signature contained an error" when tapped |
 | M-08 | Open a message for a key the vault does not hold | A clear message, no crash | No | pass (FairEmail, K-9, Thunderbird) |
 | M-09 | Encrypt to an address with no key | The app says which address has none | No | FairEmail: pass after a fix. It sent the mail encrypted to the sender alone, and nobody was told. K-9 refuses, in its own words |
