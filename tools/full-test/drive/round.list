@@ -31,7 +31,7 @@ main 7777 200 20 s04-mailed-code
 main 7777 200 20 s03-address
 main 7777 250 20 s05-emergency
 main 7777 250 20 i01-sso
-main 7777 250 20 i06-only-sso
+main 7777 250 20 i06-password-refused
 main 7777 900 10 u-looks
 # fed starts and ends with the two servers paired, so that it can run again
 fed 7778 200 10 f06-end
