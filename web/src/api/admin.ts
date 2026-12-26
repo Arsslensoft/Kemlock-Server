@@ -162,6 +162,11 @@ export interface AdminUser {
   keptFrom?: string | null;
   /** That server is paired and the account has no password here: it can look after it again. */
   canReturn?: boolean;
+  /**
+   * A kept account that has a password here or a device that can still sign in, so allowing it
+   * leaves a way in.
+   */
+  canAllow?: boolean;
 }
 
 /**

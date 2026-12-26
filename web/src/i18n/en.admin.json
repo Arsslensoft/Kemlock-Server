@@ -347,6 +347,7 @@
   "admin.users.allow.body": "This account was kept after another server stopped sharing it. Once allowed, whoever signs in to it on their device can set a password here and it stays on this server. Only allow it if you know whose it is.",
   "admin.users.allow.removed": "Its passkeys, single sign-on links, Recovery Kit and emergency contacts are removed. The person adds them again.",
   "admin.users.allow.devices": "{n, plural, =0 {No devices are listed on it.} one {The device already listed on it keeps working.} other {The # devices already listed on it keep working.}}",
+  "admin.users.allow.nobody": "Nobody could sign in to this account, because it has no device that can still sign in. Give it back to the other server once that server is paired again, or delete the account.",
   "admin.users.giveBack": "Let {host} look after it again",
   "admin.users.giveBack.title": "Let {host} look after {who} again?",
   "admin.users.giveBack.body": "{host} decides the keys and devices of this account again, as before it was kept. Only do this if you trust that server with it.",

@@ -100,6 +100,19 @@ describe('UsersView', () => {
     expect(onAction).toHaveBeenCalledWith('allow', kept);
   });
 
+  it('says why a kept account nobody could sign in to is not allowed', async () => {
+    const kept = { ...(USERS[1] as (typeof USERS)[number]), keptFrom: 'https://vault.example.org:8443', canAllow: false };
+    const { onAction } = view({ users: [kept] });
+    const user = userEvent.setup();
+    await openMenu('Jordan Lee');
+    await user.click(screen.getByRole('menuitem', { name: 'Allow an account here' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/Nobody could sign in to this account.*or delete the account\./)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/are removed/)).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Allow an account here' })).toBeDisabled();
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
   it('gives a kept account back to its server only where that can be done', async () => {
     const kept = { ...(USERS[1] as (typeof USERS)[number]), keptFrom: 'https://vault.example.org:8443', canReturn: false };
     view({ users: [kept] });

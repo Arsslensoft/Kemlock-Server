@@ -46,6 +46,7 @@ export function describeAdminError(error: unknown): Described {
   if (isApiError(error, 'push-relay-no-address')) return { id: 'admin.settings.relayNoAddress' };
   if (isApiError(error, 'setting-read-only')) return { id: 'admin.refused.readOnly' };
   if (isApiError(error, 'account-kept-here')) return { id: 'admin.refused.accountKeptHere' };
+  if (isApiError(error, 'account-no-way-in')) return { id: 'admin.users.allow.nobody' };
   if (['wrong-state', 'not-configured', 'invalid-request'].some((slug) => isApiError(error, slug))) {
     const refusal = REFUSALS.find(([words]) => (error as ApiError).detail?.includes(words));
     if (refusal) return { id: refusal[1] };

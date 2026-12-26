@@ -38,6 +38,11 @@ const ASKS = {
 
 type Asked = { action: keyof typeof ASKS; user: AdminUser };
 
+/** The server refuses to allow an account nobody could then sign in to: said instead of asked. */
+function nobodyCouldSignIn({ action, user }: Asked): boolean {
+  return action === 'allow' && user.canAllow === false;
+}
+
 /** What the words about an account are filled in with. */
 function valuesFor(user: AdminUser) {
   return { who: user.name ?? user.email, host: hostOf(user.keptFrom ?? ''), n: user.devices };
@@ -474,12 +479,17 @@ export function UsersView(props: UsersViewProps) {
         title={asked ? t(ASKS[asked.action].title, valuesFor(asked.user)) : ''}
         confirmLabel={asked ? t(ASKS[asked.action].confirm, valuesFor(asked.user)) : ''}
         pending={props.busy}
+        blocked={asked !== null && nobodyCouldSignIn(asked)}
         onConfirm={async () => {
           if (asked && (await props.onAction(asked.action, asked.user)) === false) return;
           setAsked(null);
         }}
       >
-        {asked ? ASKS[asked.action].body.map((id) => <p key={id}>{t(id, valuesFor(asked.user))}</p>) : null}
+        {asked
+          ? (nobodyCouldSignIn(asked) ? (['admin.users.allow.nobody'] as const) : ASKS[asked.action].body).map((id) => (
+              <p key={id}>{t(id, valuesFor(asked.user))}</p>
+            ))
+          : null}
         {props.error ? <ErrorNotice error={props.error} /> : null}
       </ConfirmDialog>
     </>
