@@ -6,6 +6,7 @@
 //! in one transaction: an upsert of its entity, with the grants of a collection and the key copies
 //! of a member replaced as a set, or the removal of an entity that is gone.
 
+use super::federation_wiring::unclaimed;
 use crate::error::StoreResult;
 use crate::store::SqlStore;
 use crate::tables::space_tables::{collections, groups};
@@ -14,6 +15,7 @@ use kemlock_app::ports::{StoreError, UserRepo};
 use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
 use kemlock_domain::spaces::{CollectionId, Grantee, GroupId, MemberState, SpaceState};
 use kemlock_domain::{Owner, SpaceId, UserId};
+use kemlock_federation::extra::MemberStore;
 use kemlock_federation::home::Policy;
 use kemlock_federation::ports::VaultRepo;
 use kemlock_federation::spaces::{PolicyState, SpaceMirror, SpaceRecord, SpaceSnapshot};
@@ -51,6 +53,16 @@ impl SqlStore {
         };
         if space_fed.home == self.origin() {
             return Ok(false);
+        }
+        // An account kept here when that server stopped sharing it, and shared again.
+        if MemberStore::kept_from(self, user).await? == Some(space_fed.home) {
+            let claimed = !UserRepo::by_id(self, user)
+                .await?
+                .is_some_and(|account| unclaimed(&account));
+            if claimed {
+                tracing::warn!(%space, %user, "a space shared again leaves out a person whose account this server keeps as its own: they have a password here, or are an admin");
+            }
+            return Ok(claimed);
         }
         let personal = VaultRepo::get_vault(self, Owner::User(user)).await?;
         let federated_to_home = personal.is_some_and(|v| {

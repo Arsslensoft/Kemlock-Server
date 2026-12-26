@@ -471,6 +471,12 @@ pub trait MemberStore: Send + Sync {
         ready(Ok(None))
     }
 
+    /// The server the account `user` came from, where this server keeps it as its own because
+    /// that server stopped sharing it.
+    fn kept_from(&self, _user: UserId) -> impl Future<Output = R<Option<ServerId>>> + Send {
+        ready(Ok(None))
+    }
+
     /// Whether `user` came here as a copy from another server, whoever speaks for it now: it
     /// signs in with its device keys.
     fn is_replica_account(&self, _user: UserId) -> impl Future<Output = R<bool>> + Send {

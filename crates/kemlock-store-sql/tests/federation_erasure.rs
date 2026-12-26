@@ -2066,6 +2066,10 @@ async fn kept_with_what_they_saved(
             .is_some()
     );
     assert_eq!(UserRepo::by_id(store, bare).await, Ok(None));
+    // What stays is this server's account: its person can set a password here.
+    for user in [saved, sent] {
+        assert_eq!(MemberStore::became_home(store, user).await, Ok(true));
+    }
 }
 
 #[tokio::test]

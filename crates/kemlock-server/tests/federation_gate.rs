@@ -25,6 +25,7 @@ use kemlock_app::federation_view::BoxFut;
 use kemlock_app::policies::PolicyRepo;
 use kemlock_app::ports::{DeviceRepo, Event, EventLog, ItemStore, UserRepo};
 use kemlock_app::privacy::AccountEraser;
+use kemlock_app::register::WRAPPED_ROOT_KEY_LEN;
 use kemlock_app::sends::SendRepo;
 use kemlock_app::spaces::{SpaceChanges, SpaceFacts, SpaceRepo};
 use kemlock_app::sso::MembershipFacts;
@@ -40,7 +41,7 @@ use kemlock_domain::{
     ServerId, SpaceId, TagSet, User, UserId, VersionVector,
 };
 use kemlock_federation::descriptor::VALIDITY_SECS;
-use kemlock_federation::extra::{Acknowledgement, MemberApply, MemberStore};
+use kemlock_federation::extra::{AccountStanding, Acknowledgement, MemberApply, MemberStore};
 use kemlock_federation::home::Policy;
 use kemlock_federation::hub::Confirmation;
 use kemlock_federation::job::RunOutcome;
@@ -2999,4 +3000,182 @@ async fn replica_refuses_view_limited_kemlock_send_with_503_through_server_route
         .await
         .expect("response");
     assert_eq!(home_resp.status(), StatusCode::OK);
+}
+
+/// Sets a first password with the account's own keys, as the web vault does, and returns what the
+/// server answered to the last request.
+async fn first_password(phone: &Phone, token: &str, key: &sig1::SigningKey) -> StatusCode {
+    use kemlock_crypto::first_password::{self, FirstPassword};
+    use kemlock_crypto::opaque;
+    use kemlock_crypto::sig::SignerKey as _;
+
+    let master = [6u8; 32];
+    let (state, request) = opaque::client_registration_start(&master).expect("start");
+    let started = phone
+        .send(
+            "POST",
+            "/kem/v1/account/password/first/start",
+            Some(token),
+            &[],
+            Some(json!({"request": b64url::encode(&request)})),
+        )
+        .await;
+    if started.status != StatusCode::OK {
+        return started.status;
+    }
+    let started = started.json();
+    let part = |name: &str| b64url::decode(started[name].as_str().expect(name)).expect(name);
+    let (upload, _) =
+        opaque::client_registration_finish(state, &master, &part("response")).expect("finish");
+    let ticket = part("ticket");
+    let wrapped = [2u8; WRAPPED_ROOT_KEY_LEN];
+    let message = first_password::message(&FirstPassword {
+        ticket: &ticket,
+        upload: &upload,
+        wrapped_root_key: &wrapped,
+        salt: &[8; 16],
+        memory_kib: 65536,
+        iterations: 3,
+        parallelism: 4,
+        secret_key_version: 0,
+        auth_protocol_version: 1,
+    });
+    let signature = key
+        .sign_sig(sig1::context::FIRST_PASSWORD, &message)
+        .expect("signs");
+    let body = json!({
+        "upload": b64url::encode(&upload),
+        "kdf": {"memoryKib": 65536, "iterations": 3, "parallelism": 4, "salt": b64url::encode(&[8; 16])},
+        "wrappedRootKey": b64url::encode(&wrapped),
+        "ticket": b64url::encode(&ticket),
+        "keyProof": b64url::encode(&signature),
+    });
+    phone
+        .send(
+            "POST",
+            "/kem/v1/account/password/first",
+            Some(token),
+            &[],
+            Some(body),
+        )
+        .await
+        .status
+}
+
+/// An account kept because something was saved here is this server's: its person sets a password
+/// and isn't left with their devices as the only way in. Until they do, it follows the server it
+/// came from again when that server shares it again.
+#[tokio::test]
+async fn a_kept_account_takes_a_password_and_follows_a_new_share_only_until_then() {
+    let fabric = Arc::new(Fabric::default());
+    let a = Node::new("kept-a", &fabric).await;
+    let b = Node::new("kept-b", &fabric).await;
+    pair(&a, &b).await;
+
+    let key = sig1::SigningKey::generate();
+    let member = account_with_keys("kim@example.org", &key);
+    let owner = new_user("owner@example.org");
+    for user in [&owner, &member] {
+        UserRepo::insert(a.store(), user).await.expect("an account");
+    }
+    let device_key = Arc::new(DpopSigner::es256());
+    let device = Device {
+        id: DeviceId::random(),
+        user: member.id,
+        name: "A phone".to_owned(),
+        kind: DeviceKind::KemlockAndroid,
+        dpop_jkt: Some(device_key.thumbprint()),
+        created_at: OffsetDateTime::now_utc(),
+        last_seen_at: OffsetDateTime::now_utc(),
+    };
+    DeviceRepo::upsert(a.store(), &device)
+        .await
+        .expect("a device");
+    let (space, _) = make_space(&a, &[&owner, &member], false).await;
+    let vault = Owner::Space(space);
+    replicate_space(&a, &b, space).await;
+
+    // Saved in a vault of their own at B, which A never had.
+    let saved = ItemId::random();
+    ItemStore::put(
+        b.store(),
+        draft(saved, Owner::User(member.id), None, 1, 2_000),
+    )
+    .await
+    .expect("an item");
+
+    let share = async || {
+        a.facade
+            .set_policy(vault, Policy::Federated, vec![b.id])
+            .await
+            .expect("shared");
+        a.visit(&b).await;
+        b.facade.accept_offer(vault).await.expect("accepted");
+        a.visit(&b).await;
+        b.visit(&a).await;
+    };
+    let unshare = async || {
+        a.facade
+            .set_policy(vault, Policy::Local, Vec::new())
+            .await
+            .expect("no longer shared");
+        a.visit(&b).await;
+        assert!(
+            SpaceRepo::load(b.store(), space)
+                .await
+                .expect("a read")
+                .is_none(),
+            "B deleted the space"
+        );
+    };
+    let standing = async || {
+        MemberStore::account_standing(b.store(), member.id)
+            .await
+            .expect("a read")
+    };
+    let member_of_space = async || {
+        SpaceRepo::load(b.store(), space)
+            .await
+            .expect("a read")
+            .expect("the space")
+            .members
+            .iter()
+            .any(|m| m.user == member.id)
+    };
+
+    // No longer shared: the account is this server's. Shared again: it follows A as before.
+    unshare().await;
+    assert_eq!(standing().await, AccountStanding::Local);
+    share().await;
+    assert_eq!(standing().await, AccountStanding::Copy(a.id));
+    assert!(member_of_space().await);
+
+    // Kept again, and now the person sets a password here.
+    unshare().await;
+    let phone = Phone::new(&b, &device_key);
+    let token = phone.sign_in(device.id).await;
+    let profile = phone
+        .send("GET", "/kem/v1/account/profile", Some(&token), &[], None)
+        .await;
+    assert_eq!(profile.json()["canSetFirstPassword"], true);
+    assert_eq!(
+        first_password(&phone, &token, &key).await,
+        StatusCode::NO_CONTENT
+    );
+
+    // From then on it is this server's account: a new share brings the space, not A's account.
+    share().await;
+    assert_eq!(standing().await, AccountStanding::Local);
+    assert!(!member_of_space().await);
+    let held = UserRepo::by_id(b.store(), member.id)
+        .await
+        .expect("a read")
+        .expect("the account");
+    assert!(held.opaque_record.is_some(), "the password stays");
+    assert!(
+        ItemStore::get(b.store(), saved)
+            .await
+            .expect("a read")
+            .is_some()
+    );
 }

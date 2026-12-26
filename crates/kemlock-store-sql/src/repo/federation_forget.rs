@@ -44,18 +44,8 @@ pub(super) async fn other_home(
     {
         return Ok(Some(home));
     }
-    let spaces: Vec<Uuid> = members::Entity::find()
-        .select_only()
-        .column(members::Column::SpaceId)
-        .filter(members::Column::UserId.eq(user.0))
-        .into_tuple()
-        .all(txn)
-        .await
-        .store()?;
-    for space in spaces {
-        let home = home_of(txn, Owner::Space(SpaceId(space)))
-            .await?
-            .unwrap_or(me);
+    for space in spaces_of(txn, user).await? {
+        let home = home_of(txn, Owner::Space(space)).await?.unwrap_or(me);
         if home != peer {
             return Ok(Some(home));
         }
@@ -81,6 +71,65 @@ pub(super) async fn move_copy(
         .await
         .store()?;
     Ok(())
+}
+
+/// Makes this server the one that speaks for the copy `user`, which it keeps though `gone`, the
+/// server it came from, no longer shares it. Without this the person has no password here, can't
+/// set one, and loses what is kept with their last device. `gone` is noted: while nothing was made
+/// of the account here, it follows `gone` again if `gone` shares a space with them again.
+pub(super) async fn keep_copy(
+    txn: &DatabaseTransaction,
+    user: UserId,
+    gone: ServerId,
+    me: ServerId,
+) -> Result<(), StoreError> {
+    replicated_accounts::Entity::update_many()
+        .col_expr(replicated_accounts::Column::Home, Expr::value(me.0))
+        .col_expr(
+            replicated_accounts::Column::Origin,
+            Expr::value(Some(gone.0)),
+        )
+        .filter(replicated_accounts::Column::UserId.eq(user.0))
+        .exec(txn)
+        .await
+        .store()?;
+    Ok(())
+}
+
+/// Gives a copy that stays here after `gone` stopped sharing something a server that speaks for
+/// it. It goes on following `gone` while `gone` still shares its personal vault or a space it is a
+/// member of. Else it follows the home of what it has left, and this server where there is none.
+pub(super) async fn rehome_copy(
+    txn: &DatabaseTransaction,
+    user: UserId,
+    gone: ServerId,
+    me: ServerId,
+) -> Result<(), StoreError> {
+    if home_of(txn, Owner::User(user)).await? == Some(gone) {
+        return Ok(());
+    }
+    for space in spaces_of(txn, user).await? {
+        if home_of(txn, Owner::Space(space)).await? == Some(gone) {
+            return Ok(());
+        }
+    }
+    match other_home(txn, user, gone, me).await? {
+        Some(home) if home != me => move_copy(txn, user, home).await,
+        _ => keep_copy(txn, user, gone, me).await,
+    }
+}
+
+/// The spaces `user` has a place in here.
+async fn spaces_of(txn: &DatabaseTransaction, user: UserId) -> Result<Vec<SpaceId>, StoreError> {
+    let spaces: Vec<Uuid> = members::Entity::find()
+        .select_only()
+        .column(members::Column::SpaceId)
+        .filter(members::Column::UserId.eq(user.0))
+        .into_tuple()
+        .all(txn)
+        .await
+        .store()?;
+    Ok(spaces.into_iter().map(SpaceId).collect())
 }
 
 /// The home of `vault`, where it has a federation row.
@@ -121,7 +170,11 @@ impl SqlStore {
         lock_meta(&txn).await?;
         if let Some(home) = other_home(&txn, user, peer, me).await? {
             let personal = home_of(&txn, Owner::User(user)).await?;
-            move_copy(&txn, user, home).await?;
+            if home == me {
+                keep_copy(&txn, user, peer, me).await?;
+            } else {
+                move_copy(&txn, user, home).await?;
+            }
             if personal != Some(peer) {
                 txn.commit().await.store()?;
                 return Ok(false);

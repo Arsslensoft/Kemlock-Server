@@ -20,6 +20,9 @@ use kemlock_domain::{Owner, ServerId, UserId};
 use std::collections::HashMap;
 
 const OFFER_CHANGED: &str = "the offer changed since it was read: look again";
+/// A peer offered the personal vault of an account this server kept when that peer stopped
+/// sharing it.
+pub const ACCOUNT_KEPT_HERE: &str = "this server keeps that account as its own since it was last shared, so it doesn't take its personal vault";
 
 /// What an admin was shown of an offer before accepting it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -214,6 +217,13 @@ impl<S: FedStore> Replica<S> {
             return Ok(OfferState::Pending);
         }
         if self.store.owns_vault(vault).await? {
+            // This server kept the account when this peer stopped sharing it. The peer knows the
+            // account was here, so it can be told why.
+            if let Owner::User(user) = vault
+                && self.store.kept_from(user).await? == Some(peer)
+            {
+                return Err(FedError::Refused(ACCOUNT_KEPT_HERE));
+            }
             // The vault's account or space lives here. Said apart from an offer that waits for the
             // admin, "refused" would tell a paired server that this id exists here; the answer is
             // the same, and nothing is kept.

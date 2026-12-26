@@ -670,6 +670,22 @@ async fn record_past_bundles<C: ConnectionTrait>(
 }
 
 /// The user an account copy describes, given the account it replaces (if any).
+/// Whether nobody has made a copy this server kept into an account of its own: it has no password
+/// here, and it is no admin.
+pub(super) fn unclaimed(account: &User) -> bool {
+    account.opaque_record.is_none() && !account.is_admin()
+}
+
+/// Whether the keys `account` carries are the ones `current` has, or replaced them there: not so
+/// once they were replaced here.
+fn keys_follow(current: &User, account: &MemberAccount) -> bool {
+    current.public_bundle == account.public_bundle
+        || account
+            .past_bundles
+            .iter()
+            .any(|past| past.public_bundle == current.public_bundle)
+}
+
 fn user_of(account: &MemberAccount, existing: Option<&User>) -> Result<User, StoreError> {
     Ok(User {
         id: account.id,
@@ -1030,6 +1046,16 @@ impl MemberStore for SqlStore {
         self.copy_home(user).await
     }
 
+    async fn kept_from(&self, user: UserId) -> Result<Option<ServerId>, StoreError> {
+        let me = ReplicaStore::server_id(self);
+        Ok(self
+            .copy_row(user)
+            .await?
+            .filter(|copy| copy.home == me.0)
+            .and_then(|copy| copy.origin)
+            .map(ServerId))
+    }
+
     async fn is_replica_account(&self, user: UserId) -> Result<bool, StoreError> {
         Ok(replicated_accounts::Entity::find_by_id(user.0)
             .one(self.reader())
@@ -1144,12 +1170,21 @@ impl SqlStore {
                 _ => Ok(refused),
             };
         }
-        if copy
+        if let Some(held) = copy
             .as_ref()
-            .is_some_and(|c| c.home == ReplicaStore::server_id(self).0)
+            .filter(|c| c.home == ReplicaStore::server_id(self).0)
         {
-            // This server became the account's home: it is the one that speaks for it.
-            return Ok(refused);
+            // This server became the account's home: it is the one that speaks for it. The one
+            // exception: it kept the account when the server it came from stopped sharing it,
+            // that server shares it again, and nothing was made of it here since.
+            let back = origin.is_none()
+                && held.origin == Some(home.0)
+                && existing
+                    .as_ref()
+                    .is_some_and(|current| unclaimed(current) && keys_follow(current, account));
+            if !back {
+                return Ok(refused);
+            }
         }
         match vault {
             // The home of the account's own personal vault is its authority, and replaces a copy
