@@ -23,8 +23,9 @@ import { KIND_ORDER, type KnownKind, isEditable, isKnownKind, kindLabel } from '
 import { formLinks, incomingLinks } from './links';
 import { hasSecrets } from './secrets';
 import { type FormResult, UploadError, asNewItem, saveWithExtras } from './saveFlow';
+import { TWIN_MESSAGES, twinOf } from './twins';
 import { useItemFormEnv } from './useItemFormEnv';
-import { type VaultItem, vaultStore } from './vault';
+import { type VaultItem, itemName, vaultStore } from './vault';
 
 const TITLES: Record<KnownKind, MessageId> = {
   login: 'itemForm.title.login',
@@ -206,6 +207,15 @@ export default function NewItem() {
     try {
       // Once deleted elsewhere, only an item an earlier try made here is updated.
       const writes = gone ? (savedItem && savedItem.id !== itemId ? savedItem : undefined) : existing;
+      const twin = await twinOf(
+        { kind, fields: result.fields, owner: writes?.owner ?? owner, before: writes, selfId: gone ? itemId : formId.current },
+        env.items,
+      );
+      const message = TWIN_MESSAGES[kind];
+      if (twin && message) {
+        setError({ id: message, values: { name: itemName(twin) } });
+        return;
+      }
       const outcome = await saveWithExtras(
         {
           save: (input) => save.mutateAsync(input),

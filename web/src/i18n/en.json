@@ -547,6 +547,8 @@
   "newItem.strength.4": "Strong, {length} characters",
   "newItem.conflict": "Another app changed this item while you were editing it. Reload the latest version to review those changes, or choose to overwrite them with yours.",
   "newItem.deleted": "This item was deleted elsewhere. Save keeps what you have typed as a new item; files it held are gone with it.",
+  "newItem.twin.contact": "This key is already kept under “{name}”, and a key belongs to one contact. Change that contact, or leave the key out here.",
+  "newItem.twin.otp": "This code is already here as “{name}”, with the same issuer and secret. Change that one, or save this one in another vault.",
   "newItem.conflict.reload": "Reload latest",
   "newItem.conflict.overwrite": "Overwrite with my changes",
 

@@ -27,6 +27,9 @@ const LEFT_BEHIND = [
   'trashedAt',
 ];
 
+/** What a contact's key and the check of it are kept in. */
+const CONTACT_KEY = ['public', 'source', 'sourceEmail', 'checkedAt', 'checkedFingerprint', 'checkedAddresses'];
+
 /** The body of a copy: that of `data`, without what belongs to the original alone. */
 export function copyBase(data: ItemData | null | undefined): ItemData {
   const out: ItemData = {};
@@ -43,12 +46,14 @@ export function canCopy(item: VaultItem): boolean {
 
 /**
  * The item a copy's form is filled from: the original with the body of a copy, and for a secure note
- * its attachments too, so the form lists them. It is never saved as it is.
+ * its attachments too, so the form lists them. A key belongs to one contact, so a copy of a contact is
+ * the person without the key. It is never saved as it is.
  */
 export function copySeed(source: VaultItem): VaultItem {
   const data = copyBase(source.data);
   const attachments = source.data?.['attachments'];
   if (source.kind === 'note' && Array.isArray(attachments)) data['attachments'] = attachments;
+  if (source.kind === 'contact') for (const key of CONTACT_KEY) delete data[key];
   return { ...source, data };
 }
 

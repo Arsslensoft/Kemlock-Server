@@ -15,6 +15,7 @@ const NEW_ID = '00000000-0000-4000-8000-0000000000e1';
 
 const state = vi.hoisted(() => ({
   item: undefined as VaultItem | undefined,
+  active: [] as VaultItem[],
   itemId: undefined as string | undefined,
   search: {} as { kind?: string; copyOf?: string },
   collections: [] as Array<{ spaceId: string; spaceName: string; collectionId: string; collectionName: string }>,
@@ -29,7 +30,7 @@ vi.mock('@/app/services', () => ({
 vi.mock('./hooks', () => ({
   useHidesSecrets: () => () => false,
   itemFiles: {},
-  useVault: () => ({ active: [] }),
+  useVault: () => ({ active: state.active }),
   useCanWrite: () => () => true,
   useCustomFieldDefinitions: () => NO_DEFINITIONS,
   useVaultItem: (id: string | undefined) => ({ item: id === undefined ? undefined : state.item, isLoading: false }),
@@ -362,6 +363,20 @@ describe('Edit', () => {
     finishSave();
     await waitFor(() => expect(state.navigate).toHaveBeenCalledTimes(1));
     expect(state.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not save a code that is in the vault already, and names the one that is', async () => {
+    const held = source('otp', { issuer: 'GitHub', label: 'sam', secret: 'JBSWY3DPEHPK3PXP' });
+    state.active = [held];
+    state.search = { kind: 'otp' };
+    renderWithIntl(<NewItem />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Issuer'), 'GitHub');
+    await user.type(screen.getByLabelText(/^Secret/), 'jbsw y3dp ehpk 3pxp');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/already here as “GitHub: sam”/)).toBeInTheDocument();
+    expect(state.save).not.toHaveBeenCalled();
+    state.active = [];
   });
 
   it('stays where the person went while it was still saving', async () => {
