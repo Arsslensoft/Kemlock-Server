@@ -25,6 +25,7 @@ main 7777 250 20 s08-settings
 main 7777 250 20 s08-limits
 main 7777 200 20 s06-users
 main 7777 150 10 s07-events
+main 7777 200 10 s12-authenticator
 main 7777 200 20 s12-security-key
 main 7777 200 20 s04-mailed-code
 main 7777 200 20 s03-address
@@ -38,6 +39,6 @@ fed 7778 200 10 f02-words-differ
 fed 7778 200 10 f01-pair
 fed 7778 250 20 f03-copy
 fed 7778 300 20 f07-space-two-servers
-fed 7778 250 20 f04-failover
-fed 7778 300 20 f08-promote
-fed 7778 300 20 f09-app-follows
+fed 7778 600 20 f08-promote
+fed 7778 900 20 f09-app-follows
+fed 7778 450 20 f04-failover

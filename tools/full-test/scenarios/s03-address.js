@@ -10,7 +10,7 @@ const comeIn = async (email) => { me.email = email; const n = sent(email, /code/
 await comeIn(from); let href;
 await step('S-03 ask for the new address, with the password and a mailed code', async () => {
   await go(p, '/profile', 1500); await m.getByRole('textbox', { name: 'Email', exact: true }).fill(to); await sleep(500); await fill(p, 'Current master password', me.password); await shot(p, 's-s03-ask');
-  const mailMe = btn(p, 'Email me a code'); if (await mailMe.isVisible()) { const n = sent(from, /code/i).length; await mailMe.click(); await fill(p, 'Second-step code', (await newest(from, /code/i, n)).body.match(/code is (\d+)/)[1]); }
+  const mailMe = btn(p, 'Email me a code'); if (await mailMe.isVisible()) { const n = sent(from, /code/i).length; await mailMe.click(); /* the server mails one code in 30 seconds */ await sleep(3000); if (sent(from, /code/i).length === n) { say('    refused:', (await m.getByRole('alert').allInnerTexts()).join(' | ')); await sleep(29000); await mailMe.click(); } await fill(p, 'Second-step code', (await newest(from, /code/i, n)).body.match(/code is (\d+)/)[1]); }
   const n = sent(to, /address/i).length; await click(p, 'Save'); href = (await newest(to, /address/i, n)).body.match(/https:\/\/\S+confirm-email\?token=[\w-]+/)[0]; await sleep(500); await shot(p, 's-s03-asked'); return (await flat(m)).match(/(We sent|Waiting for).{0,160}/)?.[0];
 });
 await step('S-03 until the link is opened the old address still signs in', async () => { await comeIn(from); return p.url(); });

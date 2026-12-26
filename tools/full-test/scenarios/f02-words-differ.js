@@ -12,6 +12,7 @@ await step('F-02 Dora says they do not match', async () => { await click(d, 'Can
 // Nothing A could send would be proof: whoever sits between the two would hold it back. So each admin compares alone, and B is told by A's refusal.
 await step('F-02 if Fred goes on all the same, B says that A refuses it', async () => {
   for (const l of await f.locator('main label:has(input[type=checkbox])').filter({ hasText: /^(The six words match|You can't make|Copying a vault|\S+ sees the metadata)/ }).all()) if (!(await l.locator('input').isChecked())) await l.click(); await click(f, /^Pair with/); await proof(f, 'fred', 800); await f.getByText(/^Paired with/).waitFor(); await go(f, '/admin/federation', 800);
+  const may = f.getByRole('button', { name: /^Allow this server/ }); if (await may.waitFor({ timeout: 20000 }).then(() => true, () => false)) { await may.click(); await proof(f, 'fred', 800); }
   const row = fm.getByRole('region', { name: /Servers in this federation/ }).getByRole('row', { name: new RegExp(A + '(?!.*this server)') }).last(); const ms = await until('B says so', async () => /Refuses this server/.test(await row.innerText()), 90000); await go(d, '/admin/federation', 800); if (await peers(d)) throw new Error('A lists the other server'); return ms + ' ms';
 });
 await step('F-02 he unpairs it, and neither lists the other', async () => {
