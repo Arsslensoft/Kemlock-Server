@@ -11,7 +11,7 @@
 use super::audit::Audit;
 use super::error::AdminError;
 use super::ports::{
-    AdminEventRepo, AdminUserRepo, Invite, InviteRepo, Mailer, Notice, UserPage, UserQuery,
+    AdminEventRepo, AdminUserRepo, Allowed, Invite, InviteRepo, Mailer, Notice, UserPage, UserQuery,
 };
 use crate::authenticate::Actor;
 use crate::b64url;
@@ -251,10 +251,14 @@ where
         user: UserId,
     ) -> Result<(), AdminError> {
         self.target(user).await?;
-        if !self.repos.allow_kept(user).await? {
-            return Err(AdminError::State(
-                "this account is not waiting to be allowed",
-            ));
+        match self.repos.allow_kept(user).await? {
+            Allowed::Done => {}
+            Allowed::NotKept => {
+                return Err(AdminError::State(
+                    "this account is not waiting to be allowed",
+                ));
+            }
+            Allowed::NoWayIn => return Err(AdminError::NoWayIn),
         }
         self.audit()
             .record(

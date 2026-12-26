@@ -338,7 +338,8 @@ doc!(
         ),
         (
             status = 409,
-            description = "The account is not waiting to be allowed",
+            description = "The account is not waiting to be allowed (`wrong-state`), or nobody could sign \
+                           in to it: no password here and no device that can (`account-no-way-in`)",
             body = ProblemDoc,
             content_type = "application/problem+json"
         ),

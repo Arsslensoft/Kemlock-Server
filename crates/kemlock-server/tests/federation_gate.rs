@@ -19,7 +19,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use kemlock_api_fed::{Duplex, FedState, serve_session};
 use kemlock_api_kem::testing::{DpopSigner, ProofClaims};
-use kemlock_app::admin::AdminUserRepo;
+use kemlock_app::admin::{AdminUserRepo, Allowed};
 use kemlock_app::b64url;
 use kemlock_app::dedup::TagStore;
 use kemlock_app::federation_view::BoxFut;
@@ -3180,7 +3180,7 @@ async fn a_kept_account_stays_kept_and_takes_a_password_once_an_admin_allows_it(
 
     assert_eq!(
         AdminUserRepo::allow_kept(b.store(), member.id).await,
-        Ok(true)
+        Ok(Allowed::Done)
     );
     assert_eq!(profile().await["canSetFirstPassword"], true);
     assert_eq!(
@@ -3311,7 +3311,7 @@ async fn an_account_record_from_the_server_a_kept_account_came_from_signs_device
     // Once an admin allowed the account, A has no say in it at all.
     assert_eq!(
         AdminUserRepo::allow_kept(b.store(), member.id).await,
-        Ok(true)
+        Ok(Allowed::Done)
     );
     DeviceRepo::remove_signed_out(a.store(), phone.id)
         .await

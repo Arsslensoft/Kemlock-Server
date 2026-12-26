@@ -89,6 +89,15 @@ impl From<AdminError> for ApiError {
                 "The push relay has no address",
             )
             .detail("set kemlock_push_relay_url (or KEMLOCK_PUSH_RELAY_URL) first"),
+            AdminError::NoWayIn => Problem::new(
+                StatusCode::CONFLICT,
+                "account-no-way-in",
+                "Nobody could sign in to this account",
+            )
+            .detail(
+                "it has no device that can still sign in: give it back once the other server is \
+                 paired again, or delete the account",
+            ),
             AdminError::App(e) => Problem::from(e),
         })
     }

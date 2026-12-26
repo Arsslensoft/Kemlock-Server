@@ -25,9 +25,9 @@ use crate::tables::{
 };
 use kemlock_app::admin::{
     AccountFacts, AdminContact, AdminEvent, AdminEventRepo, AdminSpaceRepo, AdminSpaceRow,
-    AdminUserRepo, AdminUserRow, ComplianceCounts, ComplianceRepo, ComplianceRequest, EventCursor,
-    EventFilter, EventPage, EventRecord, Invite, InviteRepo, SettingsRepo, SpaceOwner, SpacePage,
-    UserCounts, UserPage, UserQuery,
+    AdminUserRepo, AdminUserRow, Allowed, ComplianceCounts, ComplianceRepo, ComplianceRequest,
+    EventCursor, EventFilter, EventPage, EventRecord, Invite, InviteRepo, SettingsRepo, SpaceOwner,
+    SpacePage, UserCounts, UserPage, UserQuery,
 };
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{DeviceId, Email, Owner, Role, SpaceId, UserId};
@@ -35,8 +35,8 @@ use kemlock_federation::ports::PeerState;
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, TransactionTrait,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use time::OffsetDateTime;
@@ -167,8 +167,9 @@ impl SqlStore {
                     two_step: two_step.contains(&id),
                     last_seen_at: seen,
                     erasure_pending: erasing.contains(&id),
-                    kept_from: kept.get(&id).map(|(name, _)| name.clone()),
-                    can_return: kept.get(&id).is_some_and(|(_, can)| *can),
+                    kept_from: kept.get(&id).map(|kept| kept.from.clone()),
+                    can_return: kept.get(&id).is_some_and(|kept| kept.can_return),
+                    can_allow: kept.get(&id).is_some_and(|kept| kept.can_allow),
                 })
             })
             .collect()
@@ -176,13 +177,8 @@ impl SqlStore {
 }
 
 impl SqlStore {
-    /// Of `users`, the ones kept from another server that no admin has allowed yet, with that
-    /// server's address (empty where it is no longer known) and whether the account can be given
-    /// back to it: that server is paired now and the account has no password here.
-    async fn kept_from_names(
-        &self,
-        users: &[Uuid],
-    ) -> Result<HashMap<Uuid, (String, bool)>, StoreError> {
+    /// Of `users`, the ones kept from another server that no admin has allowed yet.
+    async fn kept_from_names(&self, users: &[Uuid]) -> Result<HashMap<Uuid, Kept>, StoreError> {
         let me = self.origin();
         let waiting: Vec<(Uuid, Uuid)> = replicated_accounts::Entity::find()
             .filter(replicated_accounts::Column::UserId.is_in(users.to_vec()))
@@ -219,15 +215,43 @@ impl SqlStore {
                     (name, paired)
                 }
             };
-            let without_password = users::Entity::find_by_id(user)
+            let account = users::Entity::find_by_id(user)
                 .one(self.reader())
                 .await
-                .store()?
-                .is_some_and(|account| !has_password(&account));
-            kept.insert(user, (name, paired && without_password));
+                .store()?;
+            let password = account.as_ref().is_some_and(has_password);
+            kept.insert(
+                user,
+                Kept {
+                    from: name,
+                    can_return: paired && account.is_some() && !password,
+                    can_allow: password || has_keyed_device(self.reader(), user).await?,
+                },
+            );
         }
         Ok(kept)
     }
+}
+
+/// An account kept from another server, as the Users screen says it.
+struct Kept {
+    /// That server's address, empty where it is no longer known.
+    from: String,
+    /// It can be given back: that server is paired now and the account has no password here.
+    can_return: bool,
+    /// Allowed, somebody could still sign in to it.
+    can_allow: bool,
+}
+
+/// Whether a device of the account can still sign in with its key.
+async fn has_keyed_device(db: &impl ConnectionTrait, user: Uuid) -> Result<bool, StoreError> {
+    Ok(devices::Entity::find()
+        .filter(devices::Column::UserId.eq(user))
+        .filter(devices::Column::DpopJkt.is_not_null())
+        .one(db)
+        .await
+        .store()?
+        .is_some())
 }
 
 /// Whether a password record is held for the account: an older one, or an OPAQUE 4.0 one.
@@ -271,9 +295,28 @@ async fn read_again(txn: &DatabaseTransaction, user: Uuid, origin: Uuid) -> Resu
 }
 
 impl AdminUserRepo for SqlStore {
-    async fn allow_kept(&self, user: UserId) -> Result<bool, StoreError> {
+    async fn allow_kept(&self, user: UserId) -> Result<Allowed, StoreError> {
         let txn = self.writer().begin().await.store()?;
         lock_meta(&txn).await?;
+        let waiting = replicated_accounts::Entity::find_by_id(user.0)
+            .one(&txn)
+            .await
+            .store()?
+            .is_some_and(|copy| copy.home == self.origin().0 && copy.origin.is_some());
+        if !waiting {
+            txn.rollback().await.store()?;
+            return Ok(Allowed::NotKept);
+        }
+        let password = users::Entity::find_by_id(user.0)
+            .one(&txn)
+            .await
+            .store()?
+            .is_some_and(|account| has_password(&account));
+        // Its passkeys and links go below: what is left to sign in with has to be there now.
+        if !password && !has_keyed_device(&txn, user.0).await? {
+            txn.rollback().await.store()?;
+            return Ok(Allowed::NoWayIn);
+        }
         let allowed = replicated_accounts::Entity::update_many()
             .col_expr(
                 replicated_accounts::Column::Origin,
@@ -287,7 +330,7 @@ impl AdminUserRepo for SqlStore {
             .store()?;
         if allowed.rows_affected == 0 {
             txn.rollback().await.store()?;
-            return Ok(false);
+            return Ok(Allowed::NotKept);
         }
         // Whoever held the account as a copy could leave ways back into it. None of them is
         // carried into an account of this server: the person adds their own again.
@@ -312,7 +355,7 @@ impl AdminUserRepo for SqlStore {
             .await
             .store()?;
         txn.commit().await.store()?;
-        Ok(true)
+        Ok(Allowed::Done)
     }
 
     async fn give_back_kept(&self, user: UserId) -> Result<bool, StoreError> {

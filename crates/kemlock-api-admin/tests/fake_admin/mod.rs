@@ -7,10 +7,10 @@ use crate::common::fakes::FakeStore;
 use crate::space_fakes::FakeSpaces;
 use kemlock_app::admin::{
     AccountErasure, AccountFacts, AdminContact, AdminError, AdminEvent, AdminEventRepo,
-    AdminSpaceRepo, AdminSpaceRow, AdminUserRepo, AdminUserRow, ComplianceCounts, ComplianceRepo,
-    ComplianceRequest, CustomFieldRepo, EventCursor, EventFilter, EventPage, EventRecord, Invite,
-    InviteRepo, MailError, Mailer, Notice, SettingsRepo, SpaceOwner, SpacePage, UserCounts,
-    UserPage, UserQuery,
+    AdminSpaceRepo, AdminSpaceRow, AdminUserRepo, AdminUserRow, Allowed, ComplianceCounts,
+    ComplianceRepo, ComplianceRequest, CustomFieldRepo, EventCursor, EventFilter, EventPage,
+    EventRecord, Invite, InviteRepo, MailError, Mailer, Notice, SettingsRepo, SpaceOwner,
+    SpacePage, UserCounts, UserPage, UserQuery,
 };
 use kemlock_app::notices::BoxFuture;
 use kemlock_app::ports::StoreError;
@@ -36,6 +36,8 @@ struct Inner {
     erasures: Vec<(UserId, UserId)>,
     /// Accounts whose owner deleted them and whose grace period is running.
     pending_erasures: Vec<UserId>,
+    /// Kept accounts that nobody could sign in to once allowed.
+    no_way_in: Vec<UserId>,
     seq: u128,
     /// Set by a test: the event log refuses every write, as a full disk does.
     events_fail: bool,
@@ -113,6 +115,11 @@ impl FakeAdmin {
         self.lock().pending_erasures.push(user);
     }
 
+    /// Makes the account a kept one with no way left to sign in.
+    pub(crate) fn leave_no_way_in(&self, user: UserId) {
+        self.lock().no_way_in.push(user);
+    }
+
     pub(crate) fn pending_erasures(&self) -> Vec<UserId> {
         self.lock().pending_erasures.clone()
     }
@@ -145,6 +152,7 @@ impl FakeAdmin {
             erasure_pending: self.lock().pending_erasures.contains(&user.id),
             kept_from: None,
             can_return: false,
+            can_allow: false,
         }
     }
 }
@@ -154,8 +162,12 @@ impl AdminUserRepo for FakeAdmin {
         Ok(false)
     }
 
-    async fn allow_kept(&self, _user: UserId) -> Result<bool, StoreError> {
-        Ok(false)
+    async fn allow_kept(&self, user: UserId) -> Result<Allowed, StoreError> {
+        Ok(if self.lock().no_way_in.contains(&user) {
+            Allowed::NoWayIn
+        } else {
+            Allowed::NotKept
+        })
     }
 
     async fn list_users(&self, query: &UserQuery) -> Result<UserPage, StoreError> {

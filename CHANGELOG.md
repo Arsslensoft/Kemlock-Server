@@ -109,7 +109,8 @@ or delete a copy. The server updates its database by itself as it starts.
   admin allows it. Allowing it removes the passkeys, single sign-on links, Recovery Kit and
   emergency contacts it had; the person adds them again. Until then, a device the other server signs
   out stops signing in here too, and an admin can let that server look after the account again once
-  it is paired.
+  it is paired. An account that nobody could sign in to afterwards, with no device left that can
+  still sign in, is not allowed, and the console says why.
 - **A shared space can no longer take over a copied account.** When a copy was removed, the server
   of any space that listed the person could replace their keys and devices. Only the server of their
   own vault can. A kept account is not taken back by a server that shares a space again, and an

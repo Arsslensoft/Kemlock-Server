@@ -5,7 +5,7 @@
 mod common;
 
 use common::{MADE_AT, draft, memory, put, unique_email, user};
-use kemlock_app::admin::AdminUserRepo;
+use kemlock_app::admin::{AdminUserRepo, Allowed};
 use kemlock_app::dedup::TagStore;
 use kemlock_app::devices::ApprovalRepo;
 use kemlock_app::emergency::EmergencyRepo;
@@ -2172,9 +2172,16 @@ async fn a_kept_account_is_taken_over_by_no_space_and_waits_for_an_admin() {
         }
         assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(true));
         assert!(!takes_a_password(&store, ada).await, "not allowed yet");
+        a_device_on(&store, ada).await;
 
-        assert_eq!(AdminUserRepo::allow_kept(&store, ada).await, Ok(true));
-        assert_eq!(AdminUserRepo::allow_kept(&store, ada).await, Ok(false));
+        assert_eq!(
+            AdminUserRepo::allow_kept(&store, ada).await,
+            Ok(Allowed::Done)
+        );
+        assert_eq!(
+            AdminUserRepo::allow_kept(&store, ada).await,
+            Ok(Allowed::NotKept)
+        );
         assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(false));
         assert!(takes_a_password(&store, ada).await);
     }
@@ -2252,7 +2259,11 @@ async fn a_share_and_a_first_password_are_decided_under_one_lock() {
     let url = common::file_url(&dir.path().join("kemlock.db"));
     let (bob, _) = member_copy(&store, from).await;
     PeerRepo::remove_peer(&store, from).await.expect("removed");
-    assert_eq!(AdminUserRepo::allow_kept(&store, bob).await, Ok(true));
+    a_device_on(&store, bob).await;
+    assert_eq!(
+        AdminUserRepo::allow_kept(&store, bob).await,
+        Ok(Allowed::Done)
+    );
     at_the_lock(&url, &shared_first(bob, from)).await;
     assert!(!takes_a_password(&store, bob).await);
 }
@@ -2287,6 +2298,26 @@ async fn pair(store: &SqlStore, id: ServerId) {
     .expect("paired");
 }
 
+/// A device with a key on the account, so that allowing it leaves a way in.
+async fn a_device_on(store: &SqlStore, user: UserId) -> DeviceId {
+    let id = DeviceId::random();
+    DeviceRepo::upsert(
+        store,
+        &kemlock_domain::Device {
+            id,
+            user,
+            name: "A phone".to_owned(),
+            kind: DeviceKind::KemlockAndroid,
+            dpop_jkt: Some(format!("jkt-{}", id.0)),
+            created_at: MADE_AT,
+            last_seen_at: MADE_AT,
+        },
+    )
+    .await
+    .expect("a device");
+    id
+}
+
 /// A copy that saved something here, so an unpairing keeps it.
 async fn saved_copy(store: &SqlStore, home: ServerId) -> (UserId, SpaceId) {
     let (ada, space) = member_copy(store, home).await;
@@ -2303,6 +2334,7 @@ async fn an_offer_can_not_take_an_account_this_server_kept() {
     let (from, hostile) = (ServerId::random(), ServerId::random());
     let (ada, _) = saved_copy(&store, from).await;
     let vault = Owner::User(ada);
+    a_device_on(&store, ada).await;
     let offer = StoredOffer {
         vault,
         home: hostile,
@@ -2319,7 +2351,10 @@ async fn an_offer_can_not_take_an_account_this_server_kept() {
     // The same offer again, before and after an admin allows the account.
     for allowed in [false, true] {
         if allowed {
-            assert_eq!(AdminUserRepo::allow_kept(&store, ada).await, Ok(true));
+            assert_eq!(
+                AdminUserRepo::allow_kept(&store, ada).await,
+                Ok(Allowed::Done)
+            );
         }
         store.put_offer(&offer).await.expect("offered again");
         let accepted = StoredOffer {
@@ -2404,10 +2439,14 @@ async fn a_kept_account_still_loses_devices_its_server_signs_out_and_can_be_give
     let third = ServerId::random();
     pair(&store, third).await;
     let (bob, _) = saved_copy(&store, third).await;
+    a_device_on(&store, bob).await;
     let (cat, _) = saved_copy(&store, third).await;
     PeerRepo::remove_peer(&store, third).await.expect("removed");
     pair(&store, third).await;
-    assert_eq!(AdminUserRepo::allow_kept(&store, bob).await, Ok(true));
+    assert_eq!(
+        AdminUserRepo::allow_kept(&store, bob).await,
+        Ok(Allowed::Done)
+    );
     assert_eq!(AdminUserRepo::give_back_kept(&store, bob).await, Ok(false));
     let mut kept = UserRepo::by_id(&store, cat)
         .await
@@ -2521,10 +2560,45 @@ async fn allowing_a_kept_account_takes_away_the_ways_back_into_it() {
     };
 
     // Not kept: nothing is allowed, and nothing goes.
-    assert_eq!(AdminUserRepo::allow_kept(&store, ada).await, Ok(false));
+    assert_eq!(
+        AdminUserRepo::allow_kept(&store, ada).await,
+        Ok(Allowed::NotKept)
+    );
     assert_eq!(held().await, (1, 1, true, 1));
 
     store.forget_peer(from).await.expect("forgotten");
-    assert_eq!(AdminUserRepo::allow_kept(&store, ada).await, Ok(true));
+    // No device and no password: the passkey and the link are the only ways in there would be.
+    let can_allow = || async {
+        AdminUserRepo::user_row(&store, ada)
+            .await
+            .expect("read")
+            .expect("a row")
+            .can_allow
+    };
+    assert!(!can_allow().await);
+    assert_eq!(
+        AdminUserRepo::allow_kept(&store, ada).await,
+        Ok(Allowed::NoWayIn)
+    );
+    assert_eq!(held().await, (1, 1, true, 1), "nothing goes");
+    assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(true));
+    // A device whose sessions were ended has no key left, and can't sign in either.
+    let phone = a_device_on(&store, ada).await;
+    let jkt = format!("jkt-{}", phone.0);
+    DeviceRepo::clear_key(&store, phone, &jkt)
+        .await
+        .expect("cleared");
+    assert!(!can_allow().await);
+    assert_eq!(
+        AdminUserRepo::allow_kept(&store, ada).await,
+        Ok(Allowed::NoWayIn)
+    );
+
+    a_device_on(&store, ada).await;
+    assert!(can_allow().await);
+    assert_eq!(
+        AdminUserRepo::allow_kept(&store, ada).await,
+        Ok(Allowed::Done)
+    );
     assert_eq!(held().await, (0, 0, false, 0));
 }
