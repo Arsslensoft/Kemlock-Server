@@ -1,5 +1,5 @@
 // X-05, X-06: the same item changed on the web and in the extension at the same moment. Both must end on one value, and the other must be in the history.
-const k = P.kai, n = Date.now() % 1e5; const L = async () => (await X.call('logins')).find((i) => i.name === 'Same moment');
+const k = await ensure('kai', '/vault'), n = Date.now() % 1e5; const L = async () => (await X.call('logins')).find((i) => i.name === 'Same moment');
 const input = (o) => ({ name: 'Same moment', username: 'start', password: 'start-1', websites: ['https://same.example.com'], ...o });
 await step('X-05 the same field on two devices at once', async () => {
   if (!(await L())) await X.call('saveLogin', { id: null, input: input() });

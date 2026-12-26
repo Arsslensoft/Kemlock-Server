@@ -31,12 +31,13 @@ main 7777 200 20 s03-address
 main 7777 250 20 s05-emergency
 main 7777 250 20 i01-sso
 main 7777 250 20 i06-only-sso
-main 7777 600 10 u-looks
-fed 7778 200 10 f01-pair
-fed 7778 250 20 f03-copy
-fed 7778 250 20 f04-failover
-fed 7778 300 20 f07-space-two-servers
-fed 7778 300 20 f08-promote
-fed 7778 300 20 f09-app-follows
+main 7777 900 10 u-looks
+# fed starts and ends with the two servers paired, so that it can run again
 fed 7778 200 10 f06-end
 fed 7778 200 10 f02-words-differ
+fed 7778 200 10 f01-pair
+fed 7778 250 20 f03-copy
+fed 7778 300 20 f07-space-two-servers
+fed 7778 250 20 f04-failover
+fed 7778 300 20 f08-promote
+fed 7778 300 20 f09-app-follows

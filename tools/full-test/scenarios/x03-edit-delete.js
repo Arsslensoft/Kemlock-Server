@@ -1,5 +1,5 @@
 // X-03, X-04: an edit and a delete made on one device show on the others, timed. Makes its own login and note, with new names on each run.
-const k = P.kai, N = 'Edit' + Date.now().toString(36).slice(-5); let id, note;
+const k = await ensure('kai', '/vault'), N = 'Edit' + Date.now().toString(36).slice(-5); let id, note;
 await go(k, '/vault?q=' + N, 700);
 await step('X-03 a login and a note made in the extension are on the web', async () => {
   await X.call('saveLogin', { id: null, input: { name: N + ' Login', username: 'kai.first', password: 'E-pass-1', websites: ['https://extension.example.com'] } });

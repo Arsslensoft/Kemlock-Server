@@ -1,6 +1,6 @@
 // X-02 (web): every kind of item, made in the web vault's forms, timed until the extension holds it.
 // The phone is timed beside it by `x02-phone.sh`, which reads its screen.
-const k = P.kai, F = (n) => W + '/fix/' + n, read = (n) => readFileSync(F(n), 'utf8');
+const k = await ensure('kai', '/vault'), F = (n) => W + '/fix/' + n, read = (n) => readFileSync(F(n), 'utf8');
 const list = async () => (await Promise.all(['logins', 'codes', 'backupCodes', 'notes', 'cards', 'identities', 'files', 'keys', 'contacts'].map((c) => X.call(c).then((v) => v.map((i) => i.name ?? i.title ?? i.issuer ?? i.label)).catch((e) => ['ERR ' + c + e.message])))).flat();
 // New names on each run, so that nothing of an earlier run is taken for a pass
 const run = Date.now().toString(36).slice(-5);

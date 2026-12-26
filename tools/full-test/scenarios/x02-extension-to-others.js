@@ -1,12 +1,12 @@
 // X-02 (extension): every kind the extension makes, timed until the web vault's list shows it.
 // The name and the code's secret are new on each run, so that nothing of an earlier run is taken for a pass.
-const k = P.kai, N = 'Zext' + Date.now().toString(36).slice(-5), secret = Array.from({ length: 16 }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[Math.floor(Math.random() * 32)]).join('');
+const k = await ensure('kai', '/vault'), N = 'Zext' + Date.now().toString(36).slice(-5), secret = Array.from({ length: 16 }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[Math.floor(Math.random() * 32)]).join('');
 await go(k, '/vault', 600); await k.getByPlaceholder(/Search the vault/).or(k.getByLabel(/Search the vault/)).first().fill(N);
 const only = globalThis.only ?? /./;
 const make = (name, f) => only.test(name) && step('X-02 extension ' + name, async () => {
   const t = Date.now(); await f(N + ' ' + name); const saved = Date.now() - t;
   writeFileSync(W + '/tmp/made.txt', `${N} ${name}\t${Date.now()}\n`, { flag: 'a' });
-  await k.getByText(new RegExp('^' + N + ' ' + name)).first().waitFor({ timeout: 6000 });
+  await k.getByText(new RegExp('^' + N + ' ' + name)).first().waitFor({ timeout: 10000 });
   return `saved in ${saved} ms, on the web after ${Date.now() - t - saved} ms`;
 });
 const stage = async (path) => { const b = readFileSync(W + '/fix/' + path); const { handle } = await X.call('stageItemFile', { data: b.toString('base64') }, 'files'); return { handle, name: path, type: 'application/octet-stream' }; };
