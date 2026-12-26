@@ -224,7 +224,7 @@ describe('SecondStepsCard', () => {
 
   it('shows where the codes go and turns the method off', async () => {
     const props = card({ setup: { ...setupOff, email: 'sam@example.co' } });
-    expect(screen.getByText('Codes go to sam@example.co')).toBeInTheDocument();
+    expect(screen.getByText('Codes go to sam@example.co.')).toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Turn off' }));
     expect(props.actions.emailOff).not.toHaveBeenCalled();
