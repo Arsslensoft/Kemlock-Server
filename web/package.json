@@ -1,6 +1,6 @@
 {
   "name": "kemlock-web",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "type": "module",
   "description": "The Klavidor Server web vault and admin console",

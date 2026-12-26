@@ -10,6 +10,30 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-26
+
+A fix release: update from 0.5.1 in place, after a backup, as before any update. When you run paired
+servers, update them all: a server that is still on 0.5.1 doesn't know the messages that end a pairing
+or delete a copy. The server updates its database by itself as it starts.
+
+### Changed
+
+- **Technical names are in one place.** The names of the algorithms are gone from the sign-in, lock and
+  setup pages, the lists and the messages. They are listed under "Technical details", closed at first,
+  on the Security and About pages.
+- **A refusal says why.** Where the server knew the reason, pages said "Something went wrong". They now
+  give the reason, and say a failure once, not twice.
+- **Revoking a paired server's access names the vaults** it is about, not their ids.
+- **Pairing says only what is known.** The dialog no longer guesses a country or an organization. Two
+  servers whose admins gave no name are treated as two organizations, so both admins confirm what
+  that means before they pair.
+- The Security page's columns are balanced, Single sign-on and Server settings keep Save beside what it
+  saves, and hints are whole sentences.
+- "Item not found" says when a shared space that isn't checked yet may hold the item. An address under
+  /vault that is no item opens the list.
+- Trash, tooltips, select boxes and the Federation tables fit a phone and a 1280 pixel wide screen.
+- "Where your vault is stored" asks the server each time it opens.
+
 ### Fixed
 
 - **A right password is no longer refused after a busy minute.** When the server answered "too many
@@ -1029,7 +1053,8 @@ The first release.
   - Contributing guide, DCO, code of conduct, governance, maintainers, support page, issue forms,
     a pull request template and code owners.
 
-[Unreleased]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.4.0...v0.4.1
