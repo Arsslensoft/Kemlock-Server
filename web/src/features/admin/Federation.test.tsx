@@ -49,6 +49,13 @@ describe('FederationView', () => {
     expect(screen.queryByText(/user:/)).toBeNull();
   });
 
+  it('says how far a peer is behind under its state', () => {
+    view({ ...OVERVIEW, peers: [peer({ lagSeconds: 45, lagChanges: 3 })] });
+    const row = screen.getByRole('row', { name: /Office server/ });
+    expect(within(row).getByText('Lag: 45 s · 3 changes')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Lag' })).not.toBeInTheDocument();
+  });
+
   it('shows a peer that was never seen, and one that is slow', () => {
     view({
       ...OVERVIEW,

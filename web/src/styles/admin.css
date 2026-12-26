@@ -198,6 +198,34 @@
 .tbl.adm-pinned .adm-row-actions > .adm-banner {
   max-width: 260px;
 }
+/*
+ * Federation's two tables have many columns. They give up padding, and let titles, addresses and
+ * names break, so that nothing scrolls under the buttons at 1280 px.
+ */
+.card .tbl.adm-fed :is(th, td) {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.card .tbl.adm-fed :is(th, td):first-child {
+  padding-left: 20px;
+}
+.card .tbl.adm-fed :is(th, td):last-child {
+  padding-right: 16px;
+}
+.tbl.adm-fed th {
+  white-space: normal;
+}
+.adm-fed .adm-break {
+  min-width: 150px;
+  overflow-wrap: anywhere;
+}
+/* A key's words break at a hyphen or two, not after each word; a size stays with its unit. */
+.tbl.adm-fed .words {
+  min-width: 130px;
+}
+.tbl.adm-fed td.mono {
+  white-space: nowrap;
+}
 /* On a phone a row of a folding table is a block, with its buttons side by side under it. */
 @media (max-width: 640px) {
   .tbl.folds.adm-pinned td:last-child {

@@ -333,12 +333,11 @@ export function FederationView({
         <p className="hint adm-pad">{t('admin.fed.peersHint')}</p>
         {/* It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1). */}
         <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.fed.peers') })} tabIndex={0}>
-          <table className="tbl folds adm-pinned">
+          <table className="tbl folds adm-pinned adm-fed">
             <thead>
               <tr>
                 <th scope="col">{t('admin.fed.col.server')}</th>
                 <th scope="col">{t('admin.fed.col.state')}</th>
-                <th scope="col">{t('admin.fed.col.lag')}</th>
                 <th scope="col">{t('admin.fed.col.last')}</th>
                 <th scope="col">{t('admin.fed.col.key')}</th>
                 <th scope="col">{t('admin.fed.col.logs')}</th>
@@ -353,7 +352,7 @@ export function FederationView({
                   <div>
                     {self.name} <span className="hint">{t('admin.fed.thisServer')}</span>
                   </div>
-                  <div className="adm-cell-sub">
+                  <div className="adm-cell-sub adm-break">
                     <span className="mono">{self.address}</span>
                     {self.database ? ` · ${self.database}` : ''}
                     {self.country ? ` · ${self.country}` : ''}
@@ -363,7 +362,6 @@ export function FederationView({
                 <td data-label={t('admin.fed.col.state')}>
                   <span className={stateTag(self.state)}>{t(STATE[self.state])}</span>
                 </td>
-                <td data-label={t('admin.fed.col.lag')}>{t('admin.fed.lag.none')}</td>
                 <td data-label={t('admin.fed.col.last')}>{t('admin.fed.now')}</td>
                 <td data-label={t('admin.fed.col.key')}>
                   <KeyBadge identityKey={self.identityKey} labelsOf={labelsOf} />
@@ -382,7 +380,7 @@ export function FederationView({
                 <tr key={peer.serverId}>
                   <td>
                     <div>{peer.name}</div>
-                    <div className="adm-cell-sub">
+                    <div className="adm-cell-sub adm-break">
                       <span className="mono">{peer.address}</span>
                       {peer.database ? ` · ${peer.database}` : ''}
                       {peer.country ? ` · ${peer.country}` : ''}
@@ -405,6 +403,15 @@ export function FederationView({
                         ? ` · ${t('admin.fed.latency', { ms: peer.latencyMs })}`
                         : ''}
                     </div>
+                    {peer.lagSeconds === null ? null : (
+                      <div className="adm-cell-sub">
+                        {t('admin.fed.lag', {
+                          lag: peer.lagChanges
+                            ? t('admin.fed.lag.changes', { span: span(peer.lagSeconds), changes: peer.lagChanges })
+                            : span(peer.lagSeconds),
+                        })}
+                      </div>
+                    )}
                     {peer.mismatch ? (
                       <div>
                         <span className="tag bad">{t('admin.fed.mismatch.tag')}</span>
@@ -425,16 +432,9 @@ export function FederationView({
                       </div>
                     ) : null}
                   </td>
-                  <td data-label={t('admin.fed.col.lag')}>
-                    {peer.lagSeconds === null
-                      ? t('admin.fed.lag.none')
-                      : peer.lagChanges
-                        ? t('admin.fed.lag.changes', { span: span(peer.lagSeconds), changes: peer.lagChanges })
-                        : span(peer.lagSeconds)}
-                  </td>
                   <td data-label={t('admin.fed.col.last')}>
                     {peer.lastChangeAt === null ? '—' : relative(peer.lastChangeAt, now)}
-                    {peer.lastChangeVault ? <div className="adm-cell-sub">{nameOfVault(peer.lastChangeVault)}</div> : null}
+                    {peer.lastChangeVault ? <div className="adm-cell-sub adm-break">{nameOfVault(peer.lastChangeVault)}</div> : null}
                   </td>
                   <td data-label={t('admin.fed.col.key')}>
                     <KeyBadge identityKey={peer.identityKey} labelsOf={labelsOf} />
@@ -520,12 +520,11 @@ export function FederationView({
           <p className="empty">{t('admin.fed.vaultsNone')}</p>
         ) : (
         <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.fed.vaults') })} tabIndex={0}>
-          <table className="tbl folds adm-pinned">
+          <table className="tbl folds adm-pinned adm-fed">
             <thead>
               <tr>
                 <th scope="col">{t('admin.fed.col.vault')}</th>
                 <th scope="col">{t('admin.fed.col.owner')}</th>
-                <th scope="col">{t('admin.fed.col.policy')}</th>
                 <th scope="col">{t('admin.fed.col.home')}</th>
                 <th scope="col">{t('admin.fed.col.replicas')}</th>
                 <th scope="col">{t('admin.fed.col.size')}</th>
@@ -541,7 +540,12 @@ export function FederationView({
                 const homeHere = vault.homeId === self.serverId;
                 return (
                   <tr key={vault.id}>
-                    <td>{name}</td>
+                    <td>
+                      <div className="adm-break">{name}</div>
+                      <span className={vault.federated ? 'tag ok' : 'tag'}>
+                        {vault.federated ? t('admin.fed.federated') : t('admin.fed.local')}
+                      </span>
+                    </td>
                     <td data-label={t('admin.fed.col.owner')}>
                       <div>
                         {vault.kind === 'personal'
@@ -550,18 +554,13 @@ export function FederationView({
                             ? t('admin.fed.spaceOnly')
                             : t('admin.fed.space', { members: vault.members })}
                       </div>
-                      <div className="adm-cell-sub">
+                      <div className="adm-cell-sub adm-break">
                         {vault.waitingChanges > 0
                           ? t('admin.fed.waiting', { n: vault.waitingChanges })
                           : vault.kind === 'personal'
                             ? (vault.ownerEmail ?? '')
                             : ''}
                       </div>
-                    </td>
-                    <td data-label={t('admin.fed.col.policy')}>
-                      <span className={vault.federated ? 'tag ok' : 'tag'}>
-                        {vault.federated ? t('admin.fed.federated') : t('admin.fed.local')}
-                      </span>
                     </td>
                     <td data-label={t('admin.fed.col.home')}>
                       <div>{nameOf(vault.homeId)}</div>
