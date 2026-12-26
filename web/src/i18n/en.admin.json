@@ -475,6 +475,7 @@
   "admin.fed.unpair.lose.title": "Unpair {peer} and lose changes?",
   "admin.fed.unpair.lose.body": "{peer} may hold changes, files or Send links that have not arrived here, in the vaults below. If you unpair now, {peer} is asked to delete its copy, and what is only there is lost. To keep it, cancel and try again in a few minutes. A Send made on {peer} has to be deleted there first.",
   "admin.fed.unpair.lose.unreachable": "{peer} can't be reached, so what people saved there in the vaults below can't be brought here first. If you unpair now, it keeps that and this server never gets it. To keep it, cancel and try again when {peer} is back.",
+  "admin.fed.unpair.lose.refused": "{peer} turns this server away, so what people saved there in the vaults below can't be brought here first. If you unpair now, it keeps that and this server never gets it. To keep it, cancel: its admin has to pair the two servers again first.",
   "admin.fed.unpair.anyway": "Unpair anyway",
   "admin.fed.contested.unpair.of": "Unpair {peer} to pair it again with a new code",
   "admin.fed.contested.unpair.title": "Unpair {peer}?",

@@ -992,9 +992,15 @@ export function FederationView({
         {wouldLose ? (
           <>
             <p>
-              {t(wouldLose.unreachable ? 'admin.fed.unpair.lose.unreachable' : 'admin.fed.unpair.lose.body', {
-                peer: wouldLose.peer.name,
-              })}
+              {/* A peer that turns this server away is up: waiting for it brings nothing. */}
+              {t(
+                stateOf(wouldLose.peer.serverId) === 'refused'
+                  ? 'admin.fed.unpair.lose.refused'
+                  : wouldLose.unreachable
+                    ? 'admin.fed.unpair.lose.unreachable'
+                    : 'admin.fed.unpair.lose.body',
+                { peer: wouldLose.peer.name },
+              )}
             </p>
             <ul>
               {wouldLose.vaults.map((id) => (

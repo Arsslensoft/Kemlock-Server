@@ -375,6 +375,16 @@ describe('FederationView', () => {
     expect(within(dialog).getByText(/this server never gets it/)).toBeInTheDocument();
   });
 
+  it('says of a server that turns this one away that its admin has to pair again, not that it is down', () => {
+    const old = peer({ name: 'Old box', state: 'refused' });
+    view({ ...OVERVIEW, peers: [old] }, { wouldLose: { peer: old, vaults: [], unreachable: true } });
+    const dialog = screen.getByRole('dialog', { name: 'Unpair Old box and lose changes?' });
+    expect(within(dialog).getByText(/Old box turns this server away/)).toHaveTextContent(
+      'its admin has to pair the two servers again first',
+    );
+    expect(within(dialog).queryByText(/can't be reached, so|when Old box is back/)).not.toBeInTheDocument();
+  });
+
   it('reads which vaults a refused unpairing is about', () => {
     const refused = new ApiError(409, {
       type: 'urn:kemlock:problem:unpair-would-lose-changes',
