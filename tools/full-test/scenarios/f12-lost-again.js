@@ -11,3 +11,8 @@ await step('F-12 A is gone, and Fred unpairs it anyway', async () => {
   const more = f.getByRole('button', { name: 'Unpair anyway' }), alone = async () => !(await peers().innerText()).includes(host); /* asked only when something could be lost */ await until('it is asked again, or done', async () => (await more.count()) > 0 || (await alone()), 90000); if (await more.count()) { await more.click(); await proof(f, 'fred'); } await until('B lists only itself', alone, 90000);
 });
 await step('F-12 A comes back', async () => { one('start'); await until('A is up', up, 60000); });
+const find = async () => { await go(f, '/admin', 300); await go(f, '/admin/users', 1200); await fill(f, 'Search users', email); await sleep(1200); }, menu = async (name) => { await row().getByRole('button').last().click(); await f.getByRole('menuitem', { name }).click(); await sleep(500); };
+await step('F-12 with no device left that can sign in, it is not allowed, and the dialog says why', async () => {
+  await find(); if (!(await said(row())).includes('Kept from ' + host)) throw new Error(await said(row())); await menu(/^Sign out/); await ask().getByRole('button').last().click(); await proof(f, 'fred'); await sleep(800);
+  await find(); await menu('Allow an account here'); const t = await said(ask()); await shot(f, 'f12-nobody', false); if (!/Nobody could sign in/.test(t) || (await ask().getByRole('button', { name: 'Allow an account here' }).isEnabled())) throw new Error(t); await ask().getByRole('button', { name: 'Cancel' }).click(); return t;
+});

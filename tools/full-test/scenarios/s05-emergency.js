@@ -1,8 +1,27 @@
-// S-05: Sam names Robin as emergency contact, Robin accepts, Sam confirms with the number groups.
+// S-05: Sam names Robin as emergency contact, Robin accepts, Sam confirms with the last group of digits. Robin asks, is refused, asks
+// again, is let in and reads the vault. Sam takes it back.
 const s = await ensure('sam', '/vault'), r = await ensure('robin', '/vault');
+const robin = st.people.robin.email, stamp = Date.now().toString(36);
 const tail = async (p, from, n = 900) => { const t = await text(p, 9000); const i = t.indexOf(from); return i < 0 ? 'NOT THERE: ' + from + ' in ' + t.slice(-500) : t.slice(i, i + n); };
-await step('S-05 make a login to read later', async () => { await go(s, '/vault/new?type=login', 900); await fill(s, 'Name', 'Bank'); await fill(s, 'Username', 'sam.r'); await fill(s, 'Password', 'S3cret-for-the-bank'); await click(s, 'Save'); await sleep(1500); return s.url(); });
-await step('S-05 invite Robin', async () => { await go(s, '/security', 900); await click(s, 'Add a contact'); await fill(s, 'Their email', st.people.robin.email); await fill(s, 'Days to wait, 1 to 90', '1'); await click(s, 'Send the invitation'); await proof(s, 'sam'); await sleep(1200); return tail(s, 'Emergency access', 700); });
-await step('S-05 Robin gets a mail', async () => { const m = await mail(st.people.robin.email, /emergency/i); return m.subject + ' :: ' + m.body.split('\n\n').slice(1, 6).join(' ').replace(/\n/g, ' ').slice(0, 600); });
-await step('S-05 Robin accepts', async () => { await go(r, '/security', 1200); say(await tail(r, 'Emergency access', 900)); const b = r.getByRole('button', { name: /Accept/ }).first(); await b.click(); await sleep(1500); return tail(r, 'Emergency access', 900); });
-await shot(r, 's05-robin');
+const mine = (p) => p.locator('main section, main [role=region]').filter({ has: p.getByRole('heading', { name: 'Emergency access' }) }).last();
+const press = async (p, who, name) => { const b = p.getByRole('button', { name }).first(); await b.waitFor({ timeout: 20000 }); await b.scrollIntoViewIfNeeded(); await b.click(); await proof(p, who); await sleep(1500); };
+const drop = async () => { await go(s, '/security', 900); for (let i = 0; i < 6; i++) { const b = s.getByRole('button', { name: /^Remove robin/ }).first(); await b.waitFor({ timeout: 4000 }).catch(() => 0); if (!(await b.count())) return i; await b.click(); await s.getByRole('dialog').or(s.getByRole('alertdialog')).getByRole('button', { name: 'Remove', exact: true }).click(); await proof(s, 'sam'); await sleep(1500); } throw new Error('contacts are left'); };
+await step('S-05 start with no contact', async () => (await drop()) + ' taken away');
+await step('S-05 make a login to read later', async () => { await go(s, '/vault/new?type=login', 900); await fill(s, 'Name', 'Bank ' + stamp); await fill(s, 'Username', 'sam.r'); await fill(s, 'Password', 'S3cret-for-the-bank'); await click(s, 'Save'); await sleep(1500); return s.url(); });
+await step('S-05 invite Robin', async () => { await go(s, '/security', 900); await click(s, 'Add a contact'); await fill(s, 'Their email', robin); await fill(s, 'Days to wait, 1 to 90', '1'); await click(s, 'Send the invitation'); await proof(s, 'sam'); await sleep(1500); const t = await tail(s, 'Emergency access', 400); if (!t.includes('Invited')) throw new Error(t); return t; });
+await step('S-05 Robin gets a mail', async () => { const m = await mail(robin, /emergency/i); return m.subject; });
+await step('S-05 Robin accepts', async () => { await go(r, '/security', 1200); await press(r, 'robin', /^Accept the invitation of sam/); const t = await tail(r, 'People who named you', 200); if (!t.includes('Waiting for them to confirm')) throw new Error(t); return t; });
+await step('S-05 Sam confirms with the last group', async () => {
+  const last = (await text(r, 9000)).match(/Group 12: \| (\d{5})/)[1];
+  await go(s, '/vault', 300); await go(s, '/security', 900); await press(s, 'sam', /^Confirm robin/);
+  const f = s.getByLabel(/last group/i).first(); await f.waitFor({ timeout: 15000 });
+  await f.fill('00000'); await sleep(500); const wrong = (await text(s, 9000)).includes("That isn't the last group");
+  await f.fill(last); await sleep(500); await shot(s, 's05-confirm'); await s.getByRole('group', { name: /^Confirm robin/ }).getByRole('button').last().click(); await proof(s, 'sam'); await sleep(2500);
+  const t = await tail(s, 'Emergency access', 300); if (!t.includes('Confirmed') || !wrong) throw new Error('a wrong group was named: ' + wrong + ' ' + t); return t;
+});
+const ask = async () => { await go(r, '/vault', 300); await go(r, '/security', 900); await press(r, 'robin', /^Ask sam.* for access/); return tail(r, 'People who named you', 200); };
+await step('S-05 Robin asks, Sam is told and refuses', async () => { await ask(); const m = await mail(st.people.sam.email, /access|emergency/i); await go(s, '/vault', 300); await go(s, '/security', 900); await press(s, 'sam', /^Refuse the request of robin/); return m.subject + ' // ' + (await tail(s, 'Emergency access', 250)); });
+await step('S-05 Robin can not read it', async () => { await go(r, '/vault', 300); await go(r, '/security', 1200); if (await r.getByRole('button', { name: /^View the vault of sam/ }).count()) throw new Error('it is offered'); return tail(r, 'People who named you', 200); });
+await step('S-05 Robin asks again, Sam approves', async () => { await ask(); await go(s, '/vault', 300); await go(s, '/security', 900); await s.getByRole('button', { name: /^Approve the request of robin/ }).first().click(); await sleep(1200); const f = s.getByRole('form', { name: /^Give robin/ }); await shot(s, 's05-approve'); await f.getByRole('textbox').first().fill(await code('sam')); await f.getByRole('button', { name: 'Release the key' }).click(); await proof(s, 'sam'); await sleep(2500); const t = await tail(s, 'Emergency access', 250); if (!t.includes('Approved')) throw new Error(t); return t; });
+await step('S-05 Robin reads the vault', async () => { await go(r, '/vault', 300); await go(r, '/security', 900); await press(r, 'robin', /^View the vault of sam/); await r.getByText('Bank ' + stamp).first().waitFor({ timeout: 30000 }); await shot(r, 's05-read'); await r.getByRole('button', { name: 'Open Bank ' + stamp }).first().click(); await sleep(800); await shot(r, 's05-item'); return (await text(r, 9000)).includes('sam.r') ? 'the login shows' : 'no username'; });
+await step('S-05 Sam takes it back', async () => { await drop(); await go(r, '/vault', 300); await go(r, '/security', 1500); if (await r.getByRole('button', { name: /^View the vault of sam/ }).count()) throw new Error('still offered'); return tail(r, 'People who named you', 200); });

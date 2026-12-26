@@ -153,7 +153,7 @@ each other.
 | F-09 | E uses a vault of A that is copied to B. A goes down, E saves, is closed and opened again, B is made the home, A comes back and hands over | E stays signed in the whole time, and A, B and E hold the same items at the end. B has no password for the account: the person opens it from a device that is signed in, and sets one there | No | pass on two real servers: a save reached B 2.1 s after A was gone, and 1.1 s after B became the home. If A dies before B has the last change, a device that saw that change refuses B's older copy until the person accepts it: that is the protection against a server that goes back in time |
 | F-10 | A is away while B goes on: open a Send of A at B, save a login and a file in a shared space at B, then start A | The Send opens at B. Once A is back it has the login and the file, byte for byte | Rust tests | pass since 0.5.2: both are on A within a second of its return |
 | F-11 | A is lost for good and B's admin unpairs it. Someone was on B only as a member of a space of A | The account stays, says which server it was kept from, and gets no password or passkey until B's admin allows it, who is told what that removes | Rust tests | pass since 0.5.2 |
-| F-12 | The same loss, but A comes back and is paired again before the account is allowed | B's admin lets A look after the account again, and B follows A for it | Rust tests | see the last round |
+| F-12 | The same loss, but A comes back and is paired again before the account is allowed | With no device left that can sign in, B's admin can't allow the account and is told why. B's admin lets A look after it again, and B follows A for it | Rust tests | pass since 0.5.2 |
 
 ## S: the server's own features
 
