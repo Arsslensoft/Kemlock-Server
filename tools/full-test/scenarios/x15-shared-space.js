@@ -53,8 +53,9 @@ await step('X-15 a login Robin adds arrives on all three devices of Kai', async 
   await go(k, '/vault', 1200); await k.getByPlaceholder('Search the vault').fill(item); await sleep(800); await click(r, 'Save'); await until('Robin has saved it', async () => /\/vault\/[0-9a-f-]{36}/.test(r.url())); itemPath = new URL(r.url()).pathname; st.sharedItemNew = itemPath;
   await Promise.all([until('on Kai\'s web', onW), until('on Kai\'s extension', onE), attached && until('on Kai\'s phone', onP, 45000)]);
 });
+// The extension takes at most three items a day off on the server's word alone, then it asks as the phone does.
 // A phone takes nothing off on the server's word alone: it says that Kai is out, and Kai removes the items
 await step('X-16 Robin takes Kai out, and the login leaves all three', async () => {
   await go(r, space, 1500); await rm.getByRole('button', { name: 'Remove Kai Berg' }).click(); await sleep(600); await click(r.getByRole('dialog'), 'Remove');
-  await Promise.all([until('gone from Kai\'s web', async () => !(await onW())), until('gone from Kai\'s extension', async () => !(await onE())), attached && until('the phone asks Kai to remove it', async () => !(await onP()) || /no longer in a shared space/.test(await phone('l')), 45000)]);
+  await Promise.all([until('gone from Kai\'s web', async () => !(await onW())), until('gone from Kai\'s extension, or it asks', async () => !(await onE()) || ((await X.call('spaces')).server ?? []).some((x) => x.name === name && x.gone)), attached && until('the phone asks Kai to remove it', async () => !(await onP()) || /no longer in a shared space/.test(await phone('l')), 45000)]);
 });

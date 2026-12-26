@@ -42,3 +42,4 @@ fed 7778 300 20 f07-space-two-servers
 fed 7778 600 20 f08-promote
 fed 7778 900 20 f09-app-follows
 fed 7778 450 20 f04-failover
+fed 7778 400 20 f10-cut-link

@@ -42,7 +42,7 @@ const X = { async open(fresh) { if (X.ctx) return X; const dir = `${W}/tmp/ext${
   async call(kind, args, from = 'popup') { let b = X.bridges[from]; if (!b || b.isClosed()) { b = X.bridges[from] = await X.ctx.newPage(); await b.goto(X.url(`src/${from}/index.html`)); } const a = await b.evaluate((m) => chrome.runtime.sendMessage(m), { kind, ...(args ?? {}) }); if (a && typeof a === 'object' && 'ok' in a && ('value' in a || 'error' in a || !a.ok)) { if (!a.ok) throw new Error(kind + ': ' + JSON.stringify(a)); return a.value; } return a; },
   async page(path) { const p = await X.ctx.newPage(); p.setDefaultTimeout(9000); await p.goto(X.url(path)); return p; },
   // It locks itself after a while with nobody at it, as a person finds it: each script starts with it open.
-  async awake() { try { if (X.ctx) { const { state } = await X.call('popup'); if (state?.exists && !state.unlocked) await X.call('unlock', { password: 'browser password 1' }); } } catch { /* another password, or a page of a run that ended: the script tells */ } },
+  async awake() { try { if (!X.ctx && existsSync(`${W}/tmp/ext-profile${LANE}`)) await X.open(); if (X.ctx) { const { state } = await X.call('popup'); if (state?.exists && !state.unlocked) await X.call('unlock', { password: 'browser password 1' }); } } catch { /* another password, or a page of a run that ended: the script tells */ } },
   async close() { await X.ctx?.close(); X.ctx = undefined; } };
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 // Waits until the page's path matches; the app moves without a page load.
