@@ -354,6 +354,13 @@ impl AdminUserRepo for SqlStore {
             .exec(&txn)
             .await
             .store()?;
+        // Nor a request to sign in, approved or waiting: it would add a device the admin was not
+        // shown.
+        auth_requests::Entity::delete_many()
+            .filter(auth_requests::Column::UserId.eq(user.0))
+            .exec(&txn)
+            .await
+            .store()?;
         txn.commit().await.store()?;
         Ok(Allowed::Done)
     }

@@ -2538,6 +2538,40 @@ async fn allowing_a_kept_account_takes_away_the_ways_back_into_it() {
     EmergencyRepo::insert_grant(&store, &contact)
         .await
         .expect("invited");
+    // A sign-in somebody asked for, and one already answered: either would add a device.
+    let mut requests = Vec::new();
+    for state in [ApprovalState::Pending, ApprovalState::Approved] {
+        let request = AuthRequest {
+            id: ApprovalId::random(),
+            user: ada,
+            device: DeviceId::random(),
+            device_name: "another".to_owned(),
+            device_kind: DeviceKind::KemlockWeb,
+            public_key: vec![7; 1600],
+            jkt: "another-jkt".to_owned(),
+            ip: "203.0.113.0/24".to_owned(),
+            state,
+            sealed_key: None,
+            answered_at: None,
+            approver_auth_time: None,
+            approver_device: None,
+            approver_stamp: None,
+            created_at: MADE_AT,
+            expires_at: datetime!(2100-01-01 0:00 UTC),
+        };
+        ApprovalRepo::insert_request(&store, &request)
+            .await
+            .expect("an approval request");
+        requests.push(request.id);
+    }
+    let asked = || async {
+        let mut left = 0;
+        for id in &requests {
+            let held = ApprovalRepo::request(&store, *id).await.expect("read");
+            left += usize::from(held.is_some());
+        }
+        left
+    };
     let held = || async {
         (
             PasskeyRepo::passkeys_of(&store, ada)
@@ -2581,6 +2615,7 @@ async fn allowing_a_kept_account_takes_away_the_ways_back_into_it() {
         Ok(Allowed::NoWayIn)
     );
     assert_eq!(held().await, (1, 1, true, 1), "nothing goes");
+    assert_eq!(asked().await, 2);
     assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(true));
     // A device whose sessions were ended has no key left, and can't sign in either.
     let phone = a_device_on(&store, ada).await;
@@ -2601,4 +2636,5 @@ async fn allowing_a_kept_account_takes_away_the_ways_back_into_it() {
         Ok(Allowed::Done)
     );
     assert_eq!(held().await, (0, 0, false, 0));
+    assert_eq!(asked().await, 0);
 }

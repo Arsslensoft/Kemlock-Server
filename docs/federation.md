@@ -1248,11 +1248,11 @@ by their keys. The admin agreed to a copy, not to an account, so it gets no pass
 single sign-on until an admin of this server allows it (Users, "Allow an account here", which asks
 for a fresh sign-in and is audited). Until then its profile says `awaitsAdmin` and those calls
 answer 403 `account-not-allowed`. Allowing removes the account's passkeys, single sign-on links,
-Recovery Kit and emergency contacts: whoever held it as a copy could have left them, and the person
-adds their own again. The devices already listed keep working, and the dialog says how many there
-are. An account with no password here and no device that can still sign in is not allowed (409
-`account-no-way-in`): allowing it would take away the only ways in there were, and a first password
-needs a signed-in session. Give it back or delete it.
+Recovery Kit, emergency contacts and sign-in requests (waiting or approved): whoever held it as a
+copy could have left them, and the person adds their own again. The devices already listed keep
+working, and the dialog says how many there are. An account with no password here and no device that
+can still sign in is not allowed (409 `account-no-way-in`): allowing it would take away the only
+ways in there were, and a first password needs a signed-in session. Give it back or delete it.
 
 While it still waits, the server it was kept from may go on signing its devices out, so a device
 lost there stops signing in here too: by the signed-out lists of its spaces, and, where it homes a
