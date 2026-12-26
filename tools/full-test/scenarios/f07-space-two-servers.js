@@ -9,6 +9,11 @@ await step('F-07 the space is copied to B', async () => {
   await row.getByRole('button', { name: /^Choose the servers/ }).click(); const g = d.getByRole('dialog'); await g.getByRole('group').locator('label').first().click(); await click(g, 'Save'); await proof(d, 'dora');
   return (await until('B holds the space as A does', async () => { await go(f, '/admin', 100); await go(f, '/admin/federation', 700); const b = f.getByRole('button', { name: /^Accept request/ }); if (await b.count()) { await b.last().click(); await proof(f, 'fred'); } return rev(A) === rev(B); }, 90000)) + ' ms';
 });
+// After f04-failover.js or a promotion, nothing about its people can change until an owner confirms where the space lives now.
+await step('F-07 Paul confirms the move, when the space lives on another server since', async () => {
+  await go(p, st.space, 2500); const b = pm.getByRole('button', { name: 'Confirm the move', exact: true }); if (!(await b.count())) return 'nothing to confirm';
+  await b.click(); await until('it is confirmed', async () => /The move is now confirmed/.test(await pm.innerText()) || (await b.count()) === 0, 20000);
+});
 const tag = Date.now() % 1e5; await go(p, st.shared, 1200); await go(fr, st.shared, 1200);
 const rename = async (q, name) => { const m = q.locator('main'); await m.getByRole('button', { name: 'Edit', exact: true }).or(m.getByRole('link', { name: 'Edit', exact: true })).first().click(); const f = m.getByRole('textbox', { name: 'Name', exact: true }); await f.fill(name); await click(q, 'Save'); await until(name + ' is saved', async () => (await m.innerText()).includes(name)); };
 const lets = async (what) => { await go(p, st.space, 1500); await pm.getByLabel('Person or group').selectOption({ label: 'Frida Moss' }); await pm.getByLabel('Permission').selectOption({ label: what }); await click(p, 'Grant'); await until('A says ' + what, async () => new RegExp('Frida Moss → [^\\n]*\\n+' + what + '\\n').test(await pm.innerText())); };
