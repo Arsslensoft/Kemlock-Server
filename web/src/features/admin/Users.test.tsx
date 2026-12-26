@@ -110,7 +110,8 @@ describe('UsersView', () => {
     await openMenu('Jordan Lee');
     await user.click(screen.getByRole('menuitem', { name: entry }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/kept from another server.*nobody can sign in to it afterwards/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/kept from another server.*nobody can sign in to it (again|even after)/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/They can sign in again|until you enable/)).not.toBeInTheDocument();
   });
 
   it('says why a kept account nobody could sign in to is not allowed', async () => {

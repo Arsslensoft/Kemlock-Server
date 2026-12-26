@@ -43,12 +43,17 @@ function nobodyCouldSignIn({ action, user }: Asked): boolean {
   return action === 'allow' && user.canAllow === false;
 }
 
-/** What to read before an action. Both end every session, which can shut a kept account for good. */
+/** Both end every session, which can shut a kept account for good: it may have no password here. */
+const KEPT_BODY: Partial<Record<UserAction, MessageId>> = {
+  'sign-out': 'admin.users.signOut.kept',
+  disable: 'admin.users.disable.kept',
+};
+
+/** What to read before an action. */
 function bodyOf(asked: Asked): MessageId[] {
   if (nobodyCouldSignIn(asked)) return ['admin.users.allow.nobody'];
-  const body: MessageId[] = ASKS[asked.action].body;
-  const endsSessions = asked.action === 'sign-out' || asked.action === 'disable';
-  return endsSessions && typeof asked.user.keptFrom === 'string' ? [...body, 'admin.users.signOut.kept'] : body;
+  const kept = typeof asked.user.keptFrom === 'string' ? KEPT_BODY[asked.action] : undefined;
+  return kept ? [kept] : ASKS[asked.action].body;
 }
 
 /** What the words about an account are filled in with. */
