@@ -78,6 +78,12 @@ const ACK_TEXT: Record<PairingAck, [MessageId, MessageId]> = {
   'cross-border': ['admin.pair.ack.border', 'admin.pair.ack.borderHint'],
 };
 
+/** The border line says only the countries that are known. */
+function borderHint(there: string | null, here: string | null): MessageId {
+  if (there) return here ? 'admin.pair.ack.borderHint' : 'admin.pair.ack.borderHintThere';
+  return here ? 'admin.pair.ack.borderHintHere' : 'admin.pair.ack.borderHintNone';
+}
+
 function Identity({ server, short, title }: { server: ServerView; short?: string | undefined; title: string }) {
   const t = useT();
   return (
@@ -338,16 +344,20 @@ export function PairView({
                 <h2 id="h-s3">{t('admin.pair.otherOrg', { name: session.peer.name })}</h2>
               </div>
               <div className="adm-pad">
-                <p>{t('admin.pair.confirmEach', { operator: session.peer.operatorName ?? '', name: session.peer.name })}</p>
+                <p>
+                  {/* A server with no operator name signs the product's, which is nobody's name. */}
+                  {session.peer.unnamed
+                    ? t('admin.pair.confirmEachUnnamed', { name: session.peer.name })
+                    : t('admin.pair.confirmEach', { operator: session.peer.operatorName ?? '', name: session.peer.name })}
+                </p>
                 {ALL_ACKS.map((ack) => (
                   <CheckBox
                     key={ack}
                     label={t(ACK_TEXT[ack][0], { name: session.peer.name })}
-                    hint={t(ACK_TEXT[ack][1], {
-                      name: session.peer.name,
-                      there: session.peer.country ?? '?',
-                      here: session.self.country ?? '?',
-                    })}
+                    hint={t(
+                      ack === 'cross-border' ? borderHint(session.peer.country, session.self.country) : ACK_TEXT[ack][1],
+                      { name: session.peer.name, there: session.peer.country ?? '', here: session.self.country ?? '' },
+                    )}
                     checked={acks.includes(ack)}
                     onChange={(value) =>
                       setAcks((current) => (value ? [...current, ack] : current.filter((a) => a !== ack)))
