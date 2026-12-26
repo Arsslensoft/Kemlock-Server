@@ -43,7 +43,7 @@
   "space.error.moved": "This space moved to another server. An owner has to open it before anything about its people can change.",
   "space.error.badPromotion": "The record of the move didn't check out, so nothing was signed.",
   "space.error.fenceEpoch": "The move wasn't confirmed: the record isn't the next one this space needs. Reload the page.",
-  "space.error.fenceRefused": "The confirmation of the move was refused ({reason}).",
+  "space.error.fenceRefused": "The move wasn't confirmed. Reload the page and try again.",
   "space.error.movedConfirm": "This space moved to another server. Confirm the move first, with the button above.",
   "space.error.movedUnproven": "This space moved to another server, and the move can't be checked here. Nothing about its people can change until it can.",
   "space.error.movedUnseen": "This space moved to another server since this page read it. Reload the page to see what to do.",

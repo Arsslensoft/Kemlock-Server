@@ -588,7 +588,9 @@ struct WithdrawingDto {
     peer: ServerId,
     /// Why the copy is kept: `home` (the server that holds it calls itself the home),
     /// `own-account`, `unsynced` (it holds changes the home has not taken), `sends` (it holds
-    /// Sends made there) or `other`. Absent while the server has not answered.
+    /// Sends made there), `too-large` (it holds files over the home's limit), `paused` (the
+    /// hour's bytes of files from it are used up), `failed` (taking back didn't work) or `other`.
+    /// Absent while the server has not answered.
     kept: Option<&'static str>,
 }
 
@@ -1310,16 +1312,23 @@ where
     C: Connector + 'static,
 {
     require_step_up(&actor)?;
-    state
-        .gate
-        .audit(&actor, "federation.admin.peer_unpair", peer_target(&id))
-        .await;
-    Ok(Json(unpair_dto(
-        state
-            .federation
-            .unpair(parse_server(&id)?, asked.anyway)
-            .await?,
-    )))
+    let peer = parse_server(&id)?;
+    // In a task of its own: a request that is cut off must not leave the pairing half ended.
+    let unpairing = tokio::spawn(async move {
+        let done = state.federation.unpair(peer, asked.anyway).await;
+        let action = match (&done, asked.anyway) {
+            (Ok(_), false) => "federation.admin.peer_unpair",
+            (Ok(_), true) => "federation.admin.peer_unpair_anyway",
+            (Err(_), false) => "federation.admin.peer_unpair_refused",
+            (Err(_), true) => "federation.admin.peer_unpair_anyway_refused",
+        };
+        state.gate.audit(&actor, action, peer_target(&id)).await;
+        done
+    });
+    let done = unpairing
+        .await
+        .map_err(|_| FedError::Store("the unpairing stopped".to_owned()))?;
+    Ok(Json(unpair_dto(done?)))
 }
 
 async fn vaults<S, C>(

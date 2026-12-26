@@ -570,6 +570,11 @@ or past it (`the promotion is for an epoch we already passed`). A peer that answ
 as any other, and then the latest again. A promotion a peer holds or refuses is announced again at
 the next visit.
 
+A server added to a space, or added to it again, is told of no promotion made before. Its own later
+promotion can offer the Owners a `fence` only when every earlier move was already confirmed: confirm
+a move before the set of servers changes. Where one wasn't, move the home back to a server that was
+there for it and confirm it there.
+
 **A promotion nobody asked for is held, at every server.** What a server does with a promotion
 another server announces is the admin setting `federation_promotion` (environment
 `KEMLOCK_FEDERATION_PROMOTION`): `hold`, the default, or `auto`.
@@ -1014,7 +1019,7 @@ for a personal vault the account copy, its items, devices and sessions), the acc
 came from the peer, the attachment files of those vaults, the offers the peer made and the event log
 entries it sent. A vault or an account that lives on the receiver is never touched, and neither is a
 copied account that holds anything in a personal vault no server copies here: the peer never had
-it, so that account stays, still marked as a copy of the peer, until an admin erases it. It answers
+it, so that account stays and becomes the receiver's own (see "An account that is kept"). It answers
 `Forgotten` with the counts. The unpairing server removes the peer from the replica order of its
 vaults (a vault left with no replica is Local again), forgets it, and the answer of the route says
 whether the peer was asked and what it said it deleted. **The peer can't be forced to:** a peer that
@@ -1029,9 +1034,14 @@ stops copying one, and lists the peer's Sends of each personal vault: the peer l
 copied from the asker, so a Send listed that is not held here was made there and can't be taken. When
 anything is left, a file does not come in time, or the peer can't be reached, the route answers 409
 `unpair-would-lose-changes` with `vaults` and `unreachable`, and nothing is unpaired. With
-`?anyway=true` it takes back what it can and goes on. A change saved on the peer between the
-take-back and the notice is not seen, and neither is one its admin has cancelled from "Waiting to be
-sent".
+`?anyway=true` nothing is taken back: the admin has accepted the loss, and the peer is given 10
+seconds to answer the notice, so one that is slow or hostile can't block the unpairing. A change
+saved on the peer between the take-back and the notice is not seen, and neither is one its admin has
+cancelled from "Waiting to be sent".
+
+The route has 5 minutes, not the 30 seconds of other requests, and the work goes on when the request
+is cut off. Only one unpairing of a peer runs at a time. The audit log says whether it was done or
+refused, and whether `anyway` was asked for.
 
 A revoked or contested peer is not asked, since its key can't be trusted. A paired one is, from the
 peers list as from its security page.
@@ -1185,11 +1195,14 @@ of `Erase`: the vault's home deletes the copy it asked the server to hold.
 
 The copy may be the only place a change is, when people went on saving there while the two could not
 reach each other. So the home first takes what the server holds: it pulls, compares the hash trees
-and fetches what differs, and fetches the attachments, however large. It sends the offer only when
-all of it arrived, and only if the server has not been named again meanwhile. This work comes after
+and fetches what differs, and fetches the attachments. It takes no file over its own file size limit
+(and none over 512 MiB), and at most 2 GiB of files an hour from one server, so a server that was
+taken off can't fill its disk. A file the server lists and doesn't hold (one uploaded at a third
+server and never opened there) is nothing to take. It sends the offer only when all of it arrived, and only if the server has not been named again meanwhile. This work comes after
 the shared vaults' items in a visit, and every copy being removed shares one time limit. A file
 that does not fit goes on where it stopped at the next visit (what arrived is held in memory, so a
-restart starts that file over). The server checks too, and keeps the whole copy while it holds a version the home
+restart starts that file over). A visit starts after the vault it tried last, so one large vault
+doesn't keep the others waiting. The console says why a copy still waits. The server checks too, and keeps the whole copy while it holds a version the home
 has not taken (by the home's own pulls, which is why the home pulls again before it asks, also after
 a restart), or a Send that was made there. A Send made on a replica is never taken: it goes when its
 owner deletes it there. Both consoles say which of the two holds the copy up. A version whose queue
@@ -1202,7 +1215,7 @@ deletes an accepted copy as an unpairing does: a space whole, a personal vault w
 account, and the copied accounts of that home that were only there for this vault. An account that
 holds anything in a personal vault of its own that no server copies here (an item, a file or a Send)
 is never one of those: the space goes and the account stays. Sends copied with the vault go too,
-also when the account stays for a space, and the copied account then follows that space's home. The vault's home and epoch are read
+also when the account stays for a space. The vault's home and epoch are read
 again under the lock that deletes, so a promotion that got in between stops it. Nothing is
 remembered as erased, so the vault can be offered again. It answers `OfferStatus` with `declined`,
 which completes the entry. Anything else keeps the entry, to be sent again at each visit; a server
@@ -1215,6 +1228,18 @@ vault up. A personal vault whose account lives on that server is never deleted e
 is final, and the entry is dropped. What the consoles say of kept copies is in memory: after a
 restart it is back after the next visit, within 5 minutes, and goes when the home copies the vault
 to the server again.
+
+**An account that is kept.** An account copy that stays when the server it came from stops sharing
+(a withdrawal or an unpairing) goes on following that server while that server still shares its
+personal vault or a space it is a member of. Else it follows the server that homes what it has
+left, and where there is none it becomes this server's own: its devices go on signing in by their
+keys, its person can set a first password and replace their keys, and nobody else speaks for it.
+
+If the server it came from shares a space with that person again, the account follows that server
+as before, as long as nothing was made of it here: no password was set, it is no admin, and its keys
+were not replaced here. Otherwise the account stays this server's own and the space shared again
+leaves that person out (the log says so). That server offering the personal vault of a kept account
+is refused with the reason.
 
 An entry waits for a vault that still exists. When the vault leaves this server without having been
 deleted here (its home took the copy back, or the pairing with its home ended), the entries go with

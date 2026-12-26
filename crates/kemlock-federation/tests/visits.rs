@@ -1,6 +1,7 @@
 //! How the replication job runs its visits: each due peer is its own task, so one slow peer doesn't
 //! delay another, and a visit that runs out of time is a partial success, not a failure.
 
+use kemlock_app::federation_view::BoxFut;
 use kemlock_domain::{DeviceId, DeviceKind, KdfParams, Owner, ServerId, UserId};
 use kemlock_federation::health::HealthConfig;
 use kemlock_federation::home::Policy;
@@ -8,10 +9,12 @@ use kemlock_federation::job::RunOutcome;
 use kemlock_federation::members::{MemberAccount, MemberDevice};
 use kemlock_federation::memory::MemoryStore;
 use kemlock_federation::message::{Request, Response};
-use kemlock_federation::ports::{Peer, ReplicaStore as _, VaultRepo as _};
+use kemlock_federation::ports::{Peer, PeerRepo as _, ReplicaStore as _, VaultRepo as _};
 use kemlock_federation::replicate::Channel;
 use kemlock_federation::testing::identity;
-use kemlock_federation::{Connector, FedError, PeerRunner, Replica, Suite};
+use kemlock_federation::{
+    Connector, FedError, Federation, PairingLink, Pairings, PeerRunner, Replica, Suite,
+};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -429,4 +432,72 @@ async fn a_copy_being_removed_waits_until_the_shared_vaults_have_their_items() {
         about[..first_taken_back].contains(&kept),
         "the shared vault was not synced first"
     );
+}
+
+/// A server that never answers a connection.
+struct Silent;
+
+impl Connector for Silent {
+    type Chan = Slow;
+
+    async fn connect(&self, _peer: &Peer) -> Result<Slow, FedError> {
+        std::future::pending().await
+    }
+
+    async fn close(&self, _channel: Slow) -> Result<(), FedError> {
+        Ok(())
+    }
+}
+
+struct NoLink;
+
+impl PairingLink for NoLink {
+    fn start(&self, _address: &str, _message: Vec<u8>) -> BoxFut<'_, Result<Vec<u8>, FedError>> {
+        Box::pin(async { Err(FedError::Remote("nobody there".to_owned())) })
+    }
+
+    fn finish(
+        &self,
+        _address: &str,
+        _initiator: ServerId,
+        _message: Vec<u8>,
+    ) -> BoxFut<'_, Result<(), FedError>> {
+        Box::pin(async { Err(FedError::Remote("nobody there".to_owned())) })
+    }
+}
+
+/// `anyway` is the way out from a server that is slow or hostile: it doesn't wait to take
+/// anything back, and a second click doesn't run beside the first.
+#[tokio::test(start_paused = true)]
+async fn unpairing_anyway_does_not_wait_for_a_server_that_never_answers() {
+    let (me, them) = (
+        identity(1, NOW, &Suite::IMPLEMENTED),
+        identity(2, NOW, &Suite::IMPLEMENTED),
+    );
+    let replica = Arc::new(Replica::new(MemoryStore::new(me.server), Arc::new(me)));
+    replica.pin_peer(&them.descriptor, NOW).await.expect("pin");
+    replica
+        .federate(Owner::User(UserId::random()), vec![them.server])
+        .await
+        .expect("federate");
+    let runner = Arc::new(PeerRunner::new(replica.clone(), Silent, "test".to_owned()));
+    let pairings = Arc::new(Pairings::new(replica.clone(), Arc::new(NoLink)));
+    let federation = Federation::new(replica.clone(), runner, pairings);
+
+    let both = async {
+        tokio::join!(
+            federation.unpair(them.server, true),
+            federation.unpair(them.server, true)
+        )
+    };
+    let (first, second) = tokio::time::timeout(Duration::from_secs(30), both)
+        .await
+        .expect("it doesn't wait on the server");
+
+    let report = first.expect("unpaired");
+    assert!(!report.asked);
+    assert!(report.detail.is_some());
+    assert!(matches!(second, Err(FedError::Refused(_))), "{second:?}");
+    let held = replica.store().get_peer(them.server).await.expect("read");
+    assert!(held.is_none(), "{held:?}");
 }

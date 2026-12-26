@@ -506,7 +506,7 @@ export interface UpdateRequestRequest {
 export type PeerState = 'online' | 'degraded' | 'offline' | 'catching-up' | 'revoked' | 'contested' | 'refused';
 export type PeerOperator = 'own' | 'other';
 /** Why a server still holds a copy of a vault that is no longer copied to it. */
-export type KeptCopy = 'home' | 'own-account' | 'unsynced' | 'sends' | 'other';
+export type KeptCopy = 'home' | 'own-account' | 'unsynced' | 'sends' | 'other' | 'too-large' | 'paused' | 'failed';
 
 /** A server's identity as the console shows it. `identityKey` is the `sig1` public key, base64url. */
 export interface ServerView {

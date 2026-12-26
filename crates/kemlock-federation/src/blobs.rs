@@ -253,7 +253,16 @@ pub struct BlobReport {
     /// The listing stopped (its pages or its time ran out) before the end: the rest comes at the
     /// next visit, from where it stopped.
     pub unfinished: bool,
+    /// Files the peer lists and doesn't hold: there is nothing to fetch.
+    pub missing: usize,
+    /// Taking back only: files larger than this server takes.
+    pub too_large: usize,
+    /// Taking back only: this hour's bytes from the peer are used up.
+    pub paused: bool,
 }
+
+/// What a server answers for a file it has no bytes of.
+const NO_SUCH_FILE: &str = "no such file";
 
 fn blob_error(e: &BlobError) -> FedError {
     tracing::warn!(error = %e, "blob storage failed during replication");
@@ -344,12 +353,16 @@ impl<S: FedStore> Replica<S> {
                 .and_then(|s| s.file)
                 .filter(|f| f.ready)
                 .map(|f| f.blob)
-                .ok_or(FedError::Refused("no such file"))?,
+                .ok_or(FedError::Refused(NO_SUCH_FILE))?,
         };
+        // A row without its file is one this server only listed: said apart from a failure.
         let (size, data) = files
             .read_chunk(held, offset, len.min(MAX_CHUNK))
             .await
-            .map_err(|e| blob_error(&e))?;
+            .map_err(|e| match e {
+                BlobError::NotFound => FedError::Refused(NO_SUCH_FILE),
+                e => blob_error(&e),
+            })?;
         Ok(Response::BlobChunk {
             vault,
             blob,
@@ -438,9 +451,13 @@ impl<S: FedStore> Replica<S> {
         };
         // Whether the session failed, which says nothing against what arrived before.
         let mut broke = false;
+        let before = file.received;
         let received = self
             .receive_file(channel, vault, blob, until, &mut file, &mut broke)
             .await;
+        if let Some(peer) = keep {
+            self.count_taken(peer, file.received - before);
+        }
         match received {
             Ok(true) => match file.sink {
                 Some(sink) => sink.finish().await.map_err(|e| blob_error(&e))?,
@@ -675,9 +692,27 @@ impl<S: FedStore> Replica<S> {
                 if present {
                     continue;
                 }
-                if entry.size > threshold {
-                    report.deferred += 1;
-                } else if self
+                // What is taken back is taken because a peer lists it: held to this server's own
+                // limit on a file, and to so many bytes an hour.
+                let most = if resume {
+                    threshold.min(self.largest_file())
+                } else {
+                    threshold
+                };
+                if entry.size > most {
+                    if resume {
+                        report.too_large += 1;
+                    } else {
+                        report.deferred += 1;
+                    }
+                    continue;
+                }
+                if resume && !self.may_take(peer, entry.size) {
+                    report.paused = true;
+                    report.unfinished = true;
+                    return Ok(report);
+                }
+                match self
                     .fetch_file_until(
                         channel,
                         vault,
@@ -686,13 +721,17 @@ impl<S: FedStore> Replica<S> {
                         Some(until),
                         resume.then_some(peer),
                     )
-                    .await?
+                    .await
                 {
-                    report.fetched += 1;
-                } else {
-                    // Out of time for it: it is fetched when someone first opens it.
-                    report.deferred += 1;
-                    report.unfinished = true;
+                    Ok(true) => report.fetched += 1,
+                    Ok(false) => {
+                        // Out of time for it: it is fetched when someone first opens it.
+                        report.deferred += 1;
+                        report.unfinished = true;
+                    }
+                    // Nothing to take: the peer lists it and doesn't hold it.
+                    Err(FedError::Remote(detail)) if detail == NO_SUCH_FILE => report.missing += 1,
+                    Err(e) => return Err(e),
                 }
             }
             // The page is done: the next visit goes on after it.

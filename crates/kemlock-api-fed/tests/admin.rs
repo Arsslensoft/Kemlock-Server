@@ -10,7 +10,7 @@ use kemlock_domain::{ItemId, Owner, ServerId, UserId};
 use kemlock_federation::home::VaultFederation;
 use kemlock_federation::memory::MemoryStore;
 use kemlock_federation::message::{Request as FedRequest, Response as FedResponse};
-use kemlock_federation::ports::{Peer, VaultRepo as _};
+use kemlock_federation::ports::{Peer, PeerRepo as _, VaultRepo as _};
 use kemlock_federation::testing::{draft, identity};
 use kemlock_federation::{
     Channel, Connector, FedError, Federation, PairingLink, Pairings, PeerRunner, Replica, Suite,
@@ -984,4 +984,54 @@ async fn accepting_an_offer_for_an_account_copied_from_another_server_has_its_ow
             .as_str()
             .is_some_and(|d| d.contains("re-homing"))
     );
+}
+
+/// A connector that takes a while to fail.
+struct Slowly;
+
+impl Connector for Slowly {
+    type Chan = NoChannel;
+
+    async fn connect(&self, _peer: &Peer) -> Result<NoChannel, FedError> {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        Err(FedError::Remote("no answer".to_owned()))
+    }
+
+    async fn close(&self, _channel: NoChannel) -> Result<(), FedError> {
+        Ok(())
+    }
+}
+
+/// A request that is cut off (a time limit, a closed tab) must not leave the pairing half ended.
+#[tokio::test]
+async fn an_unpairing_goes_on_when_its_request_is_cut_off() {
+    let (me, them) = (
+        identity(1, unix_now(), &Suite::IMPLEMENTED),
+        identity(2, unix_now(), &Suite::IMPLEMENTED),
+    );
+    let replica = Arc::new(Replica::new(MemoryStore::new(me.server), Arc::new(me)));
+    replica
+        .pin_peer(&them.descriptor, unix_now())
+        .await
+        .expect("pin");
+    let pairings = Arc::new(Pairings::new(replica.clone(), Arc::new(Dead)));
+    let runner = Arc::new(PeerRunner::new(replica.clone(), Slowly, "test".to_owned()));
+    let app = admin_router(AdminState {
+        federation: Federation::new(replica.clone(), runner, pairings),
+        gate: Arc::new(Gate),
+    });
+    let uri = format!(
+        "/admin/v1/federation/peers/{}/unpair?anyway=true",
+        them.server
+    );
+    let cut = tokio::time::timeout(
+        std::time::Duration::from_millis(50),
+        admin(&app, Method::POST, &uri, None),
+    )
+    .await;
+    assert!(cut.is_err(), "the request was still running");
+
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    let held = replica.store().get_peer(them.server).await.expect("read");
+    assert!(held.is_none(), "{held:?}");
 }

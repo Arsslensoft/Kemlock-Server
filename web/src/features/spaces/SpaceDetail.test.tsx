@@ -216,7 +216,7 @@ describe('a space whose home moved', () => {
     await screen.findByText('This space moved to another server');
     confirmMove.mockRejectedValueOnce(new FenceRefused('invalid'));
     await press();
-    expect(await screen.findByText('The confirmation of the move was refused (invalid).')).toBeVisible();
+    expect(await screen.findByText("The move wasn't confirmed. Reload the page and try again.")).toBeVisible();
   });
 
   it('tells a member that an Owner has to open it, and where', async () => {

@@ -17,6 +17,12 @@ pub enum Kept {
     Sends,
     /// It refused for another reason, such as running a version that can't remove a copy.
     Other,
+    /// It holds files larger than this server takes.
+    TooLarge,
+    /// This hour's bytes of files from it are used up.
+    Paused,
+    /// Taking back what it holds failed: this server's log says how.
+    Failed,
 }
 
 impl Kept {
@@ -27,6 +33,9 @@ impl Kept {
             Kept::Unsynced => "unsynced",
             Kept::Sends => "sends",
             Kept::Other => "other",
+            Kept::TooLarge => "too-large",
+            Kept::Paused => "paused",
+            Kept::Failed => "failed",
         }
     }
 }
@@ -55,6 +64,8 @@ pub(crate) struct Notes {
     pub(crate) ended: HashMap<ServerId, Ended>,
     /// The offers this server, as a home, was last told still wait for the other admin.
     pub(crate) awaiting: HashSet<(ServerId, Owner)>,
+    /// The vault last taken back from each peer, before asking it to delete.
+    pub(crate) tried: HashMap<ServerId, Owner>,
 }
 
 impl Notes {
@@ -64,6 +75,7 @@ impl Notes {
         self.stopped.retain(|(held, _), _| *held != peer);
         self.taken.retain(|(held, _), _| *held != peer);
         self.awaiting.retain(|(held, _)| *held != peer);
+        self.tried.remove(&peer);
         self.ended.insert(peer, ended);
     }
 }

@@ -95,7 +95,7 @@ function describeSpaceError(error: unknown): Described {
   if (error instanceof FenceRefused) {
     if (error.reason === 'bad promotion') return { id: 'space.error.badPromotion' };
     if (error.reason === 'bad epoch') return { id: 'space.error.fenceEpoch' };
-    return { id: 'space.error.fenceRefused', values: { reason: error.reason } };
+    return { id: 'space.error.fenceRefused' };
   }
   // A move this page hadn't read when it made the change.
   if (isApiError(error, 'space-chain-refused') && error.problem?.['reason'] === 'bad epoch') {

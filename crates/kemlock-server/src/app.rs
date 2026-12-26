@@ -54,6 +54,31 @@ impl<B> MakeSpan<B> for PathOnlySpan {
 /// How long a request may take before it is answered 408. WebSockets are upgraded long before.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long an unpairing may take: what only the other server holds is taken back first.
+const UNPAIR_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// How long a request for `path` may take.
+fn time_limit(path: &str) -> Duration {
+    if path.starts_with("/admin/v1/federation/peers/") && path.ends_with("/unpair") {
+        UNPAIR_TIMEOUT
+    } else {
+        REQUEST_TIMEOUT
+    }
+}
+
+/// Answers 408 to a request that takes longer than its [`time_limit`].
+async fn request_timeout(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let limit = time_limit(request.uri().path());
+    match tokio::time::timeout(limit, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
+}
+
 /// How long a POST to the space chain may take. A key replacement is one request of up to 32 MiB,
 /// which the route reads at 256 KiB a second or faster (two and a half minutes at most, after a 30 second start),
 /// so the two chain POST routes have a timeout of their own and enforce the rate themselves. The
@@ -498,11 +523,17 @@ where
     let account_routes = kemlock_api_kem::account_router(api.clone(), store.clone(), erasure_files);
     let gate: Arc<dyn AdminGate> = Arc::new(ApiGate::new(api.clone()));
     federation::share_identity(config, &server_key, &store).await?;
+    // The largest file as the console last saved it, else the one the file routes are built with.
+    let largest_file = {
+        let (live, built) = (api.live.clone(), blob_settings.max_size);
+        move || live.max_file_size().unwrap_or(built)
+    };
     let federated = federation::wire(
         config,
         &server_key,
         &store,
         federation::files_of(blobs.clone()),
+        largest_file,
         gate,
         make,
     )?;
@@ -601,10 +632,7 @@ where
             kemlock_api_fed::home_gate::<SqlStore>,
         ))
         // What the Klavidor API reads of federation: a vault's servers, siblings, copied accounts.
-        .layer(TimeoutLayer::with_status_code(
-            StatusCode::REQUEST_TIMEOUT,
-            REQUEST_TIMEOUT,
-        ))
+        .layer(axum::middleware::from_fn(request_timeout))
         // After the timeout above: the two chain POST routes have a longer one of their own, under
         // the same layers as the routes above.
         .merge(
@@ -857,6 +885,15 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::sync::Mutex;
+
+    /// An unpairing takes back what only the peer holds, which the usual limit would cut off.
+    #[test]
+    fn an_unpairing_has_longer_than_other_requests() {
+        let peer = "/admin/v1/federation/peers/00000000-0000-0000-0000-000000000001";
+        assert_eq!(time_limit(&format!("{peer}/unpair")), UNPAIR_TIMEOUT);
+        assert_eq!(time_limit(peer), REQUEST_TIMEOUT);
+        assert_eq!(time_limit("/kem/v1/items/unpair"), REQUEST_TIMEOUT);
+    }
 
     #[derive(Clone, Default)]
     struct Captured(Arc<Mutex<Vec<u8>>>);

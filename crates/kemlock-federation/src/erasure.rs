@@ -49,6 +49,10 @@ pub(crate) enum Taken {
     Not,
     /// The time ran out: the next try goes on from here.
     Later,
+    /// It holds a file larger than this server takes.
+    TooLarge,
+    /// This hour's bytes of files from it are used up: it goes on later.
+    Paused,
 }
 
 /// What a replica answers when the vault's account lives on it (it is not a copy), so that no
@@ -289,8 +293,12 @@ impl<S: FedStore> Replica<S> {
         let files = self
             .copy_blobs(channel, peer, vault, until, MAX_FETCH, true)
             .await?;
-        Ok(if files.unfinished && Instant::now() >= until {
+        Ok(if files.paused {
+            Taken::Paused
+        } else if files.unfinished && Instant::now() >= until {
             Taken::Later
+        } else if files.too_large > 0 {
+            Taken::TooLarge
         } else if files.unfinished || files.deferred > 0 || files.skipped != files.gone {
             Taken::Not
         } else {
@@ -452,9 +460,16 @@ impl<S: FedStore> Replica<S> {
     ) -> Result<(usize, bool)> {
         self.drop_partials(None).await;
         let (mut acknowledged, mut in_time) = (0, true);
+        let mut queued = self.store.pending_erasures(peer).await?;
+        // From the one after the one tried last: one that takes all the time of a visit doesn't
+        // keep the others waiting.
+        let last = self.notes().tried.get(&peer).copied();
+        if let Some(at) = last.and_then(|last| queued.iter().position(|e| e.vault == last)) {
+            queued.rotate_left(at + 1);
+        }
         for PendingErasure {
             vault, queued_at, ..
-        } in self.store.pending_erasures(peer).await?
+        } in queued
         {
             let Owed::Withdraw { epoch } = self.owed(peer, vault).await? else {
                 continue;
@@ -462,9 +477,11 @@ impl<S: FedStore> Replica<S> {
             if Instant::now() >= until {
                 return Ok((acknowledged, false));
             }
+            self.notes().tried.insert(peer, vault);
             let taken = match self.take_back(channel, peer, vault, until).await {
                 Ok(taken) => taken,
                 Err(e) => {
+                    self.notes().kept.insert((peer, vault), Kept::Failed);
                     tracing::warn!(%peer, ?vault, error = %e, "couldn't take a vault back before asking a peer to delete it");
                     continue;
                 }
@@ -475,7 +492,12 @@ impl<S: FedStore> Replica<S> {
             }
             if taken != Taken::All {
                 in_time &= taken != Taken::Later;
-                self.notes().kept.insert((peer, vault), Kept::Unsynced);
+                let why = match taken {
+                    Taken::TooLarge => Kept::TooLarge,
+                    Taken::Paused => Kept::Paused,
+                    _ => Kept::Unsynced,
+                };
+                self.notes().kept.insert((peer, vault), why);
                 tracing::info!(%peer, ?vault, "a peer holds what hasn't been taken back yet: not asked to delete");
                 continue;
             }
@@ -1395,5 +1417,110 @@ mod tests {
             Some(&data)
         );
         assert!(b.store.get_vault(vault).await.expect("get").is_none());
+    }
+
+    /// A file of `size` bytes of `item` that `b` lists, with its bytes on `disk` where given.
+    async fn attached(
+        b: &Replica<MemoryStore>,
+        vault: Owner,
+        item: ItemId,
+        size: usize,
+        disk: Option<&Disk>,
+    ) -> BlobId {
+        use crate::extra::BlobSync as _;
+        let attachment = kemlock_domain::Attachment {
+            id: kemlock_domain::AttachmentId::random(),
+            item,
+            owner: vault,
+            blob: BlobId::random(),
+            size: size as u64,
+            status: kemlock_domain::AttachmentStatus::Ready,
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+        };
+        b.store
+            .add_replicated_attachment(&attachment)
+            .await
+            .expect("attached");
+        if let Some(disk) = disk {
+            disk.0
+                .lock()
+                .expect("disk")
+                .insert(attachment.blob, vec![7; size]);
+        }
+        attachment.blob
+    }
+
+    /// A vault copied to `b` and saved to there, with a disk on each side.
+    async fn saved_at_the_copy() -> (
+        Replica<MemoryStore>,
+        Replica<MemoryStore>,
+        Owner,
+        ItemId,
+        Disk,
+        Disk,
+    ) {
+        use crate::testing::draft;
+        let (a, b, vault) = copied().await;
+        let (on_a, on_b) = (Disk::default(), Disk::default());
+        let a = a.with_blob_files(Arc::new(on_a.clone()));
+        let b = b.with_blob_files(Arc::new(on_b.clone()));
+        let item = ItemId::random();
+        b.store
+            .put(draft(item, vault, None, 1, 1_000))
+            .expect("saved at B");
+        (a, b, vault, item, on_a, on_b)
+    }
+
+    async fn visit(a: &Replica<MemoryStore>, b: &Replica<MemoryStore>) -> (usize, bool) {
+        let mut channel = Direct {
+            remote: b,
+            caller: a.server_id(),
+        };
+        let until = Instant::now() + std::time::Duration::from_secs(60);
+        a.forward_withdrawals(&mut channel, b.server_id(), until)
+            .await
+            .expect("a visit")
+    }
+
+    /// A file uploaded at a third server has a row at B and no bytes there.
+    #[tokio::test]
+    async fn a_file_the_copy_lists_and_does_not_hold_is_not_waited_for() {
+        let (a, b, vault, item, _, _) = saved_at_the_copy().await;
+        attached(&b, vault, item, 200, None).await;
+        stop_copying(&a, vault).await;
+
+        assert_eq!(visit(&a, &b).await, (1, true));
+        assert!(b.store.get_vault(vault).await.expect("get").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_file_over_this_servers_limit_is_not_taken_back() {
+        let (a, b, vault, item, on_a, on_b) = saved_at_the_copy().await;
+        let a = a.with_largest_file(|| 100);
+        attached(&b, vault, item, 200, Some(&on_b)).await;
+        stop_copying(&a, vault).await;
+
+        assert_eq!(visit(&a, &b).await, (0, true));
+        assert_eq!(a.kept_by(b.server_id(), vault), Some(Kept::TooLarge));
+        assert!(on_a.0.lock().expect("disk").is_empty());
+        assert!(b.store.get_vault(vault).await.expect("get").is_some());
+    }
+
+    /// Visit after visit, a server gives no more bytes than an hour's share.
+    #[tokio::test]
+    async fn a_take_back_stops_at_the_hours_share_of_bytes() {
+        let (a, b, vault, item, on_a, on_b) = saved_at_the_copy().await;
+        let a = a.with_take_back_budget(300);
+        for _ in 0..3 {
+            attached(&b, vault, item, 200, Some(&on_b)).await;
+        }
+        stop_copying(&a, vault).await;
+
+        for _ in 0..2 {
+            assert_eq!(visit(&a, &b).await, (0, true));
+            assert_eq!(a.kept_by(b.server_id(), vault), Some(Kept::Paused));
+            assert_eq!(on_a.0.lock().expect("disk").len(), 1);
+        }
+        assert!(b.store.get_vault(vault).await.expect("get").is_some());
     }
 }

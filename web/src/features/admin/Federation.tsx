@@ -220,7 +220,16 @@ export function FederationView({
       s.kept !== 'home' || vault.homeId === self.serverId ? [{ vault, peerId: s.peerId, kept: s.kept }] : [],
     ),
   );
-  const KEPT = { home: 'home', 'own-account': 'account', unsynced: 'unsynced', sends: 'sends', other: 'other' } as const;
+  const KEPT = {
+    home: 'home',
+    'own-account': 'account',
+    unsynced: 'unsynced',
+    sends: 'sends',
+    other: 'other',
+    'too-large': 'tooLarge',
+    paused: 'paused',
+    failed: 'failed',
+  } as const;
 
   return (
     <>

@@ -47,6 +47,7 @@ use kemlock_domain::{BlobId, ItemId, Owner, ServerId, VersionVector};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::time::Instant;
 
 /// Everything federation needs from storage.
 pub trait FedStore:
@@ -206,6 +207,12 @@ pub struct Replica<S> {
     notes: Mutex<Notes>,
     /// Files half fetched from a peer, to go on with.
     partials: Mutex<HashMap<(ServerId, Owner, BlobId), Partial>>,
+    /// The largest file this server takes from anyone, where it has a limit for uploads.
+    largest_file: Option<LargestFile>,
+    /// The bytes of files taken back from each peer in the hour that started at the instant.
+    taken_back: Mutex<HashMap<ServerId, (Instant, u64)>>,
+    /// The most bytes taken back from one peer in an hour ([`TAKE_BACK_PER_HOUR`]).
+    take_back_budget: u64,
 }
 
 impl<S> std::fmt::Debug for Replica<S> {
@@ -213,6 +220,13 @@ impl<S> std::fmt::Debug for Replica<S> {
         f.debug_struct("Replica").finish_non_exhaustive()
     }
 }
+
+/// The most bytes of files taken back from one peer in an hour: a server that was taken off a
+/// vault and goes on offering files can't fill the disk.
+const TAKE_BACK_PER_HOUR: u64 = 2 << 30;
+const TAKE_BACK_WINDOW: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+type LargestFile = Box<dyn Fn() -> u64 + Send + Sync>;
 
 fn error_response(e: &FedError) -> Response {
     match e {
@@ -291,6 +305,9 @@ impl<S: FedStore> Replica<S> {
             home_record_cap: MAX_HOME_RECORDS_PER_SIGNER,
             notes: Mutex::default(),
             partials: Mutex::default(),
+            largest_file: None,
+            taken_back: Mutex::default(),
+            take_back_budget: TAKE_BACK_PER_HOUR,
         }
     }
 
@@ -350,6 +367,54 @@ impl<S: FedStore> Replica<S> {
     pub fn with_blob_files(mut self, files: Arc<dyn BlobFiles>) -> Replica<S> {
         self.files = Some(files);
         self
+    }
+
+    /// The largest file this server accepts as it stands now, so no larger one is taken back
+    /// from a peer.
+    pub fn with_largest_file(
+        mut self,
+        largest: impl Fn() -> u64 + Send + Sync + 'static,
+    ) -> Replica<S> {
+        self.largest_file = Some(Box::new(largest));
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_take_back_budget(mut self, bytes: u64) -> Replica<S> {
+        self.take_back_budget = bytes;
+        self
+    }
+
+    pub(crate) fn largest_file(&self) -> u64 {
+        self.largest_file
+            .as_ref()
+            .map_or(u64::MAX, |largest| largest())
+    }
+
+    /// Whether `bytes` more of files may be taken back from `peer` in this hour.
+    pub(crate) fn may_take(&self, peer: ServerId, bytes: u64) -> bool {
+        let held = self
+            .taken_back
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let used = held
+            .get(&peer)
+            .filter(|(since, _)| since.elapsed() < TAKE_BACK_WINDOW)
+            .map_or(0, |(_, used)| *used);
+        used.saturating_add(bytes) <= self.take_back_budget
+    }
+
+    /// Counts `bytes` of files taken back from `peer`.
+    pub(crate) fn count_taken(&self, peer: ServerId, bytes: u64) {
+        let mut held = self
+            .taken_back
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let entry = held.entry(peer).or_insert((Instant::now(), 0));
+        if entry.0.elapsed() >= TAKE_BACK_WINDOW {
+            *entry = (Instant::now(), 0);
+        }
+        entry.1 = entry.1.saturating_add(bytes);
     }
 
     /// Sets what one origin may write to this server (docs/federation.md, "Per-origin quotas").

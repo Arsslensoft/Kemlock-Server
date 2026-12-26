@@ -296,6 +296,7 @@ pub fn wire<C, F>(
     server_key: &[u8; 32],
     store: &SqlStore,
     files: Arc<dyn BlobFiles>,
+    largest_file: impl Fn() -> u64 + Send + Sync + 'static,
     gate: Arc<dyn AdminGate>,
     make: F,
 ) -> Result<Federated, RunError>
@@ -316,7 +317,11 @@ where
         unix_now(),
     )
     .map_err(|e| RunError::Config(format!("the federation identity: {e}")))?;
-    let replica = Arc::new(Replica::new(store.clone(), Arc::new(identity)).with_blob_files(files));
+    let replica = Arc::new(
+        Replica::new(store.clone(), Arc::new(identity))
+            .with_blob_files(files)
+            .with_largest_file(largest_file),
+    );
     let (connector, link) = make(&replica)?;
     let runner = Arc::new(
         PeerRunner::new(replica.clone(), connector, holder_name())

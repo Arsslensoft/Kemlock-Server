@@ -68,6 +68,15 @@ merged changes by their commit titles. This file keeps the summary that people r
   being copied.
 - Removing large copies no longer holds up the sync of other vaults, and a large file goes on where
   it stopped. A server added again while its copy was being brought back keeps it.
+- **An account kept after a copy is removed can be used here.** It stayed marked as a copy, so no
+  first password could be set and the last lost device locked it for good. It now belongs to this
+  server. It follows the other server again if that one shares a space with the person before they
+  set a password here.
+- **Unpair is no longer cut off after 30 seconds**, and "Unpair anyway" no longer waits for a slow
+  server. The audit log says which one was used and whether it was done.
+- **A file the other server only listed no longer blocks removing its copy.** Bringing files back
+  also keeps to this server's file size limit and to 2 GiB an hour from one server, and the
+  Federation page says why a copy still waits.
 - **A space that moved to another server can be changed again.** After a promotion nothing about a
   space's members, rights or keys could change: every attempt said "Something went wrong". The web
   vault now shows an owner where the space moved, with one button that confirms it, and tells
