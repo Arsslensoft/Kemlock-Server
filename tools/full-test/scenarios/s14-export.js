@@ -1,0 +1,13 @@
+// S-14: export Kai's vault each way, import each into Noa's, and count what arrived by kind; then empty Noa's again.
+const fs = await import('node:fs'); const k = await ensure('kai', '/vault'), n = await ensure('noa', '/vault');
+const tick = (p, name) => p.getByRole('radio', { name }).locator('xpath=ancestor::label').click();
+const counts = async (p) => { const t = (await p.locator('nav, aside').first().innerText()).replace(/\s*\n+\s*/g, ' | '); const o = {}; for (const m of t.matchAll(/([A-Z][A-Za-z ]+) \| (\d+)/g)) o[m[1]] = Number(m[2]); return o; };
+const diff = (a, b) => Object.fromEntries(Object.keys(b).filter((x) => (b[x] ?? 0) !== (a[x] ?? 0)).map((x) => [x, (b[x] ?? 0) - (a[x] ?? 0)]));
+const mine = await counts(k); say('   kai has', JSON.stringify(mine));
+for (const [name, radio, ext, pass] of [['Klavidor', /^Klavidor export, encrypted/, 'json', true], ['Bitwarden', /^Bitwarden JSON, encrypted/, 'json', true], ['CSV', /^CSV, not encrypted/, 'csv', false]]) {
+  await step('S-14 ' + name + ': export, and import into another account', async () => {
+    await go(k, '/vault'); await go(k, '/import-export', 800); await tick(k, radio); const pw = k.getByLabel('New export password', { exact: true }); if (pass) await pw.fill('export-Pass-12'); const d = k.waitForEvent('download', { timeout: 30000 }); await click(k, 'Export'); await proof(k, 'kai', 700); await sleep(300); const c = k.getByRole('dialog').or(k.getByRole('alertdialog')); if (await c.count()) { say('   asks:', (await c.first().innerText()).replace(/\s*\n+\s*/g, ' | ').slice(0, 300)); const mp = c.first().getByLabel(/password/i); if (await mp.count()) await mp.first().fill(st.people.kai.password); await c.first().getByRole('button').last().click(); }
+    const file = W + '/tmp/export-' + name + '.' + ext; await (await d).saveAs(file); say('   file', fs.statSync(file).size, 'bytes'); await shot(k, 's14-export-' + name);
+    await ensure('noa', '/vault'); const before = await counts(n); await go(n, '/import-export', 800); await n.locator('main input[type=file]').setInputFiles(file); if (pass) await n.getByLabel('Export password', { exact: true }).fill('export-Pass-12'); await click(n, 'Read the file'); await sleep(2500); await shot(n, 's14-read-' + name); say('   read:', (await text(n, 900)).slice(110, 900)); const b = n.locator('main').getByRole('button', { name: /^Import/ }).last(); await b.click(); await sleep(4500); await shot(n, 's14-in-' + name); say('   done:', (await text(n, 600)).slice(110, 600)); await go(n, '/vault', 900); return JSON.stringify(diff(before, await counts(n)));
+  });
+}

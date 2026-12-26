@@ -1,0 +1,3 @@
+st.people.una = { email: 'una@example.dev', name: 'Una Again', password: 'a long pass phrase for una' }; save();
+try { const u = await signIn('una', { fresh: true }); await go(u, '/security', 2500); await click(u, 'Delete my account'); await sleep(600); await u.getByRole('textbox', { name: /^Type una/ }).fill('una@example.dev'); await u.getByRole('textbox', { name: 'Your master password' }).fill('a long pass phrase for una'); await click(u, 'Delete the account for good'); await until('una is gone', async () => /sign-in$/.test(u.url())); } catch (e) { say('no una:', e.message.slice(0, 120)); }
+for (const w of ['kai', 'sam']) { await P[w].reload(); await sleep(1500); await ensure(w); }

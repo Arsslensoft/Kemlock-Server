@@ -1,0 +1,4 @@
+#!/bin/bash
+export PATH=$HOME/Android/Sdk/platform-tools:$PATH
+# $PYTHON: a Python that has uiautomator2
+exec "${PYTHON:-python3}" "$(dirname "$(readlink -f "$0")")/u.py" "$@"
