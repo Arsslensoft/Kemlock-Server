@@ -34,6 +34,13 @@ merged changes by their commit titles. This file keeps the summary that people r
   do. They waited for the next visit, up to 5 minutes: a device that had just signed in could not
   sign in at the other server if the first one went down.
 - A vault just accepted on the other server gets its items at once, not up to a minute later.
+- **What arrives from another server shows at once** in the web vaults, extensions and phones that are
+  connected to this one, as what is saved here does. They saw it at their next look, up to 30
+  seconds later.
+- A server that stops is shown as offline after about 3 minutes, not up to 5.
+- A sign-in request names the other device's network as 203.0.113.x, not as 203.0.113.0/24.
+- **The web vault no longer saves a second contact for a PGP key, or the same code twice.** The apps
+  keep one of each, so the other one disappeared at the next sync. It now names the one you have.
 - **`KEMLOCK_OPERATOR_NAME` names you to paired servers.** It was ignored there, so every server said
   "Run by you" and the warnings about another organization never appeared. A server with no name now
   shows as not named.
