@@ -619,6 +619,66 @@ async fn a_notice_that_gets_no_answer_is_told_from_one_that_is_refused() {
     }
 }
 
+/// A first session that never answers the notice, and every later one refused.
+struct SilentThenRefusing(std::sync::atomic::AtomicBool);
+
+/// One of its sessions.
+enum Session {
+    Silent(Slow),
+    Refusing(Notice),
+}
+
+impl Channel for Session {
+    async fn call(&mut self, request: &Request) -> Result<Response, FedError> {
+        match self {
+            Session::Silent(session) => session.call(request).await,
+            Session::Refusing(session) => session.call(request).await,
+        }
+    }
+}
+
+impl Connector for SilentThenRefusing {
+    type Chan = Session;
+
+    async fn connect(&self, _peer: &Peer) -> Result<Session, FedError> {
+        Ok(if self.0.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            Session::Refusing(Notice::Refused)
+        } else {
+            Session::Silent(Slow)
+        })
+    }
+
+    async fn close(&self, _channel: Session) -> Result<(), FedError> {
+        Ok(())
+    }
+}
+
+/// The peer that was sent a first notice may be deleting, whatever it says to a second one.
+#[tokio::test(start_paused = true)]
+async fn a_refused_second_notice_does_not_unsay_the_first() {
+    let (me, them) = (
+        identity(1, NOW, &Suite::IMPLEMENTED),
+        identity(2, NOW, &Suite::IMPLEMENTED),
+    );
+    let replica = Arc::new(Replica::new(MemoryStore::new(me.server), Arc::new(me)));
+    replica.pin_peer(&them.descriptor, NOW).await.expect("pin");
+    let link = SilentThenRefusing(false.into());
+    let runner = Arc::new(PeerRunner::new(replica.clone(), link, "test".to_owned()));
+    let pairings = Arc::new(Pairings::new(replica.clone(), Arc::new(NoLink)));
+    let federation = Federation::new(replica.clone(), runner, pairings);
+
+    let (first, second) = tokio::join!(federation.unpair(them.server, false), async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        federation.unpair(them.server, true).await
+    });
+    assert!(matches!(first, Err(FedError::Refused(_))), "{first:?}");
+    let report = second.expect("unpaired");
+    assert!(!report.asked);
+    assert!(report.no_answer, "the first notice left");
+    let detail = report.detail.expect("why");
+    assert!(detail.contains("not now"), "{detail}");
+}
+
 /// A home that stops sharing a vault without ever asking the replica to delete it (a pairing
 /// revoked and made again) answers that it doesn't share it: the replica keeps the copy, says so,
 /// and counts nothing as waiting until the home shares it again.

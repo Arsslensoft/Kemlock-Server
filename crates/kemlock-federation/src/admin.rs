@@ -708,9 +708,10 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
                 Err(e @ FedError::WouldLose { .. }) => return Err(e),
                 Err(e) => {
                     // Once the notice left, a timeout or a connection that dropped says nothing
-                    // about whether the peer is deleting.
-                    report.no_answer = !refused.load(Ordering::SeqCst)
-                        && (sent_before || sent.load(Ordering::SeqCst));
+                    // about whether the peer is deleting. Nor does a refusal of the second
+                    // notice, where the run this one stopped had sent the first.
+                    report.no_answer = sent_before
+                        || (sent.load(Ordering::SeqCst) && !refused.load(Ordering::SeqCst));
                     report.detail = Some(e.to_string());
                 }
             }

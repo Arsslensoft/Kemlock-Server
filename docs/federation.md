@@ -1032,16 +1032,18 @@ it (`DELETE /admin/v1/federation/peers/{id}`) forgets it the same way, in one tr
 there while the two could not reach each other. So before it sends `Forget`, the unpairing server
 takes back every vault homed here that the peer holds, shared or being removed, as it does when it
 stops copying one, and lists the peer's Sends of each personal vault: the peer leaves out what it
-copied from the asker, so a Send listed that is not held here was made there and can't be taken. When
-anything is left, a file does not come in time, or the peer can't be reached, the route answers 409
-`unpair-would-lose-changes` with `vaults` and `unreachable`, and nothing is unpaired. With
+copied from the asker, so a Send listed that is not held here was made there and can't be taken.
+When anything is left, a file does not come in time, or the peer can't be reached, the route answers
+409 `unpair-would-lose-changes` with `vaults` and `unreachable`, and nothing is unpaired. With
 `?anyway=true` nothing is taken back: the admin has accepted the loss, and the peer is given 10
 seconds to answer the notice, so one that is slow or hostile can't block the unpairing. When the
 notice was sent and no answer came, because the time ran out or the connection dropped, the response
-says `noAnswer`: the peer may still be deleting. Only the peer's own refusal counts as an answer. In a normal unpairing whose files were all taken back, the same is answered in place of
-409, since nothing here is at risk. A change
-saved on the peer between the take-back and the notice is not seen, and neither is one its admin has
-cancelled from "Waiting to be sent".
+says `noAnswer`: the peer may still be deleting. Only the peer's own refusal counts as an answer,
+and none takes back a notice an unpairing stopped by `anyway` had already sent: the answer then says
+`noAnswer` whatever the second notice gets. In a normal unpairing whose files were all taken back,
+the same is answered in place of 409, since nothing here is at risk. A change saved on the peer
+between the take-back and the notice is not seen, and neither is one its admin has cancelled from
+"Waiting to be sent".
 
 The route has 5 minutes, not the 30 seconds of other requests, and the work goes on when the request
 is cut off. Only one unpairing of a peer runs at a time, but `anyway` stops one that is not and
