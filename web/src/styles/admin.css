@@ -193,6 +193,10 @@
   right: 0;
   background: var(--surface);
 }
+/* What scrolls under the buttons must not show through, so the row's wash goes over the surface. */
+.tbl.adm-pinned tbody tr:hover td:last-child {
+  background: linear-gradient(var(--hover-wash), var(--hover-wash)), var(--surface);
+}
 .tbl.adm-pinned .adm-row-actions {
   flex-direction: column;
   flex-wrap: nowrap;
