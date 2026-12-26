@@ -201,6 +201,15 @@ ca310f2979e6760c4b2d2f60243edd433e763b91:crates/kemlock-server/src/reports.rs:ge
 67b31d1991f1ffc451aae4e9d9c0b1605a1cc6fa:web/src/features/reports/fixtures/phase3/space-report-meta.json:generic-api-key:21
 67b31d1991f1ffc451aae4e9d9c0b1605a1cc6fa:web/src/features/reports/fixtures/phase3/space-report-meta.json:generic-api-key:32
 
+# The public key that gives the test extension its fixed id, and a made-up password, in the scripts of
+# the release scenarios.
+78e538b597060fbe370efe62506f24106ed20ae3:tools/full-test/drive/webd.mjs:generic-api-key:39
+bd89caadbb3c5be8ae9d7c86b70f105726cfd255:tools/full-test/drive/webd.mjs:generic-api-key:41
+3b77a68fe2115c812e77043c69538e11847e99d3:tools/full-test/drive/webd.mjs:generic-api-key:37
+143eef100ea52bc31833e8b61eee94d08ec725bf:tools/full-test/drive/webd.mjs:generic-api-key:37
+05e0f97235f09d0f64d40ad936fb5883b402999c:tools/full-test/scenarios/s05-emergency.js:generic-api-key:10
+143eef100ea52bc31833e8b61eee94d08ec725bf:tools/full-test/scenarios/s05-emergency.js:generic-api-key:4
+
 # A made-up one-time code secret and key texts in the tests of the item page, the Bitwarden export and the SSH key reader.
 26a13d6070819b291cb37bec4201d462c1792e12:web/src/features/vault/Item.test.tsx:generic-api-key:326
 cf1e293659e43ab5bc02a54cda17ab52c80beb4c:crates/kemlock-import/src/bitwarden_export.rs:private-key:1042
