@@ -517,6 +517,8 @@
   "error.ssoRequired": "A shared space you belong to asks for single sign-on. Use the single sign-on button on the sign-in page.",
   "item.missing.title": "Item not found",
   "item.missing.body": "It may have been deleted, or it isn't synced to this browser yet.",
+  "item.missing.unchecked": "{count, plural, one {A shared space isn't checked in this browser yet. The item may be in it.} other {# shared spaces aren't checked in this browser yet. The item may be in one of them.}}",
+  "item.missing.spaces": "Go to Spaces",
   "item.enc.title": "End-to-end encrypted",
   "item.enc.body": "Encrypted on the device that saved it, then synced whole to every app signed in to your account. The server only holds encrypted data it can't read.",
   "item.server.title": "What the server holds",

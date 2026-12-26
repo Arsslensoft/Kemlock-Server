@@ -1,17 +1,18 @@
 // The websites of a login, each with its own match rule (canvas: ItemWebsites). The list and its
 // rules are part of the item's ciphertext: the server sees nothing of them.
-import { Link, useCanGoBack, useNavigate, useParams, useRouter } from '@tanstack/react-router';
+import { useCanGoBack, useNavigate, useParams, useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 import { isApiError } from '@/api/errors';
 import { type MessageId, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
-import { Button, IconButton, buttonClass } from '@/ui/Button';
+import { Button, IconButton } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
 import '@/styles/tools.css';
 import '@/styles/item.css';
 import { siteProblem } from './forms/siteRows';
 import { useVaultActions, useVaultItem } from './hooks';
+import { ItemMissing } from './ItemMissing';
 import { type VaultItem, itemName } from './vault';
 import {
   MATCH_RULES,
@@ -254,15 +255,7 @@ export default function ItemWebsites() {
     );
   }
   if (!item || item.kind !== 'login') {
-    return (
-      <div className="empty">
-        <h1 className="page-title">{t('item.missing.title')}</h1>
-        <p>{t('item.missing.body')}</p>
-        <Link to="/vault" className={buttonClass({ variant: 'primary' })}>
-          {t('nav.all')}
-        </Link>
-      </div>
-    );
+    return <ItemMissing />;
   }
   const rows = held?.rows ?? rowsOf(readWebsites(item.data));
   const base = held?.base ?? item;
