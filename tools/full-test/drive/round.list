@@ -1,5 +1,5 @@
 # lane port max pause script: main is one account on three devices, so its scripts can't overlap. The phone has to be open and signed in as Kai.
-main 7777 150 5 x01-three-devices
+main 7777 150 60 x01-three-devices
 main 7777 200 40 x02-web-to-others
 main 7777 200 40 x02-extension-to-others
 main 7777 200 40 x03-edit-delete
@@ -43,3 +43,11 @@ fed 7778 600 20 f08-promote
 fed 7778 900 20 f09-app-follows
 fed 7778 450 20 f04-failover
 fed 7778 400 20 f10-cut-link
+fed 7778 200 10 f10b-member
+fed 7778 400 10 f11-kept-accounts
+fed 7778 200 10 f01-pair
+fed 7778 300 10 f07-space-two-servers
+fed 7778 200 10 f10b-member
+fed 7778 300 10 f12-lost-again
+fed 7778 200 10 f01-pair
+fed 7778 300 10 f13-given-back

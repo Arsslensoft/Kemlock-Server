@@ -4,7 +4,7 @@ const d = await ensure('dora', '/admin/federation/pair'), f = await ensure('fred
 const make = async () => { const old = await fm.locator('.adm-code').textContent().catch(() => ''); await fm.getByRole('button', { name: /^Make a (new )?code$/ }).click(); await proof(f, 'fred', 800); for (;;) { const c = (await fm.locator('.adm-code').innerText()).trim(); if (c !== old) return c; await sleep(100); } };
 const type = async (c) => { await fill(d, 'Its address', B); await fill(d, 'Its one-time code', c); await click(d, 'Connect'); await proof(d, 'dora', 800); };
 const refused = async (c) => { const r = d.waitForResponse((x) => x.request().method() === 'POST' && /federation\/pairing$/.test(x.url()) && x.status() !== 403); await type(c); if ((await r).status() !== 400) throw new Error('answered ' + (await r).status()); const n = dm.getByText(/refused this code/); await n.waitFor(); if (await dm.locator('.words').count()) throw new Error('words after a refused code'); return n.innerText(); };
-const row = (p, other) => p.locator('main').getByRole('region', { name: /Servers in this federation/ }).getByRole('row', { name: new RegExp(other + '(?!.*this server)') }).last();
+const row = (p, other) => p.locator('main').getByRole('region', { name: /Servers in this federation/ }).getByRole('row', { name: new RegExp(new URL(other).host + '(?!.*this server)') }).last();
 // Ticks that the words match, and for a server run by someone else the three things its admin takes note of.
 const agree = async (p) => { for (const l of await p.locator('main label:has(input[type=checkbox])').filter({ hasText: /^(The six words match|You can't make|Copying a vault|\S+ sees the metadata)/ }).all()) if (!(await l.locator('input').isChecked())) await l.click(); };
 let one;
