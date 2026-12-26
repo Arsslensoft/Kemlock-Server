@@ -32,6 +32,7 @@ use kemlock_store_sql::SqlStore;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -297,10 +298,17 @@ async fn two_servers_on_loopback_pair_over_http_and_replicate_an_item_over_a_web
     );
 
     // B opens a session to A and pulls the item.
+    // A device connected to B is told, as it is of a change saved there.
+    let mut told = b.built.api.hub.subscribe();
     let RunOutcome::Done(statuses) = b.visit(&a).await else {
         panic!("a run");
     };
     assert_eq!(statuses[0].pulled.applied, 1, "{:?}", statuses[0]);
+    let woken = tokio::time::timeout(Duration::from_secs(5), told.recv())
+        .await
+        .expect("B's devices are told of the change")
+        .expect("the hub is open");
+    assert_eq!(woken, owner);
     let held = ItemStore::changes_since(b.store(), &[owner], &VersionVector::new(), 500)
         .await
         .expect("changes")

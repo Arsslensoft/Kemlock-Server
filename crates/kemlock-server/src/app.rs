@@ -528,12 +528,20 @@ where
         let (live, built) = (api.live.clone(), blob_settings.max_size);
         move || live.max_file_size().unwrap_or(built)
     };
+    // A change from another server wakes the devices connected here, as one saved here does.
+    let on_arrival = {
+        let hub = api.hub.clone();
+        move |vault| hub.wake(vault)
+    };
     let federated = federation::wire(
         config,
         &server_key,
         &store,
         federation::files_of(blobs.clone()),
-        largest_file,
+        federation::Server {
+            largest_file,
+            on_arrival,
+        },
         gate,
         make,
     )?;

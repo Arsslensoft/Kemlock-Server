@@ -288,15 +288,33 @@ pub fn production(
     Ok((connector, Arc::new(HttpLink(http))))
 }
 
+/// What the engine asks the rest of this server, and tells it.
+pub struct Server<L, A> {
+    /// The largest file this server takes, as it stands now.
+    pub largest_file: L,
+    /// Told of a vault when changes to it arrived from a peer.
+    pub on_arrival: A,
+}
+
+impl<L, A> std::fmt::Debug for Server<L, A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Server").finish_non_exhaustive()
+    }
+}
+
 /// Loads or makes the federation identity and builds everything federation needs. `make` builds
 /// the connector and the pairing link from the replica; `gate` decides who may use the admin
-/// routes; `files` is this server's file storage, which the engine serves and fills.
+/// routes; `files` is this server's file storage, which the engine serves and fills; `server` is
+/// the rest of this server.
 pub fn wire<C, F>(
     config: &Config,
     server_key: &[u8; 32],
     store: &SqlStore,
     files: Arc<dyn BlobFiles>,
-    largest_file: impl Fn() -> u64 + Send + Sync + 'static,
+    server: Server<
+        impl Fn() -> u64 + Send + Sync + 'static,
+        impl Fn(Owner) + Send + Sync + 'static,
+    >,
     gate: Arc<dyn AdminGate>,
     make: F,
 ) -> Result<Federated, RunError>
@@ -320,7 +338,8 @@ where
     let replica = Arc::new(
         Replica::new(store.clone(), Arc::new(identity))
             .with_blob_files(files)
-            .with_largest_file(largest_file),
+            .with_largest_file(server.largest_file)
+            .with_on_arrival(server.on_arrival),
     );
     let (connector, link) = make(&replica)?;
     let runner = Arc::new(
