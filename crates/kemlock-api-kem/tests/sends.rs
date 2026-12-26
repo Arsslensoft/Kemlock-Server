@@ -993,6 +993,7 @@ impl kemlock_app::federation_view::FederationView for ReplicaView {
         &self,
         _owner: kemlock_domain::Owner,
         _item: kemlock_domain::ItemId,
+        _resolution: kemlock_app::federation_view::Resolution,
     ) -> kemlock_app::federation_view::BoxFut<'_, Result<u64, kemlock_app::ports::StoreError>> {
         Box::pin(async { Ok(0) })
     }

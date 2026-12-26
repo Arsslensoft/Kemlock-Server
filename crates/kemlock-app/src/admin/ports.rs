@@ -28,6 +28,27 @@ pub struct AdminUserRow {
     pub last_seen_at: Option<OffsetDateTime>,
     /// The owner deleted the account and its grace period is running; only an admin can cancel it.
     pub erasure_pending: bool,
+    /// Set for an account this server kept after another server stopped sharing it, until an
+    /// admin allows it: that server's address, empty where it is no longer known.
+    pub kept_from: Option<String>,
+    /// The server it was kept from can look after it again: it is paired now, and the account
+    /// has no password here.
+    pub can_return: bool,
+    /// Set for a kept account that has a password here or a device that can still sign in, so
+    /// allowing it leaves a way in.
+    pub can_allow: bool,
+}
+
+/// What came of allowing a kept account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Allowed {
+    Done,
+    /// It was not waiting to be allowed.
+    NotKept,
+    /// It has no password here and no device that can still sign in. Allowing it takes away its
+    /// passkeys and single sign-on links, and a first password needs a session: nobody could get
+    /// in again, so nothing was changed.
+    NoWayIn,
 }
 
 /// Which accounts to list.
@@ -101,6 +122,15 @@ pub trait AdminUserRepo: Send + Sync {
         user: UserId,
         disabled: Option<(OffsetDateTime, UserId)>,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Allows a kept account ([`AdminUserRow::kept_from`]) an account here, unless nobody could
+    /// sign in to it afterwards ([`Allowed::NoWayIn`]).
+    fn allow_kept(&self, user: UserId) -> impl Future<Output = Result<Allowed, StoreError>> + Send;
+
+    /// Makes the server the account was kept from speak for it again, while it still waits for
+    /// an admin, has no password here and that server is paired. `false` otherwise.
+    fn give_back_kept(&self, user: UserId)
+    -> impl Future<Output = Result<bool, StoreError>> + Send;
 
     /// Whether the account is disabled. Sign-in paths call this: a disabled account signs nobody
     /// in.

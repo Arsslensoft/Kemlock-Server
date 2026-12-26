@@ -3,7 +3,8 @@
 use super::guard;
 use super::view::MaybeView;
 use crate::dto::{
-    ConfigResponse, SetupFinishRequest, SetupVerifyRequest, SetupVerifyResponse, VaultServersDto,
+    ConfigResponse, EarlierPromotionDto, SetupFinishRequest, SetupVerifyRequest,
+    SetupVerifyResponse, VaultServersDto,
 };
 use crate::extract::{Authed, Body, ClientIp, SecureConnection};
 use crate::openapi::{ApiDoc, CommonAnswers};
@@ -71,7 +72,24 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
                     .map_err(|e| Problem::from(AppError::from(e)))?;
                 // A vault that isn't federated here is left out, not reported as missing.
                 if let Some(servers) = known {
-                    vaults.push(VaultServersDto::from_view(&servers));
+                    let mut listed = VaultServersDto::from_view(&servers);
+                    if matches!(owner, Owner::Space(_)) {
+                        if let Some(record) = &servers.promotion {
+                            listed.promotion_key = view
+                                .promotion_key(owner, record)
+                                .await
+                                .map_err(|e| Problem::from(AppError::from(e)))?
+                                .map(|key| kemlock_app::b64url::encode(&key));
+                        }
+                        listed.earlier_promotions = view
+                            .earlier_promotions(owner)
+                            .await
+                            .map_err(|e| Problem::from(AppError::from(e)))?
+                            .iter()
+                            .map(EarlierPromotionDto::from_view)
+                            .collect();
+                    }
+                    vaults.push(listed);
                 }
             }
         }

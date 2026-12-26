@@ -32,6 +32,8 @@ import {
   ReplaceBlocked,
   ReplaceCancelled,
   SpaceNotChecked,
+  FenceRefused,
+  type SpaceMove,
   acceptUnsignedSpace,
   changeRole,
   confirmMember,
@@ -50,6 +52,8 @@ import {
   type Resealed,
   itemsToReseal,
   keysAwaitReplacement,
+  SpaceMoved,
+  confirmMove,
   renameCollection,
   replaceKeys,
   resealItems,
@@ -62,6 +66,16 @@ import { type ConfirmState, SpaceDetailView } from './SpaceDetailView';
 import { SpaceFiles } from './SpaceFiles';
 import { SpaceRules } from './SpaceRules';
 import { MemberNotVerified } from './verify';
+
+/** Why nothing about the people of a moved space changes yet, and what this account can do. */
+function describeMove(move: SpaceMove): Described {
+  if (move.kind === 'sign') return { id: 'space.error.movedConfirm' };
+  if (move.kind === 'unproven') return { id: 'space.error.movedUnproven' };
+  if (!move.you) return { id: 'space.error.moved' };
+  return move.address
+    ? { id: 'space.error.movedYouAt', values: { address: move.address } }
+    : { id: 'space.error.movedYou' };
+}
 
 /** A member whose keys weren't sealed to gets words of their own; everything else the account screens'. */
 function describeSpaceError(error: unknown): Described {
@@ -76,8 +90,19 @@ function describeSpaceError(error: unknown): Described {
   if (error instanceof SpaceNotChecked) {
     return { id: error.kind === 'verified' ? 'space.error.chained' : 'space.error.unchecked' };
   }
+  // The home of a moved space takes no record until the `fence` is in, whatever else asks first.
+  if (error instanceof SpaceMoved) return describeMove(error.move);
+  if (error instanceof FenceRefused) {
+    if (error.reason === 'bad promotion') return { id: 'space.error.badPromotion' };
+    if (error.reason === 'bad epoch') return { id: 'space.error.fenceEpoch' };
+    return { id: 'space.error.fenceRefused' };
+  }
+  // A move this page hadn't read when it made the change.
+  if (isApiError(error, 'space-chain-refused') && error.problem?.['reason'] === 'bad epoch') {
+    return { id: 'space.error.movedUnseen' };
+  }
   if (error instanceof ChainRefused) {
-    return { id: 'space.error.chainRefused', values: { reason: error.reason } };
+    return { id: 'space.error.chainRefused' };
   }
   if (error instanceof AlreadyInSpace) return { id: 'space.error.alreadyIn' };
   if (error instanceof ChainConflict) return { id: 'space.error.chainConflict' };
@@ -192,7 +217,7 @@ export default function SpaceDetail() {
   // who holds keys, so a reader of a space is never asked anything.
   const sealedAt = useRef('');
   useEffect(() => {
-    if (!detail || detail.trust?.kind !== 'verified' || !detail.readable) return;
+    if (!detail || detail.trust?.kind !== 'verified' || !detail.readable || detail.moved) return;
     const head = detail.trust.view.head;
     const at = `${spaceId}:${head?.seq ?? ''}:${head?.link ?? ''}`;
     if (sealedAt.current === at) return;
@@ -201,6 +226,15 @@ export default function SpaceDetail() {
       .then((sealed) => (sealed ? refreshSpaces(queryClient) : undefined))
       .catch(() => undefined);
   }, [detail, spaceId, queryClient]);
+
+  // The space's home moved to this server and this account is an Owner: only their press of the
+  // button signs the confirmation ("`fence`").
+  const [confirmed, setConfirmed] = useState('');
+  async function confirmTheMove(current: Detail) {
+    if (await worked(() => confirmMove(spaceDeps, current).then(() => true))) setConfirmed(spaceId);
+    // Part of it may be in, or someone else's: what is left to confirm is read again.
+    else await refreshSpaces(queryClient);
+  }
 
   // A restore waits for the members it brought back: once none is left, what was put by is sent.
   useEffect(() => {
@@ -306,9 +340,13 @@ export default function SpaceDetail() {
       toReseal={toReseal}
       resealed={resealed}
       cryptoAvailable={spaceDeps.crypto.available}
+      moveConfirmed={confirmed === spaceId}
       onBack={() => void navigate({ to: '/spaces' })}
       onReport={() => void navigate({ to: '/spaces/$spaceId/report', params: { spaceId } })}
       actions={{
+        confirmMove: () => {
+          if (detail) void confirmTheMove(detail);
+        },
         invite: (input) => worked(() => inviteMember(spaceDeps, spaceId, input, detail)),
         acceptFirstContact: () => {
           if (!detail) return;

@@ -78,6 +78,29 @@ pub fn identity(seed: u8, now: u64, suites: &[Suite]) -> LocalIdentity {
     .expect("an identity")
 }
 
+/// [`identity`] whose descriptor also lists `extras` after its suites, as a running server's does.
+pub fn identity_advertising(
+    seed: u8,
+    now: u64,
+    suites: &[Suite],
+    extras: &[&str],
+) -> LocalIdentity {
+    LocalIdentity::new_advertising(
+        ServerId::random(),
+        sig1::SigningKey::from_bytes(&[seed; 64]),
+        vec![KemPair::generate().expect("a KEM key")],
+        DescriptorParams {
+            suites: suites.to_vec(),
+            addresses: vec![format!("https://s{seed}.example.org")],
+            operator: format!("Operator {seed}"),
+            not_before: now,
+            not_after: now + VALIDITY_SECS,
+        },
+        extras,
+    )
+    .expect("an identity")
+}
+
 /// The identity keys of `ids`, as a verifier that has paired with all of them would hold them.
 pub fn directory(ids: &[&LocalIdentity]) -> HashMap<ServerId, SigPublicKey> {
     ids.iter().map(|i| (i.server, i.public.clone())).collect()

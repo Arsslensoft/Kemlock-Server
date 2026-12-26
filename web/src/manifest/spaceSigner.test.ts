@@ -167,6 +167,25 @@ describe('the signer of a space with a chain', () => {
     }
   });
 
+  it('says which spaces wait for first contact, and no longer once they are checked', async () => {
+    const lists = [member(SIGNER, 'confirmed')];
+    const run = await setup(lists, {
+      trust: { kind: 'first-contact', view: { ...NO_CHAIN, chained: true, trusted: false, members: [confirmed(SIGNER)] } },
+    });
+    expect(run.signer.unchecked?.(SPACE)).toBe(false);
+    expect(await run.signer(SPACE, SIGNER)).toBeNull();
+    expect(run.signer.unchecked?.(SPACE)).toBe(true);
+
+    run.chain.mockResolvedValue(chained([confirmed(SIGNER)]));
+    expect(await run.signer(SPACE, SIGNER)).not.toBeNull();
+    expect(run.signer.unchecked?.(SPACE)).toBe(false);
+
+    // A chain that is refused is not one that waits: what it holds back keeps its warning.
+    run.chain.mockResolvedValue({ kind: 'unverified', reason: 'forked', seq: 3 });
+    expect(await run.signer(SPACE, SIGNER)).toBeNull();
+    expect(run.signer.unchecked?.(SPACE)).toBe(false);
+  });
+
   it('answers for a manifest of a member taken out only as far as the space allows', async () => {
     const gone = (over: Partial<ChainMember>) =>
       chained([

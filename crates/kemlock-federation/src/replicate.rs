@@ -9,7 +9,7 @@
 //! - Home-only records (members, roles, keys, policies) are fenced by the vault's epoch.
 //! - A peer may only read or write a vault if it is in the vault's set (its home and replicas).
 
-use crate::blobs::BlobFiles;
+use crate::blobs::{BlobFiles, Partial};
 use crate::change::{self, ChangeRecord};
 use crate::conflict::Rank;
 use crate::descriptor::SignedDescriptor;
@@ -25,6 +25,7 @@ use crate::home::{self, HomeRecord, Policy, PromotionRecord, VaultFederation, Ve
 use crate::identity::LocalIdentity;
 use crate::keyrecs::KeyStore;
 use crate::message::{MAX_LEAVES, MAX_PAGE, MAX_PAGES_PER_VISIT, Request, Response, code};
+use crate::notes::{Ended, Kept, Notes};
 use crate::outbox::Withholding;
 use crate::ports::{
     ApplyOutcome, Exported, HomeStatus, Peer, PeerRepo, PeerState, ReplicaStore, StoredHomeRecord,
@@ -42,10 +43,11 @@ use kemlock_app::ports::StoreError;
 use kemlock_crypto::sig::SigPublicKey;
 #[cfg(test)]
 use kemlock_crypto::sig1;
-use kemlock_domain::{ItemId, Owner, ServerId, VersionVector};
+use kemlock_domain::{BlobId, ItemId, Owner, ServerId, VersionVector};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::time::Instant;
 
 /// Everything federation needs from storage.
 pub trait FedStore:
@@ -202,6 +204,17 @@ pub struct Replica<S> {
     /// The most applied home records of a vault one signer may have made
     /// ([`MAX_HOME_RECORDS_PER_SIGNER`]).
     home_record_cap: u64,
+    notes: Mutex<Notes>,
+    /// Files half fetched from a peer, to go on with.
+    partials: Mutex<HashMap<(ServerId, Owner, BlobId), Partial>>,
+    /// The largest file this server takes from anyone, where it has a limit for uploads.
+    largest_file: Option<LargestFile>,
+    /// Told of a vault some of whose changes just arrived from a peer.
+    on_arrival: Option<OnArrival>,
+    /// The bytes of files taken back from each peer in the hour that started at the instant.
+    taken_back: Mutex<HashMap<ServerId, (Instant, u64)>>,
+    /// The most bytes taken back from one peer in an hour ([`TAKE_BACK_PER_HOUR`]).
+    take_back_budget: u64,
 }
 
 impl<S> std::fmt::Debug for Replica<S> {
@@ -209,6 +222,14 @@ impl<S> std::fmt::Debug for Replica<S> {
         f.debug_struct("Replica").finish_non_exhaustive()
     }
 }
+
+/// The most bytes of files taken back from one peer in an hour: a server that was taken off a
+/// vault and goes on offering files can't fill the disk.
+const TAKE_BACK_PER_HOUR: u64 = 2 << 30;
+const TAKE_BACK_WINDOW: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+type LargestFile = Box<dyn Fn() -> u64 + Send + Sync>;
+type OnArrival = Box<dyn Fn(Owner) + Send + Sync>;
 
 fn error_response(e: &FedError) -> Response {
     match e {
@@ -256,6 +277,9 @@ fn ciphertext_bytes(entries: &[Exported]) -> u64 {
         .sum()
 }
 
+/// What a server answers about a vault whose set does not list the asker.
+pub(crate) const NOT_IN_SET: &str = "the peer is not in the vault's set";
+
 fn expect_changes(response: Response, vault: Owner) -> Result<(Vec<Vec<u8>>, VersionVector, bool)> {
     match response {
         Response::Changes {
@@ -282,13 +306,144 @@ impl<S: FedStore> Replica<S> {
             work: WorkMeter::default(),
             work_limits: WorkLimits::default(),
             home_record_cap: MAX_HOME_RECORDS_PER_SIGNER,
+            notes: Mutex::default(),
+            partials: Mutex::default(),
+            largest_file: None,
+            on_arrival: None,
+            taken_back: Mutex::default(),
+            take_back_budget: TAKE_BACK_PER_HOUR,
         }
+    }
+
+    pub(crate) fn partials(&self) -> MutexGuard<'_, HashMap<(ServerId, Owner, BlobId), Partial>> {
+        self.partials.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn notes(&self) -> MutexGuard<'_, Notes> {
+        self.notes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Why `peer` still holds `vault` though this server stopped copying it there, as its last
+    /// answer said. `None` when it has not answered since this server started.
+    pub fn kept_by(&self, peer: ServerId, vault: Owner) -> Option<Kept> {
+        self.notes().kept.get(&(peer, vault)).copied()
+    }
+
+    /// The pairings that ended since this server started.
+    pub fn ended_pairings(&self) -> Vec<(ServerId, Ended)> {
+        self.notes()
+            .ended
+            .iter()
+            .map(|(peer, ended)| (*peer, ended.clone()))
+            .collect()
+    }
+
+    /// Notes that the pairing with `peer` is ending, before the peer's row goes.
+    pub(crate) async fn note_ended(&self, peer: ServerId, by_peer: bool, at: u64) -> Result<()> {
+        let address = self
+            .store
+            .get_peer(peer)
+            .await?
+            .and_then(|p| p.addresses.into_iter().next())
+            .unwrap_or_default();
+        self.notes().end(
+            peer,
+            Ended {
+                address,
+                by_peer,
+                at,
+            },
+        );
+        Ok(())
+    }
+
+    /// The servers that stopped copying `vault` to this one, which kept it.
+    pub fn stopped_copying(&self, vault: Owner) -> Vec<(ServerId, Kept)> {
+        self.notes()
+            .stopped
+            .iter()
+            .filter(|((_, held), _)| *held == vault)
+            .map(|((peer, _), kept)| (*peer, *kept))
+            .collect()
+    }
+
+    /// Whether `home` last answered that it doesn't share `vault` with this server, which holds
+    /// it all the same. Nothing is waiting for anyone then. In memory: a visit says it again.
+    pub fn home_stopped_sharing(&self, home: ServerId, vault: Owner) -> bool {
+        self.notes().unshared.contains(&(home, vault))
     }
 
     /// Gives the engine this server's file storage, so it serves and fetches attachments.
     pub fn with_blob_files(mut self, files: Arc<dyn BlobFiles>) -> Replica<S> {
         self.files = Some(files);
         self
+    }
+
+    /// The largest file this server accepts as it stands now, so no larger one is taken back
+    /// from a peer.
+    pub fn with_largest_file(
+        mut self,
+        largest: impl Fn() -> u64 + Send + Sync + 'static,
+    ) -> Replica<S> {
+        self.largest_file = Some(Box::new(largest));
+        self
+    }
+
+    /// Has `told` called with a vault each time changes to it arrive from a peer, so the devices
+    /// connected here sync at once and don't wait for their next look. It must not wait.
+    pub fn with_on_arrival(mut self, told: impl Fn(Owner) + Send + Sync + 'static) -> Replica<S> {
+        self.on_arrival = Some(Box::new(told));
+        self
+    }
+
+    /// Says that something of `vault` arrived from a peer.
+    fn arrived(&self, vault: Owner) {
+        if let Some(told) = &self.on_arrival {
+            told(vault);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_take_back_budget(mut self, bytes: u64) -> Replica<S> {
+        self.take_back_budget = bytes;
+        self
+    }
+
+    pub(crate) fn largest_file(&self) -> u64 {
+        self.largest_file
+            .as_ref()
+            .map_or(u64::MAX, |largest| largest())
+    }
+
+    /// Counts `bytes` of files about to be taken back from `peer` against this hour's share, or
+    /// says there is not that much left. Asked and counted in one step, so two takes that run at
+    /// once can't both fit into the same room.
+    pub(crate) fn reserve_taken(&self, peer: ServerId, bytes: u64) -> bool {
+        let mut held = self
+            .taken_back
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let entry = held.entry(peer).or_insert((Instant::now(), 0));
+        if entry.0.elapsed() >= TAKE_BACK_WINDOW {
+            *entry = (Instant::now(), 0);
+        }
+        let used = entry.1.saturating_add(bytes);
+        if used > self.take_back_budget {
+            return false;
+        }
+        entry.1 = used;
+        true
+    }
+
+    /// Gives back what was reserved and did not come from `peer`.
+    pub(crate) fn refund_taken(&self, peer: ServerId, bytes: u64) {
+        let mut held = self
+            .taken_back
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = held.get_mut(&peer) {
+            entry.1 = entry.1.saturating_sub(bytes);
+        }
     }
 
     /// Sets what one origin may write to this server (docs/federation.md, "Per-origin quotas").
@@ -481,7 +636,7 @@ impl<S: FedStore> Replica<S> {
             return Err(FedError::UnknownPeer);
         }
         if !settings.holds(peer) {
-            return Err(FedError::Refused("the peer is not in the vault's set"));
+            return Err(FedError::Refused(NOT_IN_SET));
         }
         Ok(settings)
     }
@@ -502,7 +657,16 @@ impl<S: FedStore> Replica<S> {
     /// Answers one request from `peer`.
     pub async fn serve(&self, peer: ServerId, request: &Request, now: u64) -> Served {
         match self.serve_inner(peer, request, now).await {
-            Ok(served) => served,
+            Ok(mut served) => {
+                // A server asks about a vault offered to it only once its admin accepted, so the
+                // offer need not be asked again at the next minute: visit it now.
+                if let Some(vault) = request.vault()
+                    && self.notes().awaiting.remove(&(peer, vault))
+                {
+                    served.pull = Some(vault);
+                }
+                served
+            }
             Err(e) => Served {
                 response: error_response(&e),
                 pull: None,
@@ -521,8 +685,15 @@ impl<S: FedStore> Replica<S> {
                 since,
                 limit,
             } => {
-                self.authorize(peer, *vault).await?;
+                let settings = self.authorize(peer, *vault).await?;
                 self.meter_export(peer, 0, now)?;
+                if settings.home == peer {
+                    self.notes()
+                        .taken
+                        .entry((peer, *vault))
+                        .or_default()
+                        .merge(since);
+                }
                 let page = self
                     .store
                     .export_since_within(*vault, since, (*limit).min(MAX_PAGE), PAGE_BYTES)
@@ -560,11 +731,13 @@ impl<S: FedStore> Replica<S> {
                 }))
             }
             Request::Nudge { vault, latest } => {
-                self.authorize(peer, *vault).await?;
+                let settings = self.authorize(peer, *vault).await?;
                 let ours = self.store.latest(*vault).await?;
+                // The vault's home also nudges when only its records changed (a member, a right,
+                // a device), which no vector shows.
                 Ok(Served {
                     response: Response::Ack,
-                    pull: (!ours.dominates(latest)).then_some(*vault),
+                    pull: (settings.home == peer || !ours.dominates(latest)).then_some(*vault),
                 })
             }
             Request::Summary { vault } => {
@@ -684,7 +857,7 @@ impl<S: FedStore> Replica<S> {
                     .await?
                     .ok_or(FedError::UnknownVault)?;
                 if !current.holds(peer) {
-                    return Err(FedError::Refused("the peer is not in the vault's set"));
+                    return Err(FedError::Refused(NOT_IN_SET));
                 }
                 // Kept for the admin of this server too, and answered as any passed epoch is, which
                 // older and newer servers read alike.
@@ -928,6 +1101,24 @@ impl<S: FedStore> Replica<S> {
         vault: Owner,
         envelopes: &[Vec<u8>],
     ) -> Result<Counts> {
+        let mut counts = Counts::default();
+        let applied = self
+            .apply_envelopes_into(from, vault, envelopes, &mut counts)
+            .await;
+        // Also when the batch stopped half way: what it applied is there to be read.
+        if counts.applied + counts.siblings > 0 {
+            self.arrived(vault);
+        }
+        applied.map(|()| counts)
+    }
+
+    async fn apply_envelopes_into(
+        &self,
+        from: ServerId,
+        vault: Owner,
+        envelopes: &[Vec<u8>],
+        counts: &mut Counts,
+    ) -> Result<()> {
         let keys = self.directory(vault).await?;
         let direct = self.peer_keys().await?;
         let settings = self
@@ -943,7 +1134,6 @@ impl<S: FedStore> Replica<S> {
         // later leaves the capability out of its own descriptor must not turn rollback protection
         // off for the rest.
         let rank = self.rank_of(vault).await?;
-        let mut counts = Counts::default();
         for envelope in envelopes {
             let record = match self.open_envelope(envelope, &keys).await? {
                 Ok(record) => record,
@@ -1027,7 +1217,7 @@ impl<S: FedStore> Replica<S> {
                 Err(e) => return Err(e.into()),
             }
         }
-        Ok(counts)
+        Ok(())
     }
 
     /// Pulls everything `peer` holds of `vault` that we haven't seen, page by page, and moves our
@@ -1039,6 +1229,17 @@ impl<S: FedStore> Replica<S> {
         vault: Owner,
     ) -> Result<PullReport> {
         self.authorize(peer, vault).await?;
+        self.pull_from(channel, peer, vault).await
+    }
+
+    /// [`pull`](Self::pull) without asking whether `peer` is one of the vault's servers: also
+    /// for one this server is about to stop copying to.
+    pub(crate) async fn pull_from<C: Channel>(
+        &self,
+        channel: &mut C,
+        peer: ServerId,
+        vault: Owner,
+    ) -> Result<PullReport> {
         let mut report = PullReport {
             counts: Counts::default(),
             pages: 0,
@@ -1091,6 +1292,16 @@ impl<S: FedStore> Replica<S> {
         vault: Owner,
     ) -> Result<ReconcileReport> {
         self.authorize(peer, vault).await?;
+        self.reconcile_from(channel, peer, vault).await
+    }
+
+    /// [`reconcile`](Self::reconcile), as [`pull_from`](Self::pull_from) is to pull.
+    pub(crate) async fn reconcile_from<C: Channel>(
+        &self,
+        channel: &mut C,
+        peer: ServerId,
+        vault: Owner,
+    ) -> Result<ReconcileReport> {
         let local = self.store.leaves(vault).await?;
         let tree = Tree::build(&local);
         let (root, buckets) = match channel.call(&Request::Summary { vault }).await? {
@@ -1190,6 +1401,22 @@ impl<S: FedStore> Replica<S> {
             refused: 0,
             behind: false,
         };
+        let pulled = self
+            .pull_home_records_into(channel, peer, vault, &mut sync)
+            .await;
+        if sync.applied > 0 {
+            self.arrived(vault);
+        }
+        pulled.map(|()| sync)
+    }
+
+    async fn pull_home_records_into<C: Channel>(
+        &self,
+        channel: &mut C,
+        peer: ServerId,
+        vault: Owner,
+        sync: &mut HomeSync,
+    ) -> Result<()> {
         let settings = self
             .store
             .get_vault(vault)
@@ -1286,7 +1513,7 @@ impl<S: FedStore> Replica<S> {
                 }
                 if verdict == Verdict::Behind {
                     sync.behind = true;
-                    return Ok(sync);
+                    return Ok(());
                 }
                 // A home record verified only by a key learned from a peer's attestation (not
                 // directly pinned at pairing) is never applied automatically: a compromised
@@ -1411,10 +1638,10 @@ impl<S: FedStore> Replica<S> {
             // A page of records we already held still moves the cursor on; a page that doesn't
             // is the end, whatever the peer says.
             if !more || after == page_start {
-                return Ok(sync);
+                return Ok(());
             }
         }
-        Ok(sync)
+        Ok(())
     }
 
     // ---- promotion ----
@@ -1669,6 +1896,59 @@ mod tests {
         let leaves_a = t.a.store.leaves(t.vault).await.expect("leaves");
         let leaves_b = t.b.store.leaves(t.vault).await.expect("leaves");
         assert_eq!(leaves_a, leaves_b);
+    }
+
+    #[tokio::test]
+    async fn changes_that_arrive_are_told_once_and_a_pull_that_finds_nothing_is_not() {
+        let mut t = two().await;
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let heard = told.clone();
+        t.b =
+            t.b.with_on_arrival(move |vault| heard.lock().expect("lock").push(vault));
+        let count = || told.lock().expect("lock").len();
+        for n in 0..3 {
+            t.a.store
+                .put(draft(ItemId::random(), t.vault, None, 1, 1_000 + n))
+                .expect("put");
+        }
+        let a = t.a.server_id();
+        let mut channel = Direct {
+            remote: &t.a,
+            caller: t.b.server_id(),
+        };
+        t.b.pull(&mut channel, a, t.vault).await.expect("pull");
+        assert_eq!(*told.lock().expect("lock"), vec![t.vault]);
+        t.b.pull(&mut channel, a, t.vault).await.expect("pull");
+        t.b.reconcile(&mut channel, a, t.vault)
+            .await
+            .expect("reconcile");
+        assert_eq!(count(), 1, "nothing new came");
+
+        // What only the comparison brings in, then a record of the home.
+        t.a.store
+            .put(draft(ItemId::random(), t.vault, None, 1, 2_000))
+            .expect("put");
+        t.b.reconcile(&mut channel, a, t.vault)
+            .await
+            .expect("reconcile");
+        assert_eq!(count(), 2);
+        let payload = crate::cbor::Value::map(vec![
+            (0, crate::cbor::Value::Uint(1)),
+            (1, crate::cbor::Value::bytes(&[1; 16])),
+        ])
+        .encode();
+        t.a.publish_home_record(t.vault, "k", payload)
+            .await
+            .expect("publish");
+        let sync =
+            t.b.pull_home_records(&mut channel, a, t.vault)
+                .await
+                .expect("home records");
+        assert_eq!((sync.applied, count()), (1, 3));
+        t.b.pull_home_records(&mut channel, a, t.vault)
+            .await
+            .expect("home records");
+        assert_eq!(count(), 3);
     }
 
     #[tokio::test]
@@ -1951,42 +2231,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_nudge_asks_the_receiver_to_pull_only_when_it_is_behind() {
+    async fn a_nudge_asks_for_a_pull_when_behind_and_always_when_the_home_sends_it() {
         let t = two().await;
-        t.a.store
-            .put(draft(ItemId::random(), t.vault, None, 1, 1_000))
-            .expect("put");
-        let latest = t.a.store.latest(t.vault).await.expect("latest");
+        // A, the home, has an item B doesn't; B has one A doesn't.
+        for (server, at) in [(&t.a, 1_000), (&t.b, 2_000)] {
+            server
+                .store
+                .put(draft(ItemId::random(), t.vault, None, 1, at))
+                .expect("put");
+        }
+        let nudge = |latest| Request::Nudge {
+            vault: t.vault,
+            latest,
+        };
+        let from_replica = t.b.store.latest(t.vault).await.expect("latest");
         let served =
-            t.b.serve(
-                t.a.server_id(),
-                &Request::Nudge {
-                    vault: t.vault,
-                    latest: latest.clone(),
-                },
-                NOW,
-            )
-            .await;
+            t.a.serve(t.b.server_id(), &nudge(from_replica.clone()), NOW)
+                .await;
         assert_eq!(served.response, Response::Ack);
         assert_eq!(served.pull, Some(t.vault));
         let mut channel = Direct {
-            remote: &t.a,
-            caller: t.b.server_id(),
+            remote: &t.b,
+            caller: t.a.server_id(),
         };
-        t.b.pull(&mut channel, t.a.server_id(), t.vault)
+        t.a.pull(&mut channel, t.b.server_id(), t.vault)
             .await
             .expect("pull");
-        let served =
-            t.b.serve(
-                t.a.server_id(),
-                &Request::Nudge {
-                    vault: t.vault,
-                    latest,
-                },
-                NOW,
-            )
-            .await;
+        let served = t.a.serve(t.b.server_id(), &nudge(from_replica), NOW).await;
         assert_eq!(served.pull, None);
+
+        // The home nudges for its records too, which no vector shows: the replica comes.
+        let served =
+            t.b.serve(t.a.server_id(), &nudge(VersionVector::default()), NOW)
+                .await;
+        assert_eq!(served.pull, Some(t.vault));
     }
 
     #[tokio::test]
@@ -3285,5 +3563,24 @@ mod tests {
         let next = c.accept_demotion(vault).await.expect("admin accepts");
         assert_eq!((next.home, next.epoch), (ia.server, 2));
         assert!(next.held_demotion.is_empty());
+    }
+
+    /// The job's visit and an unpairing take back at once: the hour's share holds for both.
+    #[test]
+    fn the_hours_share_is_reserved_before_anything_is_fetched() {
+        let id = crate::testing::identity(1, 1_800_000_000, &crate::suite::Suite::IMPLEMENTED);
+        let replica =
+            Replica::new(MemoryStore::new(id.server), Arc::new(id)).with_take_back_budget(300);
+        let peer = ServerId::random();
+        assert!(replica.reserve_taken(peer, 200));
+        assert!(
+            !replica.reserve_taken(peer, 200),
+            "the first is still on its way"
+        );
+        // It broke off after 50 bytes.
+        replica.refund_taken(peer, 150);
+        assert!(replica.reserve_taken(peer, 200));
+        assert!(!replica.reserve_taken(peer, 51));
+        assert!(replica.reserve_taken(peer, 50));
     }
 }

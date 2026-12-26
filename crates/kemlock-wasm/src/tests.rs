@@ -4651,3 +4651,202 @@ fn a_writer_left_without_edit_keeps_their_former_keys_through_a_removal() {
     // The first key version of the collection made since they could write.
     assert_eq!(replaced["replacedKeys"][general_text.as_str()], 2);
 }
+
+/// The promotion record of the federation vectors, the identity key of the server it names as the
+/// new home, and that server's id. The vault it moves is the space `[0x41; 16]`, to epoch 2.
+fn promotion_of_the_vectors() -> (String, String, [u8; 16]) {
+    let vectors: Value =
+        serde_json::from_str(include_str!("../../../test-vectors/federation-change.json"))
+            .expect("the vectors are JSON");
+    let unhex = |value: &Value| hex::decode(value.as_str().expect("a string")).expect("hex");
+    let home = &vectors["home"];
+    let record = &home["promotion"];
+    let server = home["servers"]
+        .as_array()
+        .expect("servers")
+        .iter()
+        .find(|server| server["server_id"] == record["new_home"])
+        .expect("the new home");
+    let seed: [u8; 64] = unhex(&server["signing_seed"]).try_into().expect("64 bytes");
+    let key = sig1::SigningKey::from_bytes(&seed)
+        .public_key()
+        .expect("a key");
+    (
+        b64::encode(&unhex(&record["envelope"])),
+        b64::encode(key.as_bytes()),
+        unhex(&record["new_home"]).try_into().expect("16 bytes"),
+    )
+}
+
+#[wasm_bindgen_test]
+fn a_fence_is_signed_only_for_a_promotion_that_checks_out() {
+    let (space, general, theo) = ([0x41u8; 16], [0xD2u8; 16], [0xD3u8; 16]);
+    let (mut owner, _, _) = open_signed_account([0xD4; 16]);
+    let (mut member, bundle, signature) = open_signed_account(theo);
+    let created = owner
+        .create_chained_space(&space, &general, "Example Co", "General", AT)
+        .expect("create");
+    let mut chain = Vec::new();
+    append(&mut chain, &serde_json::to_value(created).expect("json"));
+    verdict_json(&mut owner, &space, &chain);
+    let theo_text = uuid_text(&theo);
+    make(
+        &mut owner,
+        &space,
+        &mut chain,
+        json!({"action": "invite", "member": theo_text, "role": "admin", "custom": [], "grants": []}),
+    );
+    make(
+        &mut owner,
+        &space,
+        &mut chain,
+        json!({"action": "confirm", "member": theo_text,
+               "bundle": b64::encode(&bundle.to_bytes()),
+               "bundleSignature": b64::encode(&signature),
+               "fingerprint": b64::encode(&bundle.fingerprint())}),
+    );
+
+    let (envelope, key, home) = promotion_of_the_vectors();
+    let home_text = uuid_text(&home);
+    let fence = |promotion: &str, home: &str, key: &str| {
+        json!({"action": "fence", "promotion": promotion,
+               "servers": [{"server": home, "identityKey": key}]})
+    };
+
+    // Another server's key, another server than the record names, and a changed record.
+    let other_key = b64::encode(
+        sig1::SigningKey::generate()
+            .public_key()
+            .expect("a key")
+            .as_bytes(),
+    );
+    let mut changed = b64::decode(&envelope).expect("b64");
+    changed[20] ^= 1;
+    for wrong in [
+        fence(&envelope, &home_text, &other_key),
+        fence(&envelope, &uuid_text(&[0xA1; 16]), &key),
+        fence(&b64::encode(&changed), &home_text, &key),
+        json!({"action": "fence", "promotion": envelope, "servers": []}),
+    ] {
+        let out = built(&owner, &space, wrong.clone());
+        assert_eq!(out["ok"], false, "{wrong}");
+        assert_eq!(out["reason"], "bad promotion", "{wrong}");
+    }
+
+    // An Admin is no Owner.
+    verdict_json(&mut member, &space, &chain);
+    member.accept_first_contact(&space).expect("first contact");
+    let refused = built(&member, &space, fence(&envelope, &home_text, &key));
+    assert_eq!(refused["ok"], false);
+    assert_eq!(refused["reason"], "not allowed");
+
+    let before = verdict_json(&mut owner, &space, &chain)["epoch"].clone();
+    assert_eq!(before, 1);
+    let out = make(
+        &mut owner,
+        &space,
+        &mut chain,
+        json!({"action": "fence", "promotion": envelope, "servers": [
+            {"server": uuid_text(&[0xA1; 16]), "identityKey": other_key},
+            {"server": home_text, "identityKey": key},
+        ]}),
+    );
+    assert_eq!(out["records"].as_array().expect("records").len(), 1);
+    assert_eq!(verdict_json(&mut owner, &space, &chain)["epoch"], 2);
+
+    // The same promotion is not confirmed twice, and records after the fence stay in its epoch.
+    let again = built(&owner, &space, fence(&envelope, &home_text, &key));
+    assert_eq!(again["reason"], "bad promotion");
+    make(
+        &mut owner,
+        &space,
+        &mut chain,
+        json!({"action": "role", "member": theo_text, "role": "member", "custom": []}),
+    );
+    assert_eq!(verdict_json(&mut owner, &space, &chain)["epoch"], 2);
+}
+
+/// A promotion record of `space` as a new home makes it (docs/federation.md, "Promotion record"):
+/// deterministic CBOR, signed by that server's `key`.
+fn promotion_record(
+    space: [u8; 16],
+    epoch: u8,
+    new_home: [u8; 16],
+    previous_home: [u8; 16],
+    key: &sig1::SigningKey,
+) -> String {
+    fn bytes(out: &mut Vec<u8>, value: &[u8]) {
+        match u16::try_from(value.len()).expect("short") {
+            len @ 0..=23 => out.push(0x40 | len as u8),
+            len @ 24..=255 => out.extend_from_slice(&[0x58, len as u8]),
+            len => {
+                out.push(0x59);
+                out.extend_from_slice(&len.to_be_bytes());
+            }
+        }
+        out.extend_from_slice(value);
+    }
+    assert!(epoch < 24);
+    let mut body = vec![0xA7, 0x00, 0x01, 0x01];
+    bytes(&mut body, &Owner::space(space).to_bytes());
+    body.extend_from_slice(&[0x02, epoch, 0x03]);
+    bytes(&mut body, &new_home);
+    body.push(0x04);
+    bytes(&mut body, &previous_home);
+    // Issued at second 1, to no replicas.
+    body.extend_from_slice(&[0x05, 0x01, 0x06, 0x80]);
+    let signature = key.sign("federation-promotion", &body).expect("signs");
+    let mut envelope = vec![0xA2, 0x00];
+    bytes(&mut envelope, &body);
+    envelope.push(0x01);
+    bytes(&mut envelope, &signature);
+    b64::encode(&envelope)
+}
+
+#[wasm_bindgen_test]
+fn a_second_fence_moves_the_home_from_where_the_first_put_it() {
+    let (space, general) = ([0xD8u8; 16], [0xD9u8; 16]);
+    let (mut owner, _, _) = open_signed_account([0xDA; 16]);
+    let created = owner
+        .create_chained_space(&space, &general, "Example Co", "General", AT)
+        .expect("create");
+    let mut chain = Vec::new();
+    append(&mut chain, &serde_json::to_value(created).expect("json"));
+    verdict_json(&mut owner, &space, &chain);
+    let [a, b, c] = [[0xA1u8; 16], [0xB2u8; 16], [0xC3u8; 16]];
+    let key = sig1::SigningKey::generate();
+    let public = b64::encode(key.public_key().expect("a key").as_bytes());
+    let fence = |epoch, to: [u8; 16], from: [u8; 16]| {
+        json!({"action": "fence",
+               "promotion": promotion_record(space, epoch, to, from, &key),
+               "servers": [{"server": uuid_text(&to), "identityKey": public}]})
+    };
+    // The first fence has no home before it to check.
+    make(&mut owner, &space, &mut chain, fence(2, b, a));
+    assert_eq!(verdict_json(&mut owner, &space, &chain)["epoch"], 2);
+
+    let elsewhere = built(&owner, &space, fence(3, c, a));
+    assert_eq!(elsewhere["reason"], "bad promotion");
+    make(&mut owner, &space, &mut chain, fence(3, c, b));
+    assert_eq!(verdict_json(&mut owner, &space, &chain)["epoch"], 3);
+}
+
+#[wasm_bindgen_test]
+fn a_fence_is_not_signed_for_the_promotion_of_another_space() {
+    let (space, general) = ([0xD5u8; 16], [0xD6u8; 16]);
+    let (mut owner, _, _) = open_signed_account([0xD7; 16]);
+    let created = owner
+        .create_chained_space(&space, &general, "Example Co", "General", AT)
+        .expect("create");
+    let mut chain = Vec::new();
+    append(&mut chain, &serde_json::to_value(created).expect("json"));
+    verdict_json(&mut owner, &space, &chain);
+    let (envelope, key, home) = promotion_of_the_vectors();
+    let out = built(
+        &owner,
+        &space,
+        json!({"action": "fence", "promotion": envelope,
+               "servers": [{"server": uuid_text(&home), "identityKey": key}]}),
+    );
+    assert_eq!(out["reason"], "bad promotion");
+}

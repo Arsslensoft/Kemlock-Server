@@ -15,7 +15,7 @@
 use super::devices::{DeviceChallengeResponse, DeviceVerifyRequest, token_response};
 use super::guard;
 use super::view::MaybeView;
-use crate::dto::{ResolveResponse, TokenResponse, decode};
+use crate::dto::{MergedVersionDto, ResolveRequest, ResolveResponse, TokenResponse, decode};
 use crate::extract::{Body, Proof};
 use crate::openapi::ProblemDoc;
 use crate::problem::Problem;
@@ -180,9 +180,12 @@ fn doc_device_key_verify() {}
     post, path = "/kem/v1/items/{id}/siblings/resolve", tag = "failover",
     security(("dpop" = [])),
     params(("id" = String, Path, description = "The item id")),
+    request_body(content = Option<ResolveRequest>, description = "The versions the device merged; without a body, the siblings below the head's revision go"),
     responses(
         (status = 200, description = "The siblings the item's head replaced", body = ResolveResponse),
-        (status = 404, description = "Not an item of this account, or this server has no federation", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "A body that isn't the one described", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 403, description = "An item of a space whose collection this member may not edit", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "Not an item this account syncs, or this server has no federation", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "The head was already sent to another server: write a newer version", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -193,7 +196,12 @@ fn doc_resolve_siblings() {}
 #[derive(Debug, OpenApi)]
 #[openapi(
     paths(doc_device_key_challenge, doc_device_key_verify, doc_resolve_siblings),
-    components(schemas(DeviceKeyChallengeRequest, ResolveResponse))
+    components(schemas(
+        DeviceKeyChallengeRequest,
+        MergedVersionDto,
+        ResolveRequest,
+        ResolveResponse
+    ))
 )]
 struct FailoverDoc;
 

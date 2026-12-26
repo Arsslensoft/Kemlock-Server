@@ -15,11 +15,17 @@ import { relative } from './format';
 import { useReauth } from './reauth';
 import { ErrorNotice, LoadFailed, Loading, PageHead, SelectBox, TextBox } from './ui';
 
-export type UserAction = 'sign-out' | 'disable' | 'enable' | 'reset-two-step' | 'erase' | 'cancel-erasure';
+export type UserAction = 'allow' | 'give-back' | 'sign-out' | 'disable' | 'enable' | 'reset-two-step' | 'erase' | 'cancel-erasure';
 export type InviteAction = 'resend' | 'revoke';
 
 /** What is asked about first: it cuts someone off, or can't be undone. */
 const ASKS = {
+  allow: {
+    title: 'admin.users.allow.title',
+    body: ['admin.users.allow.body', 'admin.users.allow.removed', 'admin.users.allow.devices'],
+    confirm: 'admin.users.allow',
+  },
+  'give-back': { title: 'admin.users.giveBack.title', body: ['admin.users.giveBack.body'], confirm: 'admin.users.giveBack' },
   'sign-out': { title: 'admin.users.signOut.title', body: ['admin.users.signOut.body'], confirm: 'admin.users.signOut' },
   disable: { title: 'admin.users.disable.title', body: ['admin.users.disable.body'], confirm: 'admin.users.disable' },
   'reset-two-step': {
@@ -31,6 +37,38 @@ const ASKS = {
 } satisfies Partial<Record<UserAction, { title: MessageId; body: MessageId[]; confirm: MessageId }>>;
 
 type Asked = { action: keyof typeof ASKS; user: AdminUser };
+
+/** The server refuses to allow an account nobody could then sign in to: said instead of asked. */
+function nobodyCouldSignIn({ action, user }: Asked): boolean {
+  return action === 'allow' && user.canAllow === false;
+}
+
+/** Both end every session, which can shut a kept account for good: it may have no password here. */
+const KEPT_BODY: Partial<Record<UserAction, MessageId>> = {
+  'sign-out': 'admin.users.signOut.kept',
+  disable: 'admin.users.disable.kept',
+};
+
+/** What to read before an action. */
+function bodyOf(asked: Asked): MessageId[] {
+  if (nobodyCouldSignIn(asked)) return ['admin.users.allow.nobody'];
+  const kept = typeof asked.user.keptFrom === 'string' ? KEPT_BODY[asked.action] : undefined;
+  return kept ? [kept] : ASKS[asked.action].body;
+}
+
+/** What the words about an account are filled in with. */
+function valuesFor(user: AdminUser) {
+  return { who: user.name ?? user.email, host: hostOf(user.keptFrom ?? ''), n: user.devices };
+}
+
+/** The host of a server's address, or the address itself where it isn't a URL. */
+function hostOf(address: string): string {
+  try {
+    return new URL(address).host || address;
+  } catch {
+    return address;
+  }
+}
 
 function UserRow({
   user,
@@ -51,13 +89,16 @@ function UserRow({
   const disabled = user.disabledAt !== null;
   const item = (action: UserAction, label: MessageId, danger?: boolean): RowMenuItem => ({
     id: action,
-    label: t(label),
+    label: t(label, valuesFor(user)),
     ...(danger ? { danger } : {}),
     onAction: () => onAction(action, user),
   });
+  const kept = typeof user.keptFrom === 'string';
   const items = self
     ? [item('sign-out', 'admin.users.signOut')]
     : [
+        ...(kept ? [item('allow', 'admin.users.allow')] : []),
+        ...(kept && user.canReturn ? [item('give-back', 'admin.users.giveBack')] : []),
         ...(user.erasurePending
           ? // Signing in is refused while the deletion is pending, so only this cancels it.
             [item('cancel-erasure', 'admin.users.cancelErasure')]
@@ -80,6 +121,7 @@ function UserRow({
           {user.role === 'admin' ? ` · ${t('admin.users.admin')}` : ''}
           {disabled ? ` · ${t('admin.users.disabled')}` : ''}
           {user.erasurePending ? ` · ${t('admin.users.erasurePending')}` : ''}
+          {kept ? ` · ${user.keptFrom ? t('admin.users.keptFrom', { host: hostOf(user.keptFrom) }) : t('admin.users.keptFromGone')}` : ''}
         </div>
       </td>
       {/* On a phone each row is a card with no column titles: the cells say what they are. */}
@@ -371,7 +413,7 @@ export function UsersView(props: UsersViewProps) {
         ) : (
           // It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1).
           <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.users.spaces') })} tabIndex={0}>
-            <table className="tbl">
+            <table className="tbl adm-pinned">
               <thead>
                 <tr>
                   <th scope="col">{t('admin.users.col.space')}</th>
@@ -447,15 +489,18 @@ export function UsersView(props: UsersViewProps) {
         onOpenChange={(open) => {
           if (!open) setAsked(null);
         }}
-        title={asked ? t(ASKS[asked.action].title, { who: asked.user.name ?? asked.user.email }) : ''}
-        confirmLabel={asked ? t(ASKS[asked.action].confirm) : ''}
+        title={asked ? t(ASKS[asked.action].title, valuesFor(asked.user)) : ''}
+        confirmLabel={asked ? t(ASKS[asked.action].confirm, valuesFor(asked.user)) : ''}
         pending={props.busy}
+        blocked={asked !== null && nobodyCouldSignIn(asked)}
         onConfirm={async () => {
           if (asked && (await props.onAction(asked.action, asked.user)) === false) return;
           setAsked(null);
         }}
       >
-        {asked ? ASKS[asked.action].body.map((id) => <p key={id}>{t(id)}</p>) : null}
+        {asked
+          ? bodyOf(asked).map((id) => <p key={id}>{t(id, valuesFor(asked.user))}</p>)
+          : null}
         {props.error ? <ErrorNotice error={props.error} /> : null}
       </ConfirmDialog>
     </>
@@ -500,6 +545,10 @@ export default function Users() {
     mutationFn: ({ action, user }: { action: UserAction; user: AdminUser }) =>
       guard((token) => {
         switch (action) {
+          case 'allow':
+            return admin.allowUser(user.id, token);
+          case 'give-back':
+            return admin.giveBackUser(user.id, token);
           case 'sign-out':
             return admin.signOutEverywhere(user.id, token);
           case 'disable':

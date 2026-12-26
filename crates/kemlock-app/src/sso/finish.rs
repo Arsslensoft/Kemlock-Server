@@ -172,6 +172,10 @@ where
             return Err(AppError::AccountDisabled.into());
         }
         ensure_not_pending(&self.users, user.id).await?;
+        // Neither does a link made while the account was still another server's copy.
+        if self.users.awaits_admin(user.id).await? {
+            return Err(AppError::AwaitsAdmin.into());
+        }
         self.sessions
             .ensure_web_vault(&self.users, user.id, input.device.kind)
             .await?;
@@ -372,6 +376,10 @@ where
                 return Err(AppError::AccountDisabled.into());
             }
             ensure_not_pending(&self.users, user.id).await?;
+            // Nothing is linked to an account an admin has not allowed yet.
+            if self.users.awaits_admin(user.id).await? {
+                return Err(AppError::AwaitsAdmin.into());
+            }
             // An account whose address was never confirmed may have been made by someone who
             // doesn't own it.
             if self.sessions.config.signups_verify && self.users.email_unconfirmed(user.id).await? {

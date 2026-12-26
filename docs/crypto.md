@@ -1436,8 +1436,9 @@ keeps one of them from freezing it.
   a deletion by that writer and is accepted; a revision more than 2^32 above the entry's is *implausible*; an item at its
   entry's revision with another ciphertext hash or deleted state is in *conflict*, unless that copy's
   write signature verifies: two servers of a federation may each pick another head at one revision,
-  so a signed one is accepted as a *sibling*, and the next manifest lists it (a space has no
-  sibling: the client holds a second signed copy at the listed revision, "What each party checks"). A copy signed by a
+  so a signed one is accepted as a *sibling*. In the account's own vault the next manifest lists it.
+  A space is stricter: the copy is accepted only when the listed one is served beside it, and the
+  manifest goes on listing the listed one ("A second copy in a space"). A copy signed by a
   member since removed counts as signed only when it is the very copy accepted before. Each warning
   is shown to the person. An item newer than its entry, or not listed, was written by a device that
   has not signed a manifest since (an app that writes none, for one), and is accepted by the comparison;
@@ -1451,7 +1452,9 @@ keeps one of them from freezing it.
   `currentCounter` when it answers 409, unless that is 2^32 above its own), and `PUT`s it. It takes in
   only live items whose envelope opened under its keys (the revision is sealed into the envelope, so
   one the server made up cannot open) and tombstones it wrote itself or whose write signature
-  verifies, at a revision above the entry's (or at it, for a signed sibling) and not 2^32 above it. It never takes in an item served at a lower revision, never drops
+  verifies, at a revision above the entry's and not 2^32 above it. At the entry's own revision it
+  takes in a signed copy with another hash, for the account's own vault; for a space only a copy this
+  device wrote, a signed tombstone, or any signed copy where the entry is blank. It never takes in an item served at a lower revision, never drops
   an entry for an item the server did not serve, never makes a deleted entry live, and takes in
   nothing for an id it flagged or saw deleted, so signing never makes a rollback, a hidden item
   or a resurrection permanent. A tombstone that is neither served nor remembered as seen is dropped,
@@ -1611,8 +1614,9 @@ reload or a fresh full sync still has it. It has **seen an owner sign** once it 
 owner, or a `signed` revision of it in this session.
 
 1. A revision lower than the one the client holds is never a change. One at the same revision
-   replaces it only when it is `signed` by a current writer (a sibling a federation picked). A space
-   has no sibling: a signed copy at the revision the list names, with another hash, is **held**.
+   replaces it only when it is `signed` by a current writer (a sibling a federation picked). In a
+   space, a signed copy at the revision the list names, with another hash, is **held**, unless the
+   listed copy is served beside it ("A second copy in a space").
 2. An `invalid` revision is never taken in.
 3. A `signed` revision is taken in, unless it is below the item's floor, or live at or below a floor
    that is a deletion, and the verified manifest does not list exactly it: that is an old copy served
@@ -1629,6 +1633,60 @@ owner, or a `signed` revision of it in this session.
    - otherwise it is **held**: the revision already held stays, this one is kept aside and shown to the
      person, and it is judged again at each sync, when a newer manifest, a member list that could not
      be read before, or a space since trusted may vouch for it.
+
+**A second copy in a space.** Two people may write one item of a space at the same moment on two
+paired servers, each as the same revision. The servers agree on one head and keep the other version
+beside it (`docs/federation.md`, "Lineage, versions and siblings"), while the space's manifest may
+list either of the two. `GET /kem/v1/sync` serves those versions for spaces as for the account's own
+vault:
+
+```json
+"siblings": [{"itemId": "<uuid>", "versions": [<item>, ...]}]
+```
+
+Each version is an item as `items` carries it, write signature included, and `collectionId` is the
+item's collection. The server lists them for every owner the account syncs: whoever is sent the
+item's envelope is sent its siblings, and nobody else. They are on the last page of a sync (`more`
+is `false`); the pages before carry an empty list.
+
+`POST /kem/v1/items/{id}/siblings/resolve` drops siblings once their merge is written. Its body,
+which is optional, names the ones the client merged, and only those go:
+
+```json
+{"merged": [{"revision": 3, "hash": "<base64url of SHA-256(ciphertext), 32 zeros for a tombstone>"}]}
+```
+
+A client sends it: a version that arrived after it read the siblings then stays. Without a body only
+the siblings of a revision below the head's go. For an item of a space the caller needs edit on its
+collection, which the server checks again in the transaction that drops them (`403` without it,
+`404` to someone who doesn't sync the space).
+
+A client takes a live head whose ciphertext hash differs from the live, non-blank manifest entry at
+the same revision only when **all** of these hold:
+
+1. the head is `signed` by a writer who may write now (not the copy a former member wrote);
+2. the same sync (the pages of one run) lists, under `siblings` for this item, a version with this `id`
+   and `owner`, neither deleted nor `held`, whose `revision` is the entry's, whose `collectionId` is
+   the head's, and whose ciphertext hash is the entry's;
+3. that version's verdict is `signed`: the signature verifies, and its writer may write the item's
+   collection now (and the collection of the accepted copy, when that is another).
+
+Both versions are then on the server and signed by writers, so nothing is hidden. In every other case
+the head is **held**, as above. Siblings of an earlier sync count for nothing. A head that is taken
+but doesn't open never takes the place of a copy that did: it is held. Once taken, the head is the
+floor, and is taken again as that very copy.
+
+A held head is judged again at every sync. An answer of `304` carries no siblings, and a sibling that
+arrives without a new head moves no cursor, so such a hold ends with the next change of anything the
+account syncs, or with a sync that names no cursor.
+
+The manifest goes on listing the entry it had: a client signs the head's hash for a space only for a
+copy it wrote itself, so a copy taken beside the listed one is not signed for until someone who may
+write it has merged the two and written the next revision. An app merges the two with its field-level
+merge, writes the next revision and calls `siblings/resolve`; the web vault shows the head and leaves
+the other version on the server for an app to merge. A version written in another collection than the
+head's (one side moved the item) signs that other collection, so it is not `signed` as served, and
+the head is held.
 
 A revision under another owner than the item the client holds with that id never replaces or deletes
 it. A revision already taken in is never taken away by a later verdict. A held tombstone of an item the
@@ -2386,6 +2444,57 @@ State: the recovery key is `key`, or none.
 
 State: the epoch rises by one, and the home is `home` with this promotion hash.
 
+**Making one.** An Owner's client learns of a move from `GET /kem/v1/config?vault=space:<id>` at the
+home: the federation epoch there is above the chain's. It signs only when the Owner says so: it shows
+the new home's address and waits. Then it signs one `fence` for each epoch between the two, oldest
+first, each naming that epoch's promotion record and the server the record made the home. Before each
+one, and again after a conflict, it reads and verifies the chain and passes over a move whose epoch
+the chain already has (another Owner, or another tab, confirmed it); none left means done.
+
+The current record is `promotion`, and `promotionKey` is the key that verifies it (left out when
+the server holds none; a client of a server that sends no such field takes the home's key from
+`servers`). A space that moved more than once lists the records before it, oldest first (left out
+when there are none; a server keeps the last 8):
+
+```json
+"earlierPromotions": [{"promotion": envelope, "serverId": uuid, "identityKey": key}]
+```
+
+`serverId` is the server the record made the home, and `identityKey` that server's key, left out
+when this server holds none that verifies the record, and then nothing is signed.
+
+**Which key is given**, for `promotionKey` and `identityKey` alike: the server's own, a paired
+peer's, or one it learned for this vault, and only one that verifies the record. A server that has
+rotated its key since it signed is still checked, as its changes are ("Records signed by a replaced
+key" in `docs/federation.md`): a key replaced by a rotation this server has on record (its own
+rotation records, of which it keeps the newest and those before it for 37 days, or `past_keys`
+for a peer) is given for a record whose `issued at` is no later
+than the replacement plus 300 seconds. A key whose revocation the server holds is never given, nor
+is any key of a revoked peer, or of a contested one until its admin trusts it again. A learned key
+follows a rotation, with no earlier one kept, and a peer that was removed leaves no key.
+
+Before it signs, the client checks each record itself: the envelope is deterministic CBOR, its
+signature verifies under `"federation-promotion"` with the identity key of the server it names as the
+new home (for `promotion`, `promotionKey`, or the home's in `servers`), its vault is the space's (`0x02`
+then the id), its epoch is the chain's plus one, the last record's new home is the server it is
+signing at and, once the chain has a `fence`, its previous home is the `home` of the last one. A
+record that fails any of these is not signed for. A missing record leaves the space as it is: its
+items still work, and nothing about its members, rights or keys can change.
+
+**Known limit.** A space's home can move again before the first move's `fence` has reached the server
+that becomes home. An Owner there then signs a second `fence` for the same epoch, and a server that
+holds the first has a chain that differs from the new home's at that record; nothing reconciles the
+two yet.
+
+The identity keys come from the same server as the record. A client that pinned a server's key
+earlier checks the record with the pinned one.
+
+**Known limit.** The web vault, which alone signs a `fence`, pins no server's key: it checks a
+record with the key the same answer names. So the signature shows that the record and the key agree,
+not that either is true, and a server that lies about a move can make its own key for it. What
+stands against that is the Owner, who says when to sign, and what a `fence` can do: it raises the
+epoch and names a home, and nothing else.
+
 ### Epochs
 
 A record's `epoch` equals the state's epoch, or the state's epoch plus one. It is the epoch plus one
@@ -2810,9 +2919,11 @@ The server refuses a record unless all of these hold:
 - A3. `seq` and `prev` follow the current head. The append is atomic against the head: of two racing
   appends one wins and the other gets `409`.
 - A4. `epoch` is the chain's current epoch, or that plus one for a `fence`. The home accepts records
-  only while it is the home of the space's current federation epoch. After a promotion it accepts only
-  a `fence` whose epoch is the promotion's, whose `home` is itself and whose `promotion` is the hash
-  of that promotion record, and then records of that epoch.
+  only while it is the home of the space's current federation epoch. A chain whose epoch is below that
+  one takes only the `fence` for its own epoch plus one, whose `promotion` is the hash of the
+  promotion record of that epoch and whose `home` is that record's new home (for the current epoch,
+  the server itself). When the chain reaches the federation epoch, the home takes records of it. A
+  space that moved twice with no `fence` between therefore takes two, in order.
 - A5. `by` is the authenticated account, for every record of the request.
 - A6. `at` is within 10 minutes of the server's clock. Clients don't check it.
 - A7. The record passes every rule of its kind, "Removal and replacement", "Limits" and

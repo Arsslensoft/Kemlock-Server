@@ -32,6 +32,9 @@
   grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
   gap: 16px;
 }
+.adm-g2.adm-cols-kept {
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+}
 /* A row that keeps the full width of the grid: a switch, a long text, a web address. */
 .adm-g2 > .wide {
   grid-column: 1 / -1;
@@ -81,6 +84,10 @@
   }
   .adm-invite {
     width: 100%;
+  }
+  /* The box around the form is as wide as its content otherwise, short of the cards below. */
+  .page-head > .actions:has(> .adm-invite) {
+    flex: 1 1 100%;
   }
   .adm-invite .field {
     flex: 1 1 100%;
@@ -174,6 +181,80 @@
     content: attr(data-label) ': ';
     color: var(--muted);
     font-size: 13px;
+  }
+}
+/*
+ * A table with buttons at the end of its rows: the buttons stay in view while the rest scrolls
+ * sideways, one under the other so the column stays narrow.
+ */
+.tbl.adm-pinned th:last-child,
+.tbl.adm-pinned td:last-child {
+  position: sticky;
+  right: 0;
+  background: var(--surface);
+}
+/* What scrolls under the buttons must not show through, so the row's wash goes over the surface. */
+.tbl.adm-pinned tbody tr:hover td:last-child {
+  background: linear-gradient(var(--hover-wash), var(--hover-wash)), var(--surface);
+  background-clip: padding-box;
+}
+.tbl.adm-pinned .adm-row-actions {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-end;
+}
+.tbl.adm-pinned .adm-row-actions > .adm-banner {
+  max-width: 260px;
+}
+/*
+ * Federation's two tables have many columns. They give up padding, and let titles, addresses and
+ * names break, so that nothing scrolls under the buttons at 1280 px.
+ */
+@media (min-width: 641px) {
+  .card .tbl.adm-fed :is(th, td) {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .card .tbl.adm-fed :is(th, td):first-child {
+    padding-left: 20px;
+  }
+  .card .tbl.adm-fed :is(th, td):last-child {
+    padding-right: 16px;
+  }
+  /* An address or an e-mail is what a row is known by: it breaks only when it is a long one. */
+  .card .tbl.adm-fed td:first-child .adm-break {
+    min-width: 200px;
+  }
+}
+.tbl.adm-fed th {
+  white-space: normal;
+}
+.adm-whole {
+  white-space: nowrap;
+}
+.adm-fed .adm-break {
+  min-width: 150px;
+  overflow-wrap: anywhere;
+}
+/* A key's words break at a hyphen or two, not after each word; a size stays with its unit. */
+.tbl.adm-fed .words {
+  min-width: 130px;
+}
+.tbl.adm-fed td.mono {
+  white-space: nowrap;
+}
+/* On a phone a row of a folding table is a block, with its buttons side by side under it. */
+@media (max-width: 640px) {
+  .tbl.folds.adm-pinned td:last-child {
+    position: static;
+  }
+  .tbl.folds.adm-pinned .adm-row-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .tbl.folds.adm-pinned .adm-row-actions > .adm-banner {
+    max-width: none;
   }
 }
 .adm-switchrow {

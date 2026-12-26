@@ -109,7 +109,8 @@ export interface HeldRevision {
   dto: ItemDto;
   /**
    * `older`: signed, and behind what this browser accepted before. `sibling`: a space's signed copy
-   * that says something else than the list at the revision the list names. `held`: a space's item
+   * that says something else than the list at the revision the list names, served without the
+   * listed copy beside it. `held`: a space's item
    * the server holds back after a key replacement, or one the space's keys refuse (written under a
    * replaced key, or new under a marked one). The person keeps or deletes it.
    */
@@ -173,6 +174,11 @@ export class VaultStore {
    */
   readonly waiting = new Map<string, ItemDto>();
   /**
+   * By item id, the versions the running sync's answer holds beside an item of a space. Empty
+   * outside a sync, and for an answer of nothing new: an older answer's versions show nothing.
+   */
+  readonly siblings = new Map<string, ItemDto[]>();
+  /**
    * What this page held when the server asked for everything to be read again (410). After a
    * restore from a backup it is what the page can write back (restore.ts), once the person says so.
    */
@@ -198,6 +204,7 @@ export class VaultStore {
     this.unopened.clear();
     this.deletedServed.clear();
     this.waiting.clear();
+    this.siblings.clear();
     this.beforeFullSync.clear();
     this.restoring.clear();
     this.cursor = undefined;
@@ -780,7 +787,9 @@ async function judgeServed(deps: VaultDeps, store: VaultStore, dto: ItemDto): Pr
     verdict = 'signed';
     former = true;
   }
-  // kemlock-core: a space has no sibling. A second signed copy at the listed revision is held.
+  // A second signed copy of a space's item at the listed revision (two servers, one revision) is
+  // taken only when the listed copy is served beside it, and held otherwise (kemlock-core).
+  let beside = false;
   if (verdict === 'signed' && !former && !dto.deleted && spaceOf(dto.owner) !== null) {
     const entry = await manifestEntry(deps, store, dto.owner, dto.id);
     if (stale()) return;
@@ -788,8 +797,12 @@ async function judgeServed(deps: VaultDeps, store: VaultStore, dto: ItemDto): Pr
       const other = entry.hash !== (await dtoHash(dto)) && !(await isFloorCopy(before, dto));
       if (stale()) return;
       if (other) {
-        await hold(deps, store, floor, dto, 'sibling');
-        return;
+        beside = await shownBeside(deps, store, dto, entry, current?.collectionId ?? kept?.collection);
+        if (stale()) return;
+        if (!beside) {
+          await hold(deps, store, floor, dto, 'sibling');
+          return;
+        }
       }
     }
   }
@@ -836,6 +849,10 @@ async function judgeServed(deps: VaultDeps, store: VaultStore, dto: ItemDto): Pr
     const listed = await listedExactly(deps, store, dto);
     if (stale()) return;
     if (!listed) {
+      // The floor must not come to say that this copy was accepted.
+      if (kept) floor.set(dto.id, kept);
+      else floor.delete(dto.id);
+      store.dirtyFloors.add(dto.owner);
       await hold(deps, store, floor, dto, 'older');
       return;
     }
@@ -906,6 +923,14 @@ async function judgeServed(deps: VaultDeps, store: VaultStore, dto: ItemDto): Pr
       return;
     }
   }
+  // A copy taken beside the listed one that doesn't open never takes the place of one that did.
+  if (beside && item && !item.opened && current && current.opened !== false) {
+    if (kept) floor.set(dto.id, kept);
+    else floor.delete(dto.id);
+    store.dirtyFloors.add(dto.owner);
+    await hold(deps, store, floor, dto, 'sibling');
+    return;
+  }
   const space = spaceOf(dto.owner);
   if (item && space !== null && item.opened && deps.isUnsignedKey?.(space, dto.collectionId ?? undefined)) {
     item.unsignedKey = true;
@@ -924,6 +949,36 @@ async function judgeServed(deps: VaultDeps, store: VaultStore, dto: ItemDto): Pr
     store.unopened.delete(dto.id);
   }
   deps.taken?.(dto);
+}
+
+/**
+ * Whether the running sync's answer also holds the listed copy of a space's item beside `head`,
+ * signed by someone who may write the item's collection (docs/crypto.md, "Signed item writes",
+ * "What each party checks"). Both versions are then on the server and nothing is hidden, so the
+ * head may be taken although the list names the other. `head` itself was verified by the caller.
+ */
+async function shownBeside(
+  deps: VaultDeps,
+  store: VaultStore,
+  head: ItemDto,
+  listedEntry: { revision: number; hash: string },
+  from: string | undefined,
+): Promise<boolean> {
+  for (const version of store.siblings.get(head.id) ?? []) {
+    if (
+      version.id !== head.id ||
+      version.owner !== head.owner ||
+      version.deleted ||
+      (version as ServedItemDto).held === true ||
+      version.revision !== listedEntry.revision ||
+      version.collectionId !== head.collectionId ||
+      (await dtoHash(version)) !== listedEntry.hash
+    ) {
+      continue;
+    }
+    if ((await deps.writes?.verdict(version, from)) === 'signed') return true;
+  }
+  return false;
 }
 
 /** Whether nothing of an owner is to be taken in now, asked once for each owner of a sync. */
@@ -1038,6 +1093,7 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
   manifests.delete(store);
   deletions.delete(store);
   signedOnlyOwners.delete(store);
+  store.siblings.clear();
   /** The ids this sync served: what was held of others is judged again at the end. */
   const judged = new Set<string>();
   // A lock or sign-out resets the store: this sync then stops, and leaves the cursor unset so the
@@ -1070,6 +1126,9 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
       throw error;
     }
     if (result.notModified) break;
+    // Listed on the last page (an older server lists them on each): the last page's word stands.
+    store.siblings.clear();
+    for (const set of result.page.siblings ?? []) store.siblings.set(set.itemId, set.versions);
     // Process personal items first across all pages (signed before unsigned) and defer space items
     // until personal metadata (such as `chainedSpaces` in the `settings` item) is opened.
     const personal = result.page.items.filter((dto) => spaceOf(dto.owner) === null);
@@ -1122,6 +1181,7 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
   if (store.epoch !== epoch) return store.snapshot();
   await keepFloors(deps, store);
   if (store.epoch !== epoch) return store.snapshot();
+  store.siblings.clear();
   store.cursor = lastCursor;
   return store.snapshot();
 }

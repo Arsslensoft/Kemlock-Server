@@ -764,8 +764,28 @@ impl<S: FedStore> Replica<S> {
         Ok(outcome)
     }
 
+    /// The identity keys this server replaced by a rotation, each with when, as the rotation
+    /// records it keeps say (the newest, and those before it for 37 days).
+    pub(crate) async fn rotated_own_keys(&self) -> Result<Vec<(Vec<u8>, u64)>> {
+        let me = self.server_id();
+        Ok(self
+            .store
+            .key_records()
+            .await?
+            .into_iter()
+            .filter(|r| r.server == me)
+            .filter_map(|r| Signed::decode(&r.envelope).ok())
+            .filter_map(|signed| match KeyRecord::from_body(&signed.body) {
+                Ok(KeyRecord::Rotation {
+                    old_key, issued_at, ..
+                }) => Some((old_key, issued_at)),
+                _ => None,
+            })
+            .collect())
+    }
+
     /// The keys of `server` whose revocation this server holds.
-    async fn revoked_keys(&self, server: ServerId) -> Result<Vec<Vec<u8>>> {
+    pub(crate) async fn revoked_keys(&self, server: ServerId) -> Result<Vec<Vec<u8>>> {
         Ok(self
             .store
             .key_records()
@@ -980,10 +1000,12 @@ pub fn revocation_record(old: &LocalIdentity, now: u64) -> Result<(KeyRecord, Si
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::descriptor::SKEW_SECS;
     use crate::memory::MemoryStore;
     use crate::ports::PeerRepo;
     use crate::suite::Suite;
     use crate::testing::identity;
+    use kemlock_domain::{Owner, UserId};
     use std::sync::Arc;
 
     const NOW: u64 = 1_800_000_000;
@@ -1251,6 +1273,90 @@ mod tests {
             Ok(KeyRecordOutcome::Applied)
         );
         assert_eq!(peer_of(&p).await.state, PeerState::Revoked);
+    }
+
+    /// A promotion that made `signer`'s server the home at `issued_at`, signed with its key.
+    fn promoted(vault: Owner, signer: &LocalIdentity, from: ServerId, issued_at: u64) -> Vec<u8> {
+        let record = crate::home::PromotionRecord {
+            vault,
+            epoch: 2,
+            new_home: signer.server,
+            previous_home: from,
+            issued_at,
+            replicas: vec![from],
+        };
+        record.sign(&signer.signing).expect("sign").encode()
+    }
+
+    /// The key each server of the pair gives for `record`, a promotion of `p.a`.
+    async fn keys_given(p: &Pair, vault: Owner, record: &[u8]) -> [Option<Vec<u8>>; 2] {
+        let mut keys = [None, None];
+        for (server, given) in [&p.a, &p.b].into_iter().zip(&mut keys) {
+            let (home, key) = server.promotion_signer(vault, record).await.expect("read");
+            assert_eq!(home, p.old.server);
+            *given = key;
+        }
+        keys
+    }
+
+    #[tokio::test]
+    async fn a_key_rotated_before_a_move_was_confirmed_still_verifies_what_it_had_signed() {
+        let p = pair().await;
+        let vault = Owner::User(UserId::random());
+        let from = p.b.server_id();
+        let new = next(&p.old, 5);
+        let (record, signed) = rotation_record(&p.old, &new, NOW + 1000).expect("a record");
+        p.b.accept_key_record(&signed.encode(), NOW + 1000)
+            .await
+            .expect("the peer takes it");
+        let keep = Rotation::new(new.clone(), || Ok(()));
+        p.a.install_rotated_identity(keep, &record, signed.encode())
+            .await
+            .expect("the server takes it");
+
+        let old = Some(p.old.public.as_bytes().to_vec());
+        for issued_at in [NOW, NOW + 1000 + SKEW_SECS] {
+            let before = promoted(vault, &p.old, from, issued_at);
+            assert_eq!(
+                keys_given(&p, vault, &before).await,
+                [old.clone(), old.clone()]
+            );
+        }
+        // Dated after the replacement, the old key signed nothing anyone takes.
+        let late = promoted(vault, &p.old, from, NOW + 1001 + SKEW_SECS);
+        assert_eq!(keys_given(&p, vault, &late).await, [None, None]);
+        // The key in use verifies what it signs, whenever.
+        let current = Some(new.public.as_bytes().to_vec());
+        let now = promoted(vault, &new, from, NOW + 5000);
+        assert_eq!(
+            keys_given(&p, vault, &now).await,
+            [current.clone(), current]
+        );
+
+        // The peer is then told the replaced key was stolen: nothing of this server's is given
+        // while it is contested, and that key never again once the admin trusts the server.
+        let before = promoted(vault, &p.old, from, NOW);
+        let (_, revocation) = revocation_record(&p.old, NOW + 1100).expect("a record");
+        p.b.accept_key_record(&revocation.encode(), NOW + 1100)
+            .await
+            .expect("taken");
+        assert_eq!(peer_of(&p).await.state, PeerState::Contested);
+        assert_eq!(keys_given(&p, vault, &before).await[1], None);
+        assert_eq!(keys_given(&p, vault, &now).await[1], None);
+        p.b.clear_contest(p.old.server)
+            .await
+            .expect("trusted again");
+        assert_eq!(keys_given(&p, vault, &before).await[1], None);
+        assert!(keys_given(&p, vault, &now).await[1].is_some());
+
+        // A key the server revokes itself is given no more: it was revoked, not rotated.
+        let next_key = next(&p.old, 6);
+        let (record, signed) = revocation_record(&new, NOW + 6000).expect("a record");
+        let keep = Rotation::new(next_key, || Ok(()));
+        p.a.install_rotated_identity(keep, &record, signed.encode())
+            .await
+            .expect("revoked");
+        assert_eq!(keys_given(&p, vault, &now).await[0], None);
     }
 
     #[tokio::test]

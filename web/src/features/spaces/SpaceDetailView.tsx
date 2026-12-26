@@ -58,6 +58,8 @@ export interface SpaceActions extends StructureActions {
   replaceKeys?: () => void;
   /** Seals again the items still under an old key version. */
   resealItems?: () => void;
+  /** Signs the `fence` of a space whose home moved here: an Owner's press, never on its own. */
+  confirmMove?: () => void;
   invite: (input: InviteInput) => Done;
   accept: () => void;
   startConfirm: (member: MemberViewDto) => void;
@@ -95,6 +97,8 @@ export interface SpaceDetailViewProps {
   /** What the last sealing again did. */
   resealed?: Resealed | null;
   cryptoAvailable: boolean;
+  /** Set once this visit has confirmed a move of the space's home. */
+  moveConfirmed?: boolean;
   actions: SpaceActions;
   onBack: () => void;
   /** Opens the space report; offered to the people who manage the space or one of its collections. */
@@ -283,6 +287,59 @@ function ConfirmPanel({
         </Button>
       </div>
     </section>
+  );
+}
+
+/**
+ * The space's home moved to another server: until an Owner's browser confirmed it, nothing about
+ * its people can change, and this says who has to do what.
+ */
+function MovedNotice({
+  detail,
+  busy,
+  onConfirm,
+}: {
+  detail: SpaceDetail;
+  busy: boolean;
+  onConfirm: (() => void) | undefined;
+}) {
+  const t = useT();
+  const moved = detail.moved;
+  if (!moved) {
+    return (
+      <Notice tone="info" live>
+        <p>{t('space.moved.done')}</p>
+      </Notice>
+    );
+  }
+  const owners = detail.members.filter((m) => m.role === 'owner' && m.state === 'confirmed' && !m.erased);
+  const names = owners.map((m) => m.name || m.email).join(', ');
+  return (
+    <Notice tone="warn" live>
+      <b>{t('space.moved.title')}</b>
+      {moved.kind === 'sign' ? (
+        <>
+          <p>{moved.address ? t('space.moved.signAt', { address: moved.address }) : t('space.moved.sign')}</p>
+          <div className="actions">
+            <Button variant="primary" isDisabled={busy || !onConfirm} onPress={() => onConfirm?.()}>
+              {t('space.moved.confirm')}
+            </Button>
+          </div>
+        </>
+      ) : moved.kind === 'unproven' ? (
+        <p>{t('space.moved.unproven')}</p>
+      ) : moved.you ? (
+        <p>
+          {moved.address ? t('space.moved.youAt', { address: moved.address }) : t('space.moved.you')}
+        </p>
+      ) : (
+        <>
+          <p>{t('space.moved.owner')}</p>
+          {names ? <p>{t('space.moved.owners', { names })}</p> : null}
+          {moved.address ? <p>{t('space.moved.ownerAt', { address: moved.address })}</p> : null}
+        </>
+      )}
+    </Notice>
   );
 }
 
@@ -576,6 +633,7 @@ export function SpaceDetailView({
   replaced = null,
   toReseal = 0,
   resealed = null,
+  moveConfirmed = false,
   actions,
   onBack,
   onReport,
@@ -681,6 +739,9 @@ export function SpaceDetailView({
         <Notice tone="error" live>
           <p>{t(error.id, error.values)}</p>
         </Notice>
+      ) : null}
+      {detail.moved || moveConfirmed ? (
+        <MovedNotice detail={detail} busy={busy} onConfirm={actions.confirmMove} />
       ) : null}
       {detail.trust?.kind === 'unverified' && detail.trust.restorable ? (
         <RestoreNotice

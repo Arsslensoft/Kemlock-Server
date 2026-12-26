@@ -1,7 +1,8 @@
 import { cleanup, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { FedVault, FederationOverview } from '@/api/admin';
+import { type FedVault, type FederationOverview, unpairWouldLose } from '@/api/admin';
+import { ApiError } from '@/api/errors';
 import { renderWithIntl } from '@/test/render';
 import { FederationView } from './Federation';
 import { NOW, OVERVIEW, fakeLabels, peer } from './fixtures';
@@ -44,8 +45,15 @@ describe('FederationView', () => {
     });
     const peers = within(screen.getByRole('region', { name: 'Servers in this federation' }));
     expect(peers.getByText('riley@example.net')).toBeInTheDocument();
-    expect(screen.getByText(/riley@example\.net, 55555555 match/)).toBeInTheDocument();
+    expect(screen.getByText(/riley@example\.net, Space 55555555 match/)).toBeInTheDocument();
     expect(screen.queryByText(/user:/)).toBeNull();
+  });
+
+  it('says how far a peer is behind under its state', () => {
+    view({ ...OVERVIEW, peers: [peer({ lagSeconds: 45, lagChanges: 3 })] });
+    const row = screen.getByRole('row', { name: /Office server/ });
+    expect(within(row).getByText('Lag: 45 s · 3 changes')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Lag' })).not.toBeInTheDocument();
   });
 
   it('shows a peer that was never seen, and one that is slow', () => {
@@ -63,6 +71,21 @@ describe('FederationView', () => {
     expect(screen.getByText('words-of-BQYHCA')).toBeInTheDocument();
     expect(screen.getByText('Run by Example Co IT, another organization')).toBeInTheDocument();
     expect(screen.getAllByText('Run by you')).toHaveLength(2);
+  });
+
+  it('writes an address only where the server’s name does not say it already, and an owner once', () => {
+    const [peer, ...others] = OVERVIEW.peers;
+    const [vault] = OVERVIEW.vaults;
+    if (!peer || !vault) throw new Error('nothing to show');
+    view({
+      ...OVERVIEW,
+      peers: [{ ...peer, name: 'vault.example.co', address: 'https://vault.example.co' }, ...others],
+      vaults: [{ ...vault, kind: 'personal', ownerEmail: 'ada@example.co', waitingChanges: 0 }],
+    });
+    expect(screen.getAllByText('vault.example.co').length).toBeGreaterThan(0);
+    expect(screen.queryByText('https://vault.example.co')).toBeNull();
+    for (const other of others) expect(screen.getAllByText(other.address).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('ada@example.co')).toHaveLength(1);
   });
 
   it('turns the event-log switches on and off one at a time', async () => {
@@ -105,9 +128,74 @@ describe('FederationView', () => {
     await user.click(screen.getByRole('button', { name: `Choose the servers that copy ${mine.name ?? ''}` }));
     const dialog = within(screen.getByRole('dialog', { name: `Servers that copy ${mine.name ?? ''}` }));
     await user.click(dialog.getByRole('checkbox', { name: 'Office server' }));
-    expect(dialog.getByRole('status')).toHaveTextContent('What it already holds stays there.');
+    expect(dialog.getByRole('status')).toHaveTextContent('Copying to Office server stops at once, and the copy there is deleted.');
     await user.click(dialog.getByRole('button', { name: 'Stop copying' }));
     expect(onSetCopies).toHaveBeenCalledWith(mine.id, []);
+  });
+
+  it('warns and names the server that loses its copy while another keeps one', async () => {
+    const onSetCopies = vi.fn();
+    const office = OVERVIEW.peers.find((p) => p.name === 'Office server');
+    const home = OVERVIEW.peers.find((p) => p.name === 'Home server');
+    const [, mine] = OVERVIEW.vaults;
+    if (!office || !home || !mine) throw new Error('the fixture changed');
+    view(
+      { ...OVERVIEW, vaults: [{ ...mine, federated: true, replicas: [office.serverId, home.serverId], request: null }] },
+      { onSetCopies },
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: `Choose the servers that copy ${mine.name ?? ''}` }));
+    const dialog = within(screen.getByRole('dialog', { name: `Servers that copy ${mine.name ?? ''}` }));
+    expect(dialog.queryByRole('status')).toBeNull();
+    await user.click(dialog.getByRole('checkbox', { name: '1. Office server' }));
+    expect(dialog.getByRole('status')).toHaveTextContent('Copying to Office server stops at once, and the copy there is deleted.');
+    await user.click(dialog.getByRole('button', { name: 'Stop copying' }));
+    expect(onSetCopies).toHaveBeenCalledWith(mine.id, [home.serverId]);
+  });
+
+  it('says which server has yet to delete a copy, and warns when it calls itself the home', () => {
+    const office = OVERVIEW.peers.find((p) => p.name === 'Office server');
+    const [, mine] = OVERVIEW.vaults;
+    if (!office || !mine) throw new Error('the fixture changed');
+    const left = (kept: 'home' | null) => ({ ...mine, replicas: [], request: null, withdrawing: [{ peerId: office.serverId, kept }] });
+    view({ ...OVERVIEW, vaults: [left(null)] });
+    expect(screen.getByText('Waiting for Office server to delete its copy')).toBeInTheDocument();
+    expect(screen.queryByText(/call themselves the home/)).toBeNull();
+    cleanup();
+    view({ ...OVERVIEW, vaults: [left('home')] });
+    expect(screen.getByRole('alert')).toHaveTextContent(`Two servers call themselves the home of ${mine.name ?? ''}.`);
+  });
+
+  it('warns that a server stopped copying a vault this one is the home of', () => {
+    const office = OVERVIEW.peers.find((p) => p.name === 'Office server');
+    const [, mine] = OVERVIEW.vaults;
+    if (!office || !mine) throw new Error('the fixture changed');
+    view({ ...OVERVIEW, vaults: [{ ...mine, homeId: OVERVIEW.self.serverId, request: null, stoppedBy: [{ peerId: office.serverId, kept: 'home' }] }] });
+    expect(screen.getByRole('alert')).toHaveTextContent('It is kept because this server is its home.');
+  });
+
+  it('says why a copy that was stopped is still held, on both sides', () => {
+    const office = OVERVIEW.peers.find((p) => p.name === 'Office server');
+    const [, mine] = OVERVIEW.vaults;
+    if (!office || !mine) throw new Error('the fixture changed');
+    const left = { ...mine, replicas: [], request: null };
+    view({ ...OVERVIEW, vaults: [{ ...left, withdrawing: [{ peerId: office.serverId, kept: 'unsynced' }] }] });
+    expect(screen.getByText(/It holds changes this server does not have yet\./)).toBeInTheDocument();
+    cleanup();
+    view({ ...OVERVIEW, vaults: [{ ...left, withdrawing: [{ peerId: office.serverId, kept: 'sends' }] }] });
+    expect(screen.getByText(/It holds Sends that were made there/)).toBeInTheDocument();
+    cleanup();
+    view({ ...OVERVIEW, vaults: [{ ...mine, request: null, stoppedBy: [{ peerId: office.serverId, kept: 'sends' }] }] });
+    expect(screen.getByText(/It is kept because it holds Sends that were made here\./)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('says in plain words that the home no longer copies a vault here', () => {
+    const office = OVERVIEW.peers.find((p) => p.name === 'Office server');
+    const [, mine] = OVERVIEW.vaults;
+    if (!office || !mine) throw new Error('the fixture changed');
+    view({ ...OVERVIEW, vaults: [{ ...mine, homeId: office.serverId, request: null, waitingChanges: 0, homeStoppedSharing: true }] });
+    expect(screen.getByText('Office server no longer copies this vault here. This server keeps what it holds.')).toBeInTheDocument();
   });
 
   it('tells the admin which servers must be upgraded before writes are signed', () => {
@@ -271,6 +359,138 @@ describe('FederationView', () => {
     expect(onUnpair).toHaveBeenCalledWith(expect.objectContaining({ name: 'Old box' }));
   });
 
+  it('offers to unpair a paired peer, saying it is asked to delete', async () => {
+    const onUnpair = vi.fn();
+    view({ ...OVERVIEW, peers: [peer({ name: 'Old box' })] }, { onUnpair });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Unpair Old box' }));
+    const dialog = screen.getByRole('dialog', { name: 'Unpair Old box?' });
+    expect(within(dialog).getByText(/then asks it to delete/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Unpair' }));
+    expect(onUnpair).toHaveBeenCalledWith(expect.objectContaining({ name: 'Old box' }));
+  });
+
+  it('names what unpairing would lose and unpairs only when told to do it anyway', async () => {
+    const [, mine] = OVERVIEW.vaults;
+    if (!mine) throw new Error('the fixture changed');
+    const old = peer({ name: 'Old box' });
+    const onUnpairAnyway = vi.fn();
+    const onKeepPairing = vi.fn();
+    view(
+      { ...OVERVIEW, peers: [old], vaults: [{ ...mine, name: 'Ada at home' }] },
+      { wouldLose: { peer: old, vaults: [mine.id], unreachable: false }, onUnpairAnyway, onKeepPairing },
+    );
+    const user = userEvent.setup();
+    const dialog = screen.getByRole('dialog', { name: 'Unpair Old box and lose changes?' });
+    expect(within(dialog).getByRole('listitem')).toHaveTextContent('Ada at home');
+    expect(within(dialog).getByText(/what is only there is lost/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Unpair anyway' }));
+    expect(onUnpairAnyway).toHaveBeenCalledWith(old);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(onKeepPairing).toHaveBeenCalled();
+  });
+
+  it('says a server that cannot be reached keeps what has not arrived here', () => {
+    const old = peer({ name: 'Old box' });
+    view({ ...OVERVIEW, peers: [old] }, { wouldLose: { peer: old, vaults: [], unreachable: true } });
+    const dialog = screen.getByRole('dialog', { name: 'Unpair Old box and lose changes?' });
+    expect(within(dialog).getByText(/Old box can't be reached/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/this server never gets it/)).toBeInTheDocument();
+  });
+
+  it('says of a server that turns this one away that its admin has to pair again, not that it is down', () => {
+    const old = peer({ name: 'Old box', state: 'refused' });
+    view({ ...OVERVIEW, peers: [old] }, { wouldLose: { peer: old, vaults: [], unreachable: true } });
+    const dialog = screen.getByRole('dialog', { name: 'Unpair Old box and lose changes?' });
+    expect(within(dialog).getByText(/Old box turns this server away/)).toHaveTextContent(
+      'its admin has to pair the two servers again first',
+    );
+    expect(within(dialog).queryByText(/can't be reached, so|when Old box is back/)).not.toBeInTheDocument();
+  });
+
+  it('reads which vaults a refused unpairing is about', () => {
+    const refused = new ApiError(409, {
+      type: 'urn:kemlock:problem:unpair-would-lose-changes',
+      title: 'Unpairing would lose changes',
+      status: 409,
+      vaults: ['user:1'],
+      unreachable: true,
+    });
+    expect(unpairWouldLose(refused)).toEqual({ vaults: ['user:1'], unreachable: true });
+    expect(unpairWouldLose(new ApiError(409, { type: 'urn:kemlock:problem:refused', title: 'Refused', status: 409 }))).toBeNull();
+  });
+
+  it('says who ended a pairing, and shows its vaults as not paired, not online', () => {
+    const [, mine] = OVERVIEW.vaults;
+    if (!mine) throw new Error('the fixture changed');
+    const gone = 'e'.repeat(32);
+    view({
+      ...OVERVIEW,
+      peers: [],
+      vaults: [{ ...mine, homeId: gone, replicas: [], request: null }],
+      ended: [{ peerId: gone, name: 'b.example.org', byPeer: true, at: NOW - 60 }],
+    });
+    expect(screen.getByText('b.example.org ended the pairing.')).toBeInTheDocument();
+    const vaults = within(screen.getByRole('region', { name: 'Vaults on this server, table' }));
+    expect(vaults.getByText('Not paired')).toBeInTheDocument();
+    expect(vaults.queryByText('Online')).toBeNull();
+  });
+
+  it('says a server that turns this one away is not offline', () => {
+    view({ ...OVERVIEW, peers: [peer({ name: 'Old box', state: 'refused' })] });
+    expect(screen.getByText('Refuses this server')).toBeInTheDocument();
+    expect(screen.getByText('Old box is up and turns this server away.')).toBeInTheDocument();
+    expect(screen.queryByText(/has been offline/)).toBeNull();
+  });
+
+  it('names a space by an owner it knows, and not as a space with no members when it does not hold it', () => {
+    const space: FedVault = {
+      ...OVERVIEW.vaults[0]!,
+      id: 'space:66666666-6666-4666-8666-666666666666',
+      kind: 'space',
+      name: null,
+      ownerEmail: 'kai@example.co',
+      members: 2,
+    };
+    view({ ...OVERVIEW, vaults: [space] });
+    expect(screen.getByText('Space of kai@example.co')).toBeInTheDocument();
+    cleanup();
+    view({ ...OVERVIEW, vaults: [{ ...space, ownerEmail: null, members: null }] });
+    expect(screen.getByText('Space 66666666')).toBeInTheDocument();
+    expect(screen.getByText('Space')).toBeInTheDocument();
+  });
+
+  it('says a replica that has not accepted a vault does not hold it', () => {
+    view({
+      ...OVERVIEW,
+      vaults: [{ ...OVERVIEW.vaults[0]!, federated: true, replicas: [peer().serverId], unaccepted: { [peer().serverId]: 'pending' } }],
+      peers: [peer()],
+    });
+    expect(screen.getByText('Not accepted there yet')).toBeInTheDocument();
+  });
+
+  // The layout itself is CSS: a row folds into a block on a phone, and the buttons' column stays at
+  // the edge of a table that scrolls sideways.
+  it('keeps the tables\' buttons in view, and names each cell of a folded row', () => {
+    view({ ...OVERVIEW, peers: [peer()] });
+    const tables = [...document.querySelectorAll('table.adm-pinned.folds')];
+    expect(tables).toHaveLength(2);
+    for (const table of tables) {
+      const titles = [...table.querySelectorAll('thead th')].slice(1, -1).map((th) => th.textContent);
+      for (const row of table.querySelectorAll('tbody tr')) {
+        expect([...row.children].slice(1, -1).map((td) => td.getAttribute('data-label'))).toEqual(titles);
+      }
+    }
+  });
+
+  it('says who runs a peer, and that one with no name has none', () => {
+    view({ ...OVERVIEW, peers: [peer({ operator: 'other', operatorName: 'Example Co' })] });
+    expect(screen.getByText('Run by Example Co, another organization')).toBeInTheDocument();
+    cleanup();
+    view({ ...OVERVIEW, peers: [peer({ operator: 'own', operatorName: null, unnamed: true })] });
+    expect(screen.getByText('Operator not named')).toBeInTheDocument();
+  });
+
   it('shows a revoked peer as revoked', () => {
     view({ ...OVERVIEW, peers: [peer({ state: 'revoked' })] });
     expect(screen.getByText('Revoked')).toBeInTheDocument();
@@ -285,8 +505,8 @@ describe('FederationView', () => {
       request: { by: 'Home server', at: NOW - 60, newVault: true },
     } as FedVault;
     view({ ...OVERVIEW, vaults: [offered] });
-    expect(screen.getByText('44444444')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Accept request to federate 44444444' })).toBeInTheDocument();
+    expect(screen.getByText('Space 44444444')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Accept request to federate Space 44444444' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Promote to home/ })).not.toBeInTheDocument();
   });
 
@@ -315,6 +535,7 @@ describe('FederationView', () => {
       />,
     );
     expect(screen.getByText('Home server asks to become the home')).toBeInTheDocument();
+    expect(screen.getByText(/^Hand over home: Home server becomes the server where/)).toBeInTheDocument();
     expect(onAcceptDemotion).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Hand over the home of Side projects to Home server' }));
     expect(onAcceptDemotion).toHaveBeenCalledWith(expect.objectContaining({ id: 'v2' }), 'a'.repeat(32));

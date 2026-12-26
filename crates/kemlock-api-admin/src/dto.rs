@@ -234,6 +234,16 @@ pub struct AdminUserDto {
     /// The owner deleted the account and its grace period is running: it cannot sign in, and an
     /// admin can cancel the deletion.
     pub erasure_pending: bool,
+    /// Set for an account this server kept after another server stopped sharing it, until an
+    /// admin allows it (`POST /admin/v1/users/{id}/allow`): that server's address, empty where it
+    /// is no longer known.
+    pub kept_from: Option<String>,
+    /// That server is paired and the account has no password here, so it can look after it
+    /// again (`POST /admin/v1/users/{id}/give-back`).
+    pub can_return: bool,
+    /// The kept account has a password here or a device that can still sign in. Without either,
+    /// allowing it answers 409 `account-no-way-in`.
+    pub can_allow: bool,
 }
 
 impl From<&AdminUserRow> for AdminUserDto {
@@ -253,6 +263,9 @@ impl From<&AdminUserRow> for AdminUserDto {
             two_step: u.two_step,
             last_seen_at: u.last_seen_at.map(secs),
             erasure_pending: u.erasure_pending,
+            kept_from: u.kept_from.clone(),
+            can_return: u.can_return,
+            can_allow: u.can_allow,
         }
     }
 }

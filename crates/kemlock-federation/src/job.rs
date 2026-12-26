@@ -27,12 +27,13 @@ use crate::health::{HealthConfig, HealthStatus, PeerHealth, random_bits};
 use crate::home::{Policy, VaultFederation};
 use crate::message::OfferState;
 use crate::ports::{Peer, PeerState};
-use crate::replicate::{Channel, Counts, FedStore, Replica};
+use crate::replicate::{Channel, Counts, FedStore, NOT_IN_SET, Replica};
 use crate::session::unix_now;
 use kemlock_app::files::BlobError;
 use kemlock_domain::{BlobId, Owner, ServerId, VersionVector};
 use std::collections::{HashMap, HashSet};
 use std::future::{Future, ready};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -178,6 +179,8 @@ pub struct PeerStatus {
     /// The identity key the peer offered when it wasn't the pinned one: "Possible man in the
     /// middle".
     pub key_mismatch: Option<Vec<u8>>,
+    /// The peer is up and closed the last session without answering: it turns this server away.
+    pub refused: bool,
     pub consecutive_failures: u32,
     pub vaults: Vec<VaultStatus>,
 }
@@ -255,6 +258,9 @@ struct RunnerState {
     unverified: HashMap<(ServerId, Owner), usize>,
     /// The vector this server last told each peer it holds, per vault.
     told: HashMap<(ServerId, Owner), VersionVector>,
+    /// At the home: the newest home record each peer was last nudged about, per vault. The vector
+    /// above says nothing of members, roles, keys or devices.
+    told_records: HashMap<(ServerId, Owner), u64>,
     /// Promotions already announced: (peer, vault, epoch).
     announced: HashSet<(ServerId, Owner, u64)>,
     /// Peers that nudged us since the last run.
@@ -281,6 +287,9 @@ pub struct PeerRunner<S, C> {
     state: Mutex<RunnerState>,
     health_config: HealthConfig,
     visit_deadline: Duration,
+    /// Something was written here since the last tick, so the records of the vaults homed here
+    /// may be out of date.
+    wrote: AtomicBool,
 }
 
 impl<S, C> std::fmt::Debug for PeerRunner<S, C> {
@@ -292,6 +301,11 @@ impl<S, C> std::fmt::Debug for PeerRunner<S, C> {
 /// The lease name for a peer.
 pub fn lease_name(peer: ServerId) -> String {
     format!("fed-peer-{peer}")
+}
+
+/// Whether a server answered that it doesn't share the vault asked about with the one asking.
+fn is_not_shared(e: &FedError) -> bool {
+    matches!(e, FedError::Remote(detail) if detail == "unknown vault" || detail == NOT_IN_SET)
 }
 
 fn is_unknown_vault(e: &FedError) -> bool {
@@ -309,7 +323,15 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             state: Mutex::new(RunnerState::default()),
             health_config: HealthConfig::default(),
             visit_deadline: VISIT_DEADLINE,
+            wrote: AtomicBool::new(false),
         }
+    }
+
+    /// A request changed something here: an account, a device, a member, a right. The next tick
+    /// makes the home records that follow from it, and the servers that copy those vaults are
+    /// nudged, as they are for items. Many calls between two ticks cost one pass.
+    pub fn note_write(&self) {
+        self.wrote.store(true, Ordering::Relaxed);
     }
 
     /// Sets how long one run for one peer may take (the default is [`VISIT_DEADLINE`]).
@@ -460,6 +482,32 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         self.state().dirty.insert(peer);
     }
 
+    /// What kept `peer` from answering may be over: an admin allowed its address, or trusts it
+    /// again. It is visited and probed at the next tick, not at the end of the pause its failures
+    /// made. They still count until it answers.
+    pub fn try_soon(&self, peer: ServerId) {
+        let mut state = self.state();
+        state.dirty.insert(peer);
+        if let Some(status) = state.peers.get_mut(&peer) {
+            status.last_attempt = None;
+        }
+        if let Some(health) = state.health.get_mut(&peer) {
+            health.next_probe_at = 0;
+        }
+    }
+
+    /// Forgets what was last found and told of `vault` with `peer`, which holds it no more.
+    pub fn forget_vault(&self, peer: ServerId, vault: Owner) {
+        let mut state = self.state();
+        state.told.remove(&(peer, vault));
+        state.told_records.remove(&(peer, vault));
+        state.reconciled.remove(&(peer, vault));
+        state.unverified.remove(&(peer, vault));
+        if let Some(status) = state.peers.get_mut(&peer) {
+            status.vaults.retain(|seen| seen.vault != vault);
+        }
+    }
+
     /// Forgets the peers that are gone: one that unpaired is removed by the session that carried
     /// its notice, which holds no runner, and one paired again must be told everything anew.
     fn forget_removed(&self, peers: &[Peer]) {
@@ -493,6 +541,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         state.refused_keys.retain(|(p, _, _, _), _| *p != peer);
         state.key_waits.remove(&peer);
         state.told.retain(|(p, _), _| *p != peer);
+        state.told_records.retain(|(p, _), _| *p != peer);
         state.health.remove(&peer);
         state.announced.retain(|(p, _, _)| *p != peer);
         state.turns.remove(&peer);
@@ -583,8 +632,65 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             if told.as_ref() != Some(&latest) {
                 return true;
             }
+            // A home record the peer hasn't been told of: it holds no item, so no vector moves.
+            if self
+                .newest_record(&vault)
+                .await
+                .is_ok_and(|newest| newest != self.told_record(peer.id, vault.owner))
+            {
+                return true;
+            }
         }
         false
+    }
+
+    /// The index of the newest home record this server made for `vault`; 0 at a replica.
+    async fn newest_record(&self, vault: &VaultFederation) -> Result<u64> {
+        let me = self.replica.server_id();
+        if vault.home != me {
+            return Ok(0);
+        }
+        Ok(self
+            .replica
+            .store()
+            .last_home_index_of(vault.owner, me, vault.epoch)
+            .await?)
+    }
+
+    fn told_record(&self, peer: ServerId, vault: Owner) -> u64 {
+        self.state()
+            .told_records
+            .get(&(peer, vault))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Makes the home records that are out of date, for every vault homed here that another
+    /// server copies. A record is made only where its content changed.
+    async fn publish_changes(&self) {
+        let me = self.replica.server_id();
+        let vaults = match self.replica.store().list_vaults().await {
+            Ok(vaults) => vaults,
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't list the federated vaults");
+                return;
+            }
+        };
+        for vault in vaults {
+            if vault.policy != Policy::Federated || vault.home != me || vault.replicas.is_empty() {
+                continue;
+            }
+            let published: Result<()> = async {
+                self.replica.publish_space_state(vault.owner).await?;
+                self.replica.publish_members(vault.owner).await?;
+                self.replica.publish_signed_writes(vault.owner).await?;
+                Ok(())
+            }
+            .await;
+            if let Err(e) = published {
+                tracing::warn!(vault = ?vault.owner, error = %e, "couldn't publish a vault's changes");
+            }
+        }
     }
 
     /// Starts a run for every paired peer that is due and returns the peers it started, without
@@ -604,6 +710,9 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             }
         };
         self.forget_removed(&peers);
+        if self.wrote.swap(false, Ordering::Relaxed) {
+            self.publish_changes().await;
+        }
         let mut started = Vec::new();
         for peer in peers.into_iter().filter(|p| p.state == PeerState::Paired) {
             // Read on its own line: in the condition the guard would live across `due`'s await,
@@ -659,6 +768,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         status.consecutive_failures = status.consecutive_failures.saturating_add(1);
         status.down_since.get_or_insert(now);
         status.last_error = Some(error.to_string());
+        status.refused = matches!(error, FedError::Remote(why) if why == crate::session::HUNG_UP);
         if let FedError::KeyMismatch { offered } = error {
             status.key_mismatch = Some(offered.clone());
         }
@@ -730,6 +840,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             status.consecutive_failures = 0;
             status.last_error = None;
             status.key_mismatch = None;
+            status.refused = false;
             was_down || status.last_success.is_none()
         };
         let mut runs = self.vault_runs(peer, now).await?;
@@ -873,7 +984,8 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
     ///    policies) and a nudge when the peer hasn't been told what this server holds, then pull,
     ///    duplicate tags and event logs.
     /// 3. **Comparison**: the hash trees.
-    /// 4. **Files**, last, with a third of the visit to themselves: attachments and Sends.
+    /// 4. **Copies to remove**: the vaults no longer copied to the peer, taken back first.
+    /// 5. **Files**, last, with a third of the visit to themselves: attachments and Sends.
     ///
     /// The vaults go in a different order at each visit, so the first one can't use up the visit
     /// every time. Returns whether everything was reached.
@@ -892,7 +1004,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
 
         // Vaults this server erased, whose copies at the peer must go too. A failure leaves the
         // erasure queued for the next session; it never fails the run.
-        if let Err(e) = self.replica.forward_erasures(channel, peer.id).await {
+        if let Err(e) = self.replica.forward_deletions(channel, peer.id).await {
             tracing::info!(peer = %peer.id, error = %e, "couldn't tell a peer about erased vaults");
         }
         if let Err(e) = self.announce_promotions(channel, peer.id).await {
@@ -943,6 +1055,22 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             session_held(run)?;
         }
 
+        // Vaults no longer copied to the peer: taken back, then removed there. After the shared
+        // vaults' items, and with one time limit for all of them, so a large file in one of them
+        // holds up no vault that is still shared.
+        let until = Instant::now() + files_budget / 2;
+        let latest = hard.checked_sub(files_budget / 4).unwrap_or(hard);
+        match self
+            .replica
+            .forward_withdrawals(channel, peer.id, until.min(latest))
+            .await
+        {
+            Ok((_, in_time)) => complete &= in_time,
+            Err(e) => {
+                tracing::info!(peer = %peer.id, error = %e, "couldn't have a peer remove a copy");
+            }
+        }
+
         // 4. Files.
         let files_until = (Instant::now() + files_budget).min(hard);
         for run in runs.iter_mut().filter(|r| r.active) {
@@ -988,7 +1116,15 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
     /// Sets the note a failure of one vault's work leaves: the peer may simply not hold the vault
     /// yet. The vault's later steps are left out of this visit.
     fn vault_failed(&self, peer: &Peer, run: &mut VaultRun, error: &FedError) {
-        if is_unknown_vault(error) {
+        if run.vault.home == peer.id && is_not_shared(error) {
+            // Its home, in a session with it, doesn't share it with this server: said on the
+            // console. That answer alone deletes and changes nothing.
+            self.replica
+                .notes()
+                .unshared
+                .insert((peer.id, run.vault.owner));
+            run.status.note = Some("its home no longer copies this vault here".to_owned());
+        } else if is_unknown_vault(error) {
             run.status.note = Some("the peer doesn't hold this vault yet".to_owned());
         } else {
             tracing::info!(peer = %peer.id, vault = ?run.vault.owner, error = %error, "a vault didn't sync");
@@ -1047,10 +1183,13 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             Ok(n) => {
                 tracing::debug!(peer = %peer.id, keys = n, "learned the keys of other servers of a vault")
             }
+            // The home doesn't share the vault: the records asked for next say so.
+            Err(e) if is_not_shared(&e) => {}
             Err(e) => tracing::info!(error = %e, "origin keys didn't sync"),
         }
 
         let sync = replica.pull_home_records(channel, peer.id, owner).await?;
+        replica.notes().unshared.remove(&(peer.id, owner));
         run.status.home_applied = sync.applied;
         run.status.home_quarantined = sync.quarantined;
         if sync.behind {
@@ -1078,10 +1217,14 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         let result: Result<()> = async {
             let latest = self.replica.store().latest(owner).await?;
             let told = self.state().told.get(&(peer.id, owner)).cloned();
+            let records = self.newest_record(&run.vault).await?;
             let push = after && run.push;
-            if push || told.as_ref() != Some(&latest) {
+            if push || told.as_ref() != Some(&latest) || records != self.told_record(peer.id, owner)
+            {
                 self.replica.nudge(channel, owner).await?;
-                self.state().told.insert((peer.id, owner), latest);
+                let mut state = self.state();
+                state.told.insert((peer.id, owner), latest);
+                state.told_records.insert((peer.id, owner), records);
             }
             Ok(())
         }
@@ -1525,6 +1668,29 @@ mod tests {
         runner.tick(101).await;
         runner.deliver_key_records(&peer, 102).await;
         assert_eq!(count(), 4);
+    }
+
+    /// An admin who allows a peer's address doesn't wait for the pause its failures made.
+    #[tokio::test]
+    async fn a_peer_an_admin_cleared_is_tried_at_the_next_tick() {
+        let (runner, peer, _) = delivering(TURNED_DOWN).await;
+        let runner = Arc::new(runner);
+        for now in 100..108 {
+            runner.run_peer(peer.id, now).await.expect_err("no answer");
+            runner.probe_peer(peer.id, now).await;
+        }
+        assert!(!runner.due(&peer, 109).await);
+        assert!(runner.probe_tick(109).await.is_empty());
+        // A change that waits for the peer doesn't cut the pause short.
+        runner.mark_dirty(peer.id);
+        assert!(!runner.due(&peer, 109).await);
+        runner.try_soon(peer.id);
+        assert!(runner.due(&peer, 109).await);
+        assert_eq!(runner.probe_tick(109).await, vec![(peer.id, false)]);
+        // It failed again, and is given the longer pause it had.
+        runner.run_peer(peer.id, 109).await.expect_err("no answer");
+        assert!(!runner.due(&peer, 110).await);
+        assert!(runner.probe_tick(110).await.is_empty());
     }
 
     #[tokio::test]

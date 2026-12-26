@@ -17,7 +17,7 @@ use kemlock_domain::{ItemId, Owner, ServerId, UserId};
 use kemlock_federation::memory::MemoryStore;
 use kemlock_federation::message::{Request as FedRequest, Response as FedResponse};
 use kemlock_federation::ports::Peer;
-use kemlock_federation::testing::{draft, identity};
+use kemlock_federation::testing::{draft, identity, identity_advertising};
 use kemlock_federation::{
     Channel, Connector, DescriptorSource, FedError, Federation, LocalIdentity, Pairings,
     PeerRunner, Replica, ServerProfile, SignedDescriptor, Suite, unix_now,
@@ -543,7 +543,8 @@ async fn comparing_hash_trees_now_says_how_each_peer_went() {
 #[tokio::test]
 async fn a_peers_security_shows_its_keys_suites_and_descriptor_file() {
     let e = env(1);
-    let other = identity(2, unix_now(), &Suite::IMPLEMENTED);
+    let extras = ["x-kemlock-sends1", "sig1", "sig2"];
+    let other = identity_advertising(2, unix_now(), &Suite::IMPLEMENTED, &extras);
     let peer = pair(&e, &other).await;
 
     let (status, security) = read(&e.app, &format!("{BASE}/peers/{}/security", peer.0)).await;
@@ -572,6 +573,13 @@ async fn a_peers_security_shows_its_keys_suites_and_descriptor_file() {
     let suites = security["suites"].as_array().expect("suites");
     let in_use: Vec<&Value> = suites.iter().filter(|s| s["inUse"] == true).collect();
     assert_eq!(in_use.len(), 1, "{suites:?}");
+    // What a descriptor lists beside its suites is not shown as one.
+    assert!(
+        suites
+            .iter()
+            .all(|s| s["name"].as_str().is_some_and(|n| n.starts_with("kfed"))),
+        "{suites:?}"
+    );
     assert_eq!(
         in_use[0]["theirs"], 1,
         "the peer's first choice we also run"

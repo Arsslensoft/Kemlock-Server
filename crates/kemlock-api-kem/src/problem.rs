@@ -177,6 +177,14 @@ impl From<AppError> for Problem {
             AppError::Forbidden => {
                 Problem::new(StatusCode::FORBIDDEN, "forbidden", "This isn't allowed")
             }
+            AppError::AwaitsAdmin => Problem::new(
+                StatusCode::FORBIDDEN,
+                "account-not-allowed",
+                "An admin of this server has not allowed this account yet",
+            )
+            .detail(
+                "The account was kept here after another server stopped sharing it. An admin allows it under Users.",
+            ),
             AppError::WebVaultDisabled => Problem::new(
                 StatusCode::FORBIDDEN,
                 "web-vault-disabled",

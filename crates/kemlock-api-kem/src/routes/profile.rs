@@ -145,6 +145,11 @@ pub(crate) struct ProfileDto {
     /// The account has none and may be given its first: this server took it over from another one
     /// (`POST /account/password/first/start`).
     can_set_first_password: bool,
+    /// This server kept the account after another one stopped sharing it, and no admin has
+    /// allowed it yet: it gets no password, passkey or single sign-on until one does. Left out
+    /// otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    awaits_admin: bool,
     /// The address a link was mailed to, while it can still be opened.
     pending_email: Option<String>,
     /// The account has a second step on: changing the master password or the address asks a fresh
@@ -164,14 +169,21 @@ pub(crate) struct ProfileDto {
 }
 
 impl ProfileDto {
-    fn of(view: &ProfileView, first_password: bool, two_step: bool, mail: bool) -> Self {
+    fn of(
+        view: &ProfileView,
+        first_password: bool,
+        awaits_admin: bool,
+        two_step: bool,
+        mail: bool,
+    ) -> Self {
         Self {
             user_id: view.user.0,
             email: view.email.as_str().to_owned(),
             name: view.name.clone(),
             sso: view.sso,
             has_password: view.has_password,
-            can_set_first_password: first_password,
+            can_set_first_password: first_password && !awaits_admin,
+            awaits_admin,
             pending_email: view.pending_email.as_ref().map(|e| e.as_str().to_owned()),
             two_step,
             mail,
@@ -557,9 +569,15 @@ where
     let view = profile(&api, &repos).show(authed.actor.user).await?;
     let two_step = second_step_on(&api, authed.actor.user).await?;
     let first_password = !view.has_password && adopted(&adoption, authed.actor.user).await?;
+    let waits = api
+        .store
+        .awaits_admin(authed.actor.user)
+        .await
+        .map_err(AppError::from)?;
     Ok(Json(ProfileDto::of(
         &view,
         first_password,
+        waits,
         two_step,
         api.hub.notices().mails(),
     )))
@@ -615,9 +633,15 @@ where
     };
     let two_step = second_step_on(&api, authed.actor.user).await?;
     let first_password = !view.has_password && adopted(&adoption, authed.actor.user).await?;
+    let waits = api
+        .store
+        .awaits_admin(authed.actor.user)
+        .await
+        .map_err(AppError::from)?;
     Ok(Json(ProfileDto::of(
         &view,
         first_password,
+        waits,
         two_step,
         api.hub.notices().mails(),
     )))
@@ -670,6 +694,15 @@ async fn adopted(view: &MaybeView, user: UserId) -> Result<bool, Problem> {
         Some(view) => Ok(view.became_home(user).await.map_err(AppError::from)?),
         None => Ok(false),
     }
+}
+
+/// Refuses an account this server kept that no admin has allowed yet: whoever holds a device of
+/// it may have been another server's, so it gets no way in of its own here.
+pub(crate) async fn require_allowed<S: UserRepo>(store: &S, user: UserId) -> Result<(), Problem> {
+    if store.awaits_admin(user).await.map_err(AppError::from)? {
+        return Err(AppError::AwaitsAdmin.into());
+    }
+    Ok(())
 }
 
 /// Refuses unless this server became the home of the account: the one case where an account with
@@ -757,6 +790,7 @@ where
 {
     let user = authed.actor.user;
     guard(&api.limits.proof, &ip_key(authed.ip), api.now())?;
+    require_allowed(&api.store, user).await?;
     require_adopted(&view, user).await?;
     let request: FirstPasswordStartRequest = body.json()?;
     let started = credentials(&api, &repos)
@@ -788,6 +822,7 @@ where
 {
     let user = authed.actor.user;
     guard(&api.limits.proof, &ip_key(authed.ip), api.now())?;
+    require_allowed(&api.store, user).await?;
     require_adopted(&view, user).await?;
     let request: FirstPasswordRequest = body.json()?;
     // There is no password to ask for, so only a key in the person's hand will do, or the

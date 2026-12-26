@@ -11,6 +11,7 @@
 //! outside a space gets 404 for it, as for a space that doesn't exist. Writes while a space waits
 //! for its keys to be replaced are 423.
 
+use super::view::MaybeView;
 use crate::dto::{BatchResponse, ItemDto, decode};
 use crate::extract::{Authed, BatchBody, Body, DPOP_NONCE};
 use crate::problem::{Problem, rate_limited};
@@ -25,6 +26,7 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
+use kemlock_app::notices::SignInHint;
 use kemlock_app::notices::{InvitationNotice, Notice};
 use kemlock_app::ports::{TokenSigner, UserRepo};
 use kemlock_app::spaces::{
@@ -1266,6 +1268,7 @@ where
 
 async fn invite_member<S, P, K, R>(
     State(env): State<Env<S, P, K, R>>,
+    view: MaybeView,
     caller: Caller,
     Path(id): Path<String>,
     body: Body,
@@ -1298,7 +1301,7 @@ where
         env.api.now(),
     )?;
     let member = env.invite().execute(&actor, space, input).await?;
-    mail_new_invitations(&env, actor.user, &[member.user], space).await;
+    mail_new_invitations(&env, &view, actor.user, &[member.user], space).await;
     Ok((StatusCode::CREATED, Json(MemberDto::of(&member))))
 }
 
@@ -1308,6 +1311,7 @@ where
 /// the invitation doesn't wait for SMTP; an account that can't be read is skipped.
 pub(crate) async fn mail_invitations<S, P, K, R>(
     env: &Env<S, P, K, R>,
+    view: &MaybeView,
     inviter: UserId,
     invitees: &[UserId],
     space: SpaceId,
@@ -1325,17 +1329,32 @@ pub(crate) async fn mail_invitations<S, P, K, R>(
         }
     };
     for invitee in invitees {
-        let to = match UserRepo::by_id(&env.api.store, *invitee).await {
-            Ok(Some(user)) => user.email,
+        let user = match UserRepo::by_id(&env.api.store, *invitee).await {
+            Ok(Some(user)) => user,
             Ok(None) => continue,
             Err(error) => {
                 tracing::warn!(%error, "couldn't read an invitee's email");
                 continue;
             }
         };
+        let sign_in = match &view.0 {
+            Some(view) => match view.sign_in_hint(*invitee).await {
+                // A password kept here works here, wherever the account's home is.
+                Ok(SignInHint::HomeElsewhere(_)) if user.opaque_record.is_some() => {
+                    SignInHint::ThisServer
+                }
+                Ok(hint) => hint,
+                Err(error) => {
+                    tracing::warn!(%error, "couldn't read where an invitee's account is");
+                    SignInHint::ThisServer
+                }
+            },
+            None => SignInHint::Usual,
+        };
         let notices = env.api.hub.notices();
         let notice = InvitationNotice {
-            to,
+            to: user.email,
+            sign_in,
             space: None,
             inviter: inviter.clone(),
             space_id: Some(space),
@@ -1353,6 +1372,7 @@ pub(crate) async fn mail_invitations<S, P, K, R>(
 /// invitee sees it when they sign in, and a resend follows once it has).
 pub(crate) async fn mail_new_invitations<S, P, K, R>(
     env: &Env<S, P, K, R>,
+    view: &MaybeView,
     inviter: UserId,
     invitees: &[UserId],
     space: SpaceId,
@@ -1371,7 +1391,7 @@ pub(crate) async fn mail_new_invitations<S, P, K, R>(
             matches!(env.api.invited_mails.insert(turn.as_bytes(), now), Ok(true))
         })
         .collect();
-    mail_invitations(env, inviter, &fresh, space).await;
+    mail_invitations(env, view, inviter, &fresh, space).await;
 }
 
 /// `POST /kem/v1/spaces/{id}/members/{user}/resend`: mails an invitee their invitation again.
@@ -1379,6 +1399,7 @@ pub(crate) async fn mail_new_invitations<S, P, K, R>(
 /// minutes per member (429 with `Retry-After` otherwise). Refused requests don't use the turn.
 async fn resend_invitation<S, P, K, R>(
     State(env): State<Env<S, P, K, R>>,
+    view: MaybeView,
     caller: Caller,
     Path((id, user)): Path<(String, String)>,
 ) -> Result<StatusCode, Problem>
@@ -1405,7 +1426,7 @@ where
     ) {
         return Err(rate_limited(RESEND_WINDOW_SECS.unsigned_abs()));
     }
-    mail_invitations(&env, actor.user, &[target], space).await;
+    mail_invitations(&env, &view, actor.user, &[target], space).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

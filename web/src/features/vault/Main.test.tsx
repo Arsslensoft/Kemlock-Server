@@ -90,8 +90,8 @@ describe('All items', () => {
   it('has the End-to-end encrypted lock, with the lists\' tooltip', async () => {
     await renderInRouter(<ItemListView {...props()} />);
     const lock = screen.getByRole('button', { name: 'End-to-end encrypted' });
-    expect(lock).toHaveAccessibleDescription(/Every item is encrypted on your devices first, with ML-KEM-1024 and X25519, then AES-256-GCM/);
-    expect(screen.getByRole('tooltip')).toHaveTextContent("The server keeps ciphertext only and can't open any of it.");
+    expect(lock).toHaveAccessibleDescription(/Every item is encrypted on your devices first/);
+    expect(screen.getByRole('tooltip')).toHaveTextContent("The server only holds encrypted data it can't read.");
   });
 
   it('asks for a type when a chip is pressed', async () => {

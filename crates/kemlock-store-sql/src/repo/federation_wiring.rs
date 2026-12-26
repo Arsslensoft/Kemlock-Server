@@ -4,7 +4,7 @@
 //! replica's deletion of its copy, and the lease a replication job runs under.
 
 use super::federation::{lock_meta, replace_peer_in, write_vault};
-use super::privacy::erase_replica_vault;
+use super::privacy::{erase_replica_vault, withdraw_replica_vault};
 use super::users::{insert_account, update_in};
 use crate::convert::{corrupt, from_i64};
 use crate::error::{StoreResult, is_unique_violation, map_db};
@@ -22,6 +22,7 @@ use crate::tables::items::{self, owner_from, owner_parts};
 use crate::tables::passkeys;
 use crate::tables::settings;
 use crate::tables::sso::identities;
+use crate::tables::users;
 use kemlock_app::manifests::{ManifestRepo, space_manifest_writer};
 use kemlock_app::ports::{DeviceRepo, Event, StoreError, UserRepo};
 use kemlock_app::spaces::SpaceRepo;
@@ -29,12 +30,13 @@ use kemlock_app::sso::{SignInMethods, SsoSettingsRepo};
 use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::spaces::MemberState;
 use kemlock_domain::{
-    Attachment, AttachmentId, BlobId, Device, DeviceId, Email, ItemId, Owner, Role, ServerId, User,
-    UserId,
+    Attachment, AttachmentId, BlobId, Device, DeviceId, Email, Item, ItemId, Owner, Role, ServerId,
+    User, UserId, VersionVector,
 };
 use kemlock_federation::extra::{
     AccountStanding, Acknowledgement, BlobSync, ErasureOutbox, FedAdminRepo, Leases, MemberApply,
-    MemberStore, PendingErasure, PromotionMode, StoredOffer, VaultErased, VaultErasure,
+    MemberStore, OfferWrite, PendingErasure, PromotionMode, StoredOffer, VaultErased, VaultErasure,
+    Withdrawal,
 };
 use kemlock_federation::home::{Policy, VaultFederation};
 use kemlock_federation::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
@@ -43,7 +45,7 @@ use kemlock_federation::ports::{Peer, ReplicaStore, VaultRepo};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     TransactionTrait,
 };
 use std::collections::{HashMap, HashSet};
@@ -465,7 +467,7 @@ impl FedAdminRepo for SqlStore {
         read: &StoredOffer,
         accepted: &StoredOffer,
         vault: &VaultFederation,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<OfferWrite, StoreError> {
         let txn = self.writer().begin().await.store()?;
         lock_meta(&txn).await?;
         // The row is held until the commit, so another offer can't slip in behind the check.
@@ -477,7 +479,7 @@ impl FedAdminRepo for SqlStore {
             .map(vault_offers::Model::into_domain)
             .transpose()?;
         if held.as_ref() != Some(read) {
-            return Ok(false);
+            return Ok(OfferWrite::Changed);
         }
         let now = vault_federation::Entity::find_by_id(owner_parts(read.vault))
             .lock_exclusive()
@@ -486,8 +488,24 @@ impl FedAdminRepo for SqlStore {
             .store()?
             .map(vault_federation::Model::into_domain)
             .transpose()?;
-        if now.is_some_and(|now| now.supersedes(vault)) {
-            return Ok(false);
+        if now.as_ref().is_some_and(|now| now.supersedes(vault)) {
+            return Ok(OfferWrite::Changed);
+        }
+        // Read under the lock: the account may have been kept since the offer was read. Accepting
+        // would hand an account this server speaks for to whoever offered it.
+        if let Owner::User(user) = vault.owner
+            && let Some(copy) = replicated_accounts::Entity::find_by_id(user.0)
+                .one(&txn)
+                .await
+                .store()?
+        {
+            let speaks = match &now {
+                Some(now) if now.policy == Policy::Federated => now.home,
+                _ => ServerId(copy.home),
+            };
+            if speaks == ReplicaStore::server_id(self) {
+                return Ok(OfferWrite::SpokenForHere);
+            }
         }
         write_vault(&txn, vault).await?;
         write_offer(&txn, accepted).await?;
@@ -501,7 +519,7 @@ impl FedAdminRepo for SqlStore {
                 .store()?;
         }
         txn.commit().await.store()?;
-        Ok(true)
+        Ok(OfferWrite::Written)
     }
 
     async fn offer(&self, vault: Owner) -> Result<Option<StoredOffer>, StoreError> {
@@ -512,6 +530,14 @@ impl FedAdminRepo for SqlStore {
             .store()?
             .map(vault_offers::Model::into_domain)
             .transpose()
+    }
+
+    async fn delete_offer(&self, vault: Owner) -> Result<(), StoreError> {
+        vault_offers::Entity::delete_by_id(owner_parts(vault))
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(())
     }
 
     async fn list_offers(&self) -> Result<Vec<StoredOffer>, StoreError> {
@@ -536,6 +562,32 @@ impl FedAdminRepo for SqlStore {
             }
             Owner::Space(space) => Ok(SpaceRepo::load(self, space).await?.is_some()),
         }
+    }
+
+    async fn siblings_of_owners(&self, owners: &[Owner]) -> Result<Vec<Item>, StoreError> {
+        if owners.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut any = Condition::any();
+        for owner in owners {
+            let (owner_type, owner_id) = owner_parts(*owner);
+            any = any.add(
+                Condition::all()
+                    .add(item_siblings::Column::OwnerType.eq(owner_type))
+                    .add(item_siblings::Column::OwnerId.eq(owner_id)),
+            );
+        }
+        item_siblings::Entity::find()
+            .filter(any)
+            .order_by_asc(item_siblings::Column::ItemId)
+            .order_by_asc(item_siblings::Column::Origin)
+            .order_by_asc(item_siblings::Column::Seq)
+            .all(self.reader())
+            .await
+            .store()?
+            .into_iter()
+            .map(item_siblings::Model::into_item)
+            .collect()
     }
 
     async fn items_with_siblings(&self, owner: Owner) -> Result<Vec<ItemId>, StoreError> {
@@ -932,18 +984,26 @@ impl MemberStore for SqlStore {
         devices: &[SignedOutDevice],
     ) -> Result<u64, StoreError> {
         let me = ReplicaStore::server_id(self);
-        // Only a copy, and not one this server speaks for.
-        let Some(copy) = self.copy_row(user).await?.filter(|copy| copy.home != me.0) else {
+        // Only a copy.
+        let Some(copy) = self.copy_row(user).await? else {
             return Ok(0);
         };
-        // A space's home has no say over an account whose personal vault is federated here. Over
-        // any other, only when it speaks for the copy itself, or the space has the word of the
-        // server that does.
-        let personal = VaultRepo::get_vault(self, Owner::User(user)).await?;
-        if personal.is_some_and(|v| v.policy == Policy::Federated)
-            || (copy.home != signer.0 && !vouched.contains(&ServerId(copy.home)))
-        {
-            return Ok(0);
+        // Kept and still waiting for an admin: the server it was kept from may go on signing its
+        // devices out, and nothing else. A device signed out there must not go on signing in here.
+        if !(copy.home == me.0 && copy.origin == Some(signer.0)) {
+            // Not one this server speaks for.
+            if copy.home == me.0 {
+                return Ok(0);
+            }
+            // A space's home has no say over an account whose personal vault is federated here.
+            // Over any other, only when it speaks for the copy itself, or the space has the word
+            // of the server that does.
+            let personal = VaultRepo::get_vault(self, Owner::User(user)).await?;
+            if personal.is_some_and(|v| v.policy == Policy::Federated)
+                || (copy.home != signer.0 && !vouched.contains(&ServerId(copy.home)))
+            {
+                return Ok(0);
+            }
         }
         let mut gone = 0;
         for signed_out in devices {
@@ -959,6 +1019,38 @@ impl MemberStore for SqlStore {
                 })
             {
                 DeviceRepo::remove_signed_out(self, signed_out.id).await?;
+                gone += 1;
+            }
+        }
+        Ok(gone)
+    }
+
+    async fn sign_out_unlisted_devices(
+        &self,
+        origin: ServerId,
+        user: UserId,
+        listed: &[MemberDevice],
+    ) -> Result<u64, StoreError> {
+        // Asked of the marker now: allowed or given back since, the account loses nothing here.
+        if self.kept_from(user).await? != Some(origin) {
+            return Ok(0);
+        }
+        let held = devices::Entity::find()
+            .filter(devices::Column::UserId.eq(user.0))
+            // A device that registered here is this server's to judge: `origin` never listed it.
+            .filter(devices::Column::RegisteredJkt.is_null())
+            .all(self.writer())
+            .await
+            .store()?;
+        let mut gone = 0;
+        for device in held {
+            let still = listed.iter().any(|said| {
+                said.id.0 == device.id
+                    && said.created_at == device.created_at.unix_timestamp()
+                    && (device.dpop_jkt.is_none() || said.dpop_jkt == device.dpop_jkt)
+            });
+            if !still {
+                DeviceRepo::remove_signed_out(self, DeviceId(device.id)).await?;
                 gone += 1;
             }
         }
@@ -990,6 +1082,20 @@ impl MemberStore for SqlStore {
         account: &MemberAccount,
     ) -> Result<MemberApply, StoreError> {
         self.apply_account(vault, home, Some(origin), account).await
+    }
+
+    async fn account_home(&self, user: UserId) -> Result<Option<ServerId>, StoreError> {
+        self.copy_home(user).await
+    }
+
+    async fn kept_from(&self, user: UserId) -> Result<Option<ServerId>, StoreError> {
+        let me = ReplicaStore::server_id(self);
+        Ok(self
+            .copy_row(user)
+            .await?
+            .filter(|copy| copy.home == me.0)
+            .and_then(|copy| copy.origin)
+            .map(ServerId))
     }
 
     async fn is_replica_account(&self, user: UserId) -> Result<bool, StoreError> {
@@ -1076,6 +1182,29 @@ impl SqlStore {
         origin: Option<ServerId>,
         account: &MemberAccount,
     ) -> Result<MemberApply, StoreError> {
+        // Decided again whenever the account or its marker changed while it was being decided.
+        for _ in 0..3 {
+            if let Some(applied) = self
+                .apply_account_as_read(vault, home, origin, account)
+                .await?
+            {
+                return Ok(applied);
+            }
+        }
+        Err(StoreError::Backend(
+            "a copied account kept changing while its record was applied".to_owned(),
+        ))
+    }
+
+    /// One try of [`apply_account`](Self::apply_account): `None`, with nothing written, when the
+    /// account or its marker is no longer what the decision was made from once the lock is held.
+    async fn apply_account_as_read(
+        &self,
+        vault: Owner,
+        home: ServerId,
+        origin: Option<ServerId>,
+        account: &MemberAccount,
+    ) -> Result<Option<MemberApply>, StoreError> {
         let refused = if origin.is_some() {
             MemberApply::Unchanged
         } else {
@@ -1084,7 +1213,7 @@ impl SqlStore {
         // An account erased here is not made again, whoever sends it.
         if let Some(mark) = account_erased(self.writer(), account.id).await? {
             report_dropped(self.writer(), &mark).await?;
-            return Ok(MemberApply::Unchanged);
+            return Ok(Some(MemberApply::Unchanged));
         }
         let existing = UserRepo::by_id(self, account.id).await?;
         let copy = replicated_accounts::Entity::find_by_id(account.id.0)
@@ -1101,17 +1230,17 @@ impl SqlStore {
                 Owner::User(owner)
                     if owner == account.id && self.handed_over(owner, home).await? =>
                 {
-                    self.follow_home(current.clone(), account).await
+                    self.follow_home(current.clone(), account).await.map(Some)
                 }
-                _ => Ok(refused),
+                _ => Ok(Some(refused)),
             };
         }
         if copy
             .as_ref()
             .is_some_and(|c| c.home == ReplicaStore::server_id(self).0)
         {
-            // This server became the account's home: it is the one that speaks for it.
-            return Ok(refused);
+            // This server became the account's home, or kept it: it is the one that speaks for it.
+            return Ok(Some(refused));
         }
         match vault {
             // The home of the account's own personal vault is its authority, and replaces a copy
@@ -1125,11 +1254,11 @@ impl SqlStore {
                 // copy back: one published in a server's place takes that server's own record.
                 let personal = VaultRepo::get_vault(self, Owner::User(account.id)).await?;
                 if personal.is_some_and(|v| v.policy == Policy::Federated)
-                    || copy.is_some_and(|c| {
+                    || copy.as_ref().is_some_and(|c| {
                         c.home != home.0 && (origin.is_some() || c.origin != Some(home.0))
                     })
                 {
-                    return Ok(refused);
+                    return Ok(Some(refused));
                 }
             }
         }
@@ -1137,7 +1266,7 @@ impl SqlStore {
         if let Some(other) = UserRepo::by_email(self, &user.email).await?
             && other.id != user.id
         {
-            return Ok(MemberApply::Refused);
+            return Ok(Some(MemberApply::Refused));
         }
         // Every time is read before anything is written: a record that can't be stored whole is
         // refused whole.
@@ -1154,7 +1283,24 @@ impl SqlStore {
         lock_meta(&txn).await?;
         if account_erased(&txn, account.id).await?.is_some() {
             txn.rollback().await.store()?;
-            return Ok(MemberApply::Unchanged);
+            return Ok(Some(MemberApply::Unchanged));
+        }
+        // Read before the lock: a first password, or an account kept when its server was
+        // unpaired, may have come in between, and this record must not be written over it.
+        let held_user = users::Entity::find_by_id(account.id.0)
+            .one(&txn)
+            .await
+            .store()?
+            .map(users::Model::into_domain)
+            .transpose()?;
+        let held_copy = replicated_accounts::Entity::find_by_id(account.id.0)
+            .one(&txn)
+            .await
+            .store()?;
+        if held_user != existing || held_copy != copy {
+            // Nothing was written: end it, and decide again from what is there now.
+            txn.commit().await.store()?;
+            return Ok(None);
         }
         match &existing {
             None => {
@@ -1231,11 +1377,11 @@ impl SqlStore {
                 changed = true;
             }
         }
-        Ok(if changed {
+        Ok(Some(if changed {
             MemberApply::Applied
         } else {
             MemberApply::Unchanged
-        })
+        }))
     }
 
     /// The account `user` as a member record carries it, whoever speaks for it.
@@ -1426,6 +1572,15 @@ impl ErasureOutbox for SqlStore {
             .collect()
     }
 
+    async fn drop_erasure(&self, peer: ServerId, vault: Owner) -> Result<(), StoreError> {
+        let (owner_type, owner_id) = owner_parts(vault);
+        federation_erasures::Entity::delete_by_id((peer.0, owner_type, owner_id))
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(())
+    }
+
     async fn complete_erasure(&self, peer: ServerId, vault: Owner) -> Result<(), StoreError> {
         let (owner_type, owner_id) = owner_parts(vault);
         let done = federation_erasures::Entity::delete_by_id((peer.0, owner_type, owner_id))
@@ -1468,6 +1623,28 @@ impl VaultErasure for SqlStore {
                 .store()?;
         }
         Ok(())
+    }
+
+    async fn withdraw_vault(
+        &self,
+        vault: Owner,
+        home: ServerId,
+        epoch: u64,
+        has: &VersionVector,
+    ) -> Result<Withdrawal, StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        match withdraw_replica_vault(&txn, self.origin(), vault, home, epoch, has).await {
+            Ok(done) => {
+                txn.commit().await.store()?;
+                Ok(done)
+            }
+            Err(err) => {
+                if let Err(rollback) = txn.rollback().await {
+                    tracing::warn!(%rollback, "rollback after a failed withdrawal failed");
+                }
+                Err(err)
+            }
+        }
     }
 
     async fn erase_vault(&self, vault: Owner) -> Result<VaultErased, StoreError> {

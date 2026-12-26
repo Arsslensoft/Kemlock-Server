@@ -5,7 +5,8 @@
 //! handle is used inside it: on SQLite the writer pool holds one connection, so a call through
 //! `self.writer()` while the transaction is open would wait for itself.
 
-use super::federation_forget::other_home;
+use super::federation::holds_uncovered;
+use super::federation_forget::{keep_copy, own_home, rehome_copy, shared_elsewhere};
 use super::items::lock_meta;
 use crate::convert::{corrupt, utc};
 use crate::error::{StoreResult, is_unique_violation, map_db};
@@ -23,7 +24,9 @@ use crate::tables::federation::{
 };
 use crate::tables::federation_keys::learned_keys;
 use crate::tables::federation_logs::peer_events;
-use crate::tables::federation_wiring::{erased_accounts, signed_out_devices};
+use crate::tables::federation_wiring::{
+    erased_accounts, federation_replicated_sends, signed_out_devices,
+};
 use crate::tables::federation_wiring::{
     federation_erasures, peer_blob_cursors, replicated_accounts, vault_offers, vault_rank_pins,
 };
@@ -58,7 +61,7 @@ use kemlock_app::spaces::{OWNER_REQUIRED, SpaceRepo};
 use kemlock_domain::privacy::{Retention, SignInEntry, StoredEvent, stored_ip};
 use kemlock_domain::spaces::Member;
 use kemlock_domain::{BlobId, Device, Item, Owner, ServerId, SpaceId, User, UserId, VersionVector};
-use kemlock_federation::extra::VaultErased;
+use kemlock_federation::extra::{VaultErased, Withdrawal};
 use kemlock_federation::home::Policy;
 use kemlock_federation::message::OfferState;
 use sea_orm::ActiveValue::Set;
@@ -1100,6 +1103,260 @@ pub(crate) async fn erase_replica_vault(
             .await
             .store()?;
     }
+    forget_replica_extras(txn, owner_type, owner_id).await?;
+    Ok(VaultErased {
+        items: rows.items,
+        blobs: rows.blobs,
+        accounts,
+    })
+}
+
+/// The copy of a vault the server `home` stopped copying here, deleted in the caller's
+/// transaction as an unpairing deletes it: a space whole, a personal vault with the account copy
+/// that was here for it, and the account copies of `home` that were only here as members of this
+/// space. An account that stays for another vault keeps its row. No account is remembered as
+/// erased, so the vault can be copied here again. Nothing is deleted for the personal vault of an
+/// account that lives here, while a version is held that `has` doesn't cover, or while the vault's
+/// owner has a Send that was made here. The vault's row is read again under the lock: a promotion
+/// since the caller read it stops this.
+pub(crate) async fn withdraw_replica_vault(
+    txn: &DatabaseTransaction,
+    me: ServerId,
+    vault: Owner,
+    home: ServerId,
+    epoch: u64,
+    has: &VersionVector,
+) -> Result<Withdrawal, StoreError> {
+    lock_meta(txn).await?;
+    let (owner_type, owner_id) = owner_parts(vault);
+    let unchanged = vault_federation::Entity::find_by_id((owner_type, owner_id))
+        .one(txn)
+        .await
+        .store()?
+        .is_some_and(|row| {
+            row.home == home.0 && u64::try_from(row.epoch).is_ok_and(|held| held == epoch)
+        });
+    if !unchanged {
+        return Ok(Withdrawal::Moved);
+    }
+    let mut rows = ErasedRows::default();
+    let mut accounts = 0;
+    let account = match vault {
+        Owner::User(_) => users::Entity::find_by_id(owner_id).one(txn).await.store()?,
+        Owner::Space(_) => None,
+    };
+    let copy = replicated_accounts::Entity::find_by_id(owner_id)
+        .one(txn)
+        .await
+        .store()?
+        .is_some_and(|copy| copy.home != me.0);
+    if account.is_some() && !copy {
+        return Ok(Withdrawal::OwnAccount);
+    }
+    if holds_uncovered(txn, vault, has).await? {
+        return Ok(Withdrawal::Untaken);
+    }
+    if matches!(vault, Owner::User(_)) && holds_own_send(txn, owner_id).await? {
+        return Ok(Withdrawal::Sends);
+    }
+    match vault {
+        Owner::User(_) => {
+            let member = members::Entity::find()
+                .filter(members::Column::UserId.eq(owner_id))
+                .one(txn)
+                .await
+                .store()?
+                .is_some();
+            match account {
+                Some(model) if !member => {
+                    rows = erase_in(txn, &model.into_domain()?, me).await?;
+                    accounts = 1;
+                    replicated_accounts::Entity::delete_by_id(owner_id)
+                        .exec(txn)
+                        .await
+                        .store()?;
+                }
+                // Also a member of a space held here: the account stays for it, without the
+                // Sends that came with this vault.
+                _ => {
+                    delete_owner_data(txn, owner_type, owner_id, me, &mut rows).await?;
+                    drop_copied_sends(txn, owner_id, None, &mut rows).await?;
+                    // Whoever still shares something of the account speaks for it now.
+                    if copy {
+                        rehome_copy(txn, UserId(owner_id), home, me).await?;
+                    }
+                }
+            }
+        }
+        Owner::Space(space) => {
+            let held: Vec<Uuid> = members::Entity::find()
+                .filter(members::Column::SpaceId.eq(space.0))
+                .all(txn)
+                .await
+                .store()?
+                .into_iter()
+                .map(|m| m.user_id)
+                .collect();
+            if spaces::Entity::find_by_id(space.0)
+                .one(txn)
+                .await
+                .store()?
+                .is_some()
+            {
+                delete_space(txn, space.0, me, &mut rows).await?;
+            } else {
+                delete_owner_data(txn, owner_type, owner_id, me, &mut rows).await?;
+            }
+            for user in held {
+                let from_home = replicated_accounts::Entity::find_by_id(user)
+                    .one(txn)
+                    .await
+                    .store()?
+                    .is_some_and(|copy| copy.home == home.0);
+                let needed = members::Entity::find()
+                    .filter(members::Column::UserId.eq(user))
+                    .one(txn)
+                    .await
+                    .store()?
+                    .is_some()
+                    || vault_federation::Entity::find_by_id((i16::from(Owner::TYPE_USER), user))
+                        .one(txn)
+                        .await
+                        .store()?
+                        .is_some();
+                if !from_home {
+                    continue;
+                }
+                // What the person saved here in a vault of their own goes nowhere else, so an
+                // account that holds any of it stays when the space goes.
+                if needed || holds_own_data(txn, user).await? {
+                    rehome_copy(txn, UserId(user), home, me).await?;
+                    continue;
+                }
+                if let Some(model) = users::Entity::find_by_id(user).one(txn).await.store()? {
+                    let theirs = erase_in(txn, &model.into_domain()?, me).await?;
+                    rows.items += theirs.items;
+                    rows.blobs.extend(theirs.blobs);
+                    accounts += 1;
+                }
+                replicated_accounts::Entity::delete_by_id(user)
+                    .exec(txn)
+                    .await
+                    .store()?;
+            }
+        }
+    }
+    drop_withdrawals(txn, owner_type, owner_id).await?;
+    forget_replica_extras(txn, owner_type, owner_id).await?;
+    Ok(Withdrawal::Erased(VaultErased {
+        items: rows.items,
+        blobs: rows.blobs,
+        accounts,
+    }))
+}
+
+/// Whether the personal vault of `user` holds anything here: an item or one of its other
+/// versions, an attachment or a Send. Ask only of a vault no other server copies here.
+async fn holds_own_data(txn: &DatabaseTransaction, user: Uuid) -> Result<bool, StoreError> {
+    let owner = Owner::User(UserId(user));
+    let owner_type = i16::from(Owner::TYPE_USER);
+    Ok(holds_uncovered(txn, owner, &VersionVector::new()).await?
+        || attachments::Entity::find()
+            .filter(attachments::Column::OwnerType.eq(owner_type))
+            .filter(attachments::Column::OwnerId.eq(user))
+            .one(txn)
+            .await
+            .store()?
+            .is_some()
+        || sends::Entity::find()
+            .filter(sends::Column::OwnerId.eq(user))
+            .one(txn)
+            .await
+            .store()?
+            .is_some())
+}
+
+/// Drops what is queued for other servers about a vault that leaves this one though nobody
+/// deleted it here: those entries were withdrawals, and with its settings gone each would be
+/// sent as an erasure. Only for such a vault: the erasures of one deleted here must stay.
+pub(super) async fn drop_withdrawals(
+    txn: &DatabaseTransaction,
+    owner_type: i16,
+    owner_id: Uuid,
+) -> Result<(), StoreError> {
+    federation_erasures::Entity::delete_many()
+        .filter(federation_erasures::Column::OwnerType.eq(owner_type))
+        .filter(federation_erasures::Column::OwnerId.eq(owner_id))
+        .exec(txn)
+        .await
+        .store()?;
+    Ok(())
+}
+
+/// Deletes the Sends of `user` that were copied here, from `from` or from any server, so their
+/// links stop opening. A Send made here stays.
+pub(super) async fn drop_copied_sends(
+    txn: &DatabaseTransaction,
+    user: Uuid,
+    from: Option<ServerId>,
+    out: &mut ErasedRows,
+) -> Result<(), StoreError> {
+    let held = sends::Entity::find()
+        .filter(sends::Column::OwnerId.eq(user))
+        .all(txn)
+        .await
+        .store()?;
+    let mut blobs = Vec::new();
+    for send in held {
+        let copied = federation_replicated_sends::Entity::find_by_id(send.id)
+            .one(txn)
+            .await
+            .store()?
+            .is_some_and(|mark| from.is_none_or(|from| mark.from_server == from.0));
+        if !copied {
+            continue;
+        }
+        federation_replicated_sends::Entity::delete_by_id(send.id)
+            .exec(txn)
+            .await
+            .store()?;
+        sends::Entity::delete_by_id(send.id)
+            .exec(txn)
+            .await
+            .store()?;
+        blobs.extend(send.file_blob_id.map(BlobId::from_uuid));
+    }
+    queue_blobs(txn, &blobs).await?;
+    out.blobs.extend(blobs);
+    Ok(())
+}
+
+/// Whether `user` has a Send that was made on this server: one that no other server copied here.
+async fn holds_own_send(txn: &DatabaseTransaction, user: Uuid) -> Result<bool, StoreError> {
+    let sends = sends::Entity::find()
+        .filter(sends::Column::OwnerId.eq(user))
+        .all(txn)
+        .await
+        .store()?;
+    for send in sends {
+        if federation_replicated_sends::Entity::find_by_id(send.id)
+            .one(txn)
+            .await
+            .store()?
+            .is_none()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// What federation keeps beside a replica's copy of a vault, and the event that says it went.
+async fn forget_replica_extras(
+    txn: &DatabaseTransaction,
+    owner_type: i16,
+    owner_id: Uuid,
+) -> Result<(), StoreError> {
     // What federation keeps beside the vault's items: the event log copies the peers sent.
     peer_events::Entity::delete_many()
         .filter(peer_events::Column::OwnerType.eq(owner_type))
@@ -1134,11 +1391,7 @@ pub(crate) async fn erase_replica_vault(
     .exec(txn)
     .await
     .store()?;
-    Ok(VaultErased {
-        items: rows.items,
-        blobs: rows.blobs,
-        accounts,
-    })
+    Ok(())
 }
 
 /// What must still hold as an account is erased.
@@ -1207,13 +1460,18 @@ impl SqlStore {
                 .await
                 .store()?;
         }
-        if let When::StillOf(peer) = when
-            && other_home(&txn, user.id, peer, self.origin())
-                .await?
-                .is_some()
-        {
-            txn.rollback().await.store()?;
-            return Ok(None);
+        if let When::StillOf(peer) = when {
+            if own_home(&txn, user.id, peer).await?.is_some() {
+                txn.rollback().await.store()?;
+                return Ok(None);
+            }
+            if shared_elsewhere(&txn, user.id, peer).await?
+                || holds_data_the_peer_never_had(&txn, user.id.0).await?
+            {
+                keep_copy(&txn, user.id, peer, self.origin()).await?;
+                txn.commit().await.store()?;
+                return Ok(None);
+            }
         }
         if let When::Due(now) = when {
             let taken = pending_erasures::Entity::delete_many()
@@ -1237,12 +1495,16 @@ impl SqlStore {
             erase_in(&txn, user, self.origin()).await
         };
         let checked = match checked {
-            // A person or an admin erased the account, not the removal of the peer it came from.
-            Ok(rows) if !matches!(when, When::StillOf(_)) => {
-                mark_account_erased(&txn, user.id.0, self.origin().0)
+            // The removal of the peer it came from: what was to be withdrawn is not to be erased.
+            Ok(rows) if matches!(when, When::StillOf(_)) => {
+                drop_withdrawals(&txn, i16::from(Owner::TYPE_USER), user.id.0)
                     .await
-                    .map(|_| rows)
+                    .map(|()| rows)
             }
+            // A person or an admin erased the account, not the removal of the peer it came from.
+            Ok(rows) => mark_account_erased(&txn, user.id.0, self.origin().0)
+                .await
+                .map(|_| rows),
             other => other,
         };
         match checked {
@@ -1258,6 +1520,20 @@ impl SqlStore {
             }
         }
     }
+}
+
+/// Whether the account copy `user` holds things in a personal vault no other server copies
+/// here: the server its account came from never had them, so they don't go with it.
+async fn holds_data_the_peer_never_had(
+    txn: &DatabaseTransaction,
+    user: Uuid,
+) -> Result<bool, StoreError> {
+    let copied = vault_federation::Entity::find_by_id((i16::from(Owner::TYPE_USER), user))
+        .one(txn)
+        .await
+        .store()?
+        .is_some();
+    Ok(!copied && holds_own_data(txn, user).await?)
 }
 
 /// Whether no admin but `user` could sign in: none, or each disabled or due to be erased.

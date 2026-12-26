@@ -23,11 +23,12 @@ import { SpaceWritesHeldError } from '@/lib/errors';
 import { spaceWritesHeld } from '@/spaces/holds';
 import { onForget } from '@/app/forget';
 import type { SpaceReportsApi } from '@/api/spaceReports';
-import type { ItemDto } from '@/api/types';
+import type { ItemDto, VaultServersDto } from '@/api/types';
 import type { VaultItem } from '@/features/vault/vault';
 import type {
   ChainBuilt,
   ChainChange,
+  ChainHomeServer,
   ChainPoliciesChange,
   ChainReplacement,
   ChainView,
@@ -123,6 +124,84 @@ export interface SpaceDeps {
    * with them (docs/security-reports.md of kemlock-core, section 13.4). Left out, nothing is.
    */
   reports?: Pick<SpaceReportsApi, 'getReportMeta' | 'putReportMeta'>;
+  /**
+   * Where the space's vault is held, for a federated space (`GET /config?vault=`); null when it
+   * isn't federated. Left out, no space has moved.
+   */
+  servers?: (spaceId: string) => Promise<SpaceServers | null>;
+}
+
+/** A space's vault as `/config` gives it, with the id of the server that answered. */
+export type SpaceServers = VaultServersDto & { serverId: string };
+
+/** One move of a space's home its chain hasn't named yet: what one `fence` record needs. */
+export interface MissedMove {
+  /** The epoch the chain has once this move is confirmed. */
+  epoch: number;
+  promotion: string;
+  servers: ChainHomeServer[];
+}
+
+/**
+ * The space's home moved and its chain doesn't say so yet (docs/crypto.md, "`fence`"): until it
+ * does, nothing about its members, rights or keys can change.
+ */
+export type SpaceMove =
+  /** This server, at `address`, is the home and this account an Owner: the moves to sign, oldest first. */
+  | { kind: 'sign'; address?: string; moves: MissedMove[] }
+  /**
+   * An Owner has to open the space, at `address` when this server isn't its home. `you`: this
+   * account is an Owner.
+   */
+  | { kind: 'owner'; address?: string; you?: true }
+  /** This server didn't give the records a `fence` needs. */
+  | { kind: 'unproven' };
+
+/** What a space whose home moved needs, or undefined when its chain is at the home's epoch. */
+export function spaceMove(chain: Pick<ChainView, 'epoch'>, held: SpaceServers, owner: boolean): SpaceMove | undefined {
+  const missed = held.epoch - chain.epoch;
+  if (missed <= 0) return undefined;
+  const home = held.servers.find((server) => server.role === 'home');
+  if (!home || home.serverId !== held.serverId) {
+    return { kind: 'owner', ...(home?.address ? { address: home.address } : {}), ...(owner ? { you: true as const } : {}) };
+  }
+  if (!owner) return { kind: 'owner' };
+  const earlier = held.earlierPromotions ?? [];
+  if (!held.promotion || missed - 1 > earlier.length) return { kind: 'unproven' };
+  const records = [
+    ...earlier.slice(earlier.length - (missed - 1)),
+    // The last move is the one that made this server the home. It may have rotated its key since.
+    { promotion: held.promotion, serverId: home.serverId, identityKey: held.promotionKey ?? home.identityKey },
+  ];
+  const moves: MissedMove[] = [];
+  for (const [index, { promotion, serverId, identityKey }] of records.entries()) {
+    // The server holds no key for that home any more: nothing here could check the record.
+    if (!identityKey) return { kind: 'unproven' };
+    moves.push({ epoch: chain.epoch + index + 1, promotion, servers: [{ server: serverId, identityKey }] });
+  }
+  return { kind: 'sign', ...(home.address ? { address: home.address } : {}), moves };
+}
+
+/** A change to a space whose home moved, before an Owner's client signed the `fence`. */
+export class SpaceMoved extends Error {
+  readonly move: SpaceMove;
+
+  constructor(move: SpaceMove) {
+    super("the space's home moved and its chain doesn't say so yet");
+    this.name = 'SpaceMoved';
+    this.move = move;
+  }
+}
+
+/** A `fence` that the worker wouldn't sign, or the server wouldn't take. */
+export class FenceRefused extends Error {
+  readonly reason: string;
+
+  constructor(reason: string) {
+    super(`the move of the space wasn't confirmed (${reason})`);
+    this.name = 'FenceRefused';
+    this.reason = reason;
+  }
 }
 
 /** Tells the manifest keeper, when there is one, of items this browser wrote. Never throws. */
@@ -206,12 +285,14 @@ export class ChainConflict extends Error {
  * needs the space's keys open here; one that doesn't (an invitation, a role, a removal, a grant, a
  * confirmation) is made by an Admin who is still waiting for the space key, as the chain allows.
  */
-function isChained(detail: Pick<SpaceDetail, 'trust' | 'readable'>, needsKeys = true): boolean {
+function isChained(detail: Pick<SpaceDetail, 'trust' | 'readable' | 'moved'>, needsKeys = true): boolean {
   const trust = detail.trust;
   if (!trust || trust.kind === 'unchained') return false;
   if (trust.kind !== 'verified' || (needsKeys && !detail.readable)) {
     throw new SpaceNotChecked(trust.kind);
   }
+  // The home takes no record but the `fence` until that is in ("Accepting records", A4).
+  if (detail.moved) throw new SpaceMoved(detail.moved);
   return true;
 }
 
@@ -316,6 +397,38 @@ function appendChange(
   return appendBuilt(deps, detail, async () => ({
     built: await deps.crypto.buildChainRecords({ spaceId, at: unixNow(deps), change }),
   }));
+}
+
+/**
+ * Signs a `fence` for each move of the space's home its chain hasn't named, oldest first, so its
+ * members and rights can be changed again. The worker checks each record before it signs. A move
+ * another Owner or tab has confirmed meanwhile, going by the chain read before each, is passed
+ * over.
+ */
+export async function confirmMove(deps: SpaceDeps, detail: Pick<SpaceDetail, 'view' | 'moved'>): Promise<void> {
+  if (detail.moved?.kind !== 'sign') return;
+  const spaceId = detail.view.space.id;
+  for (const { epoch, promotion, servers } of detail.moved.moves) {
+    const confirmed = async () => (await verifiedChain(deps, detail)).epoch >= epoch;
+    try {
+      // `confirmed` is inside, so a retry after a conflict reads the chain again.
+      await appendBuilt(deps, detail, async () => ({
+        built: (await confirmed())
+          ? { ok: true, records: [], seals: [], names: [] }
+          : await deps.crypto.buildChainRecords({
+              spaceId,
+              at: unixNow(deps),
+              change: { action: 'fence', promotion, servers },
+            }),
+      }));
+    } catch (error) {
+      // Refused, or two conflicts in a row: it may be in all the same.
+      if (await confirmed().catch(() => false)) continue;
+      if (error instanceof ChainRefused) throw new FenceRefused(error.reason);
+      if (isApiError(error, 'space-chain-refused')) throw new FenceRefused(String(error.problem?.['reason'] ?? ''));
+      throw error;
+    }
+  }
 }
 
 // ---- the list ---------------------------------------------------------------------------
@@ -522,6 +635,8 @@ export interface SpaceDetail {
    * only, and an owner or admin re-seals it.
    */
   formerSealer?: boolean;
+  /** Set when the space's home moved and no `fence` of its chain names the move yet. */
+  moved?: SpaceMove;
 }
 
 /**
@@ -578,6 +693,9 @@ export async function loadSpaceDetail(deps: SpaceDeps, spaceId: string): Promise
     return { view: served, members, readable: false, trust, name: null, collections: [], groups: [] };
   }
   const servedMembers = await membersAsked;
+  // Unknown when it can't be read: a change then meets the home's own refusal.
+  const held =
+    trust.kind === 'verified' ? await deps.servers?.(spaceId).catch(() => null) : null;
   let view = served;
   let members = servedMembers;
   let readable = false;
@@ -647,6 +765,8 @@ export async function loadSpaceDetail(deps: SpaceDeps, spaceId: string): Promise
       }
     }
   }
+  const moved =
+    trust.kind === 'verified' && held ? spaceMove(trust.view, held, view.me.role === 'owner') : undefined;
   const { space } = view;
   const title = async (kind: 'space' | 'collection' | 'group', id: string, name: string) => {
     if (!readable) return null;
@@ -672,6 +792,7 @@ export async function loadSpaceDetail(deps: SpaceDeps, spaceId: string): Promise
     ...(unsignedPending ? { unsignedPending: true } : {}),
     ...(readOnlyNotes.some((note) => note.reason === 'former') ? { formerSealer: true } : {}),
     ...(unverified.length > 0 ? { unverified } : {}),
+    ...(moved ? { moved } : {}),
     name: await title('space', space.id, space.name),
     collections: await Promise.all(
       view.collections.map(async (c) => ({ ...c, title: await title('collection', c.id, c.name) })),
@@ -1565,7 +1686,8 @@ export async function resealItems(
   detail: SpaceDetail,
   progress: (p: ReplaceProgress) => void = () => undefined,
 ): Promise<Resealed> {
-  if (!isChained(detail)) return { rewritten: 0, stuck: 0 };
+  // Items alone are written, which a space whose home moved still takes before its `fence`.
+  if (!isChained({ ...detail, moved: undefined })) return { rewritten: 0, stuck: 0 };
   const spaceId = detail.view.space.id;
   const current = new Map<string, ServedItemDto>();
   const found = await itemsToReseal(deps, detail, progress, current);

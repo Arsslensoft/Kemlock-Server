@@ -150,16 +150,18 @@ async fn failing_probes_degrade_then_take_a_peer_offline_and_back_off() {
     );
     assert_eq!(
         t.runner.health_of(t.peer).expect("health").next_probe_at,
-        NOW + 60 + 120
+        NOW + 60 + 60,
+        "no slower until it is offline"
     );
 
-    assert!(t.runner.probe_tick(NOW + 60 + 119).await.is_empty());
-    t.runner.probe_tick(NOW + 180).await;
+    assert!(t.runner.probe_tick(NOW + 60 + 59).await.is_empty());
+    t.runner.probe_tick(NOW + 120).await;
     assert_eq!(
-        t.runner.health_status(t.peer, NOW + 180),
+        t.runner.health_status(t.peer, NOW + 120),
         HealthStatus::Offline
     );
     let down = t.runner.health_of(t.peer).expect("health");
+    assert_eq!(down.next_probe_at, NOW + 120 + 120);
     assert_eq!(down.down_since, Some(NOW));
     assert!(
         down.last_error
@@ -168,14 +170,14 @@ async fn failing_probes_degrade_then_take_a_peer_offline_and_back_off() {
     );
 
     // It answers again: online at once, and probed at the usual pace.
-    t.runner.probe_tick(NOW + 180 + 240).await;
+    t.runner.probe_tick(NOW + 120 + 120).await;
     assert_eq!(
-        t.runner.health_status(t.peer, NOW + 180 + 240),
+        t.runner.health_status(t.peer, NOW + 120 + 120),
         HealthStatus::Online
     );
     let back = t.runner.health_of(t.peer).expect("health");
     assert_eq!((back.down_since, back.last_error), (None, None));
-    assert_eq!(back.next_probe_at, NOW + 180 + 240 + 60);
+    assert_eq!(back.next_probe_at, NOW + 120 + 120 + 60);
 }
 
 #[tokio::test]

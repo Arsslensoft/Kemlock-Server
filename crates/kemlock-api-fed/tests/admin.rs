@@ -6,14 +6,15 @@ use axum::http::request::Parts;
 use axum::http::{Method, Request, StatusCode, header};
 use kemlock_api_fed::{AdminActor, AdminGate, AdminState, GateRefusal, admin_router, pair_router};
 use kemlock_app::federation_view::BoxFut;
-use kemlock_domain::{ServerId, UserId};
+use kemlock_domain::{ItemId, Owner, ServerId, UserId};
+use kemlock_federation::home::VaultFederation;
 use kemlock_federation::memory::MemoryStore;
 use kemlock_federation::message::{Request as FedRequest, Response as FedResponse};
-use kemlock_federation::ports::Peer;
-use kemlock_federation::testing::identity;
+use kemlock_federation::ports::{Peer, PeerRepo as _, VaultRepo as _};
+use kemlock_federation::testing::{draft, identity};
 use kemlock_federation::{
-    Channel, Connector, FedError, Federation, PairingLink, Pairings, PeerRunner, Replica, Suite,
-    unix_now,
+    Channel, Connector, FedError, Federation, HealthStatus, PairingLink, Pairings, PeerRunner,
+    Replica, Suite, unix_now,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -104,6 +105,7 @@ struct Env {
     app: Router,
     replica: Arc<Replica<MemoryStore>>,
     pairings: Arc<Pairings<MemoryStore>>,
+    runner: Arc<PeerRunner<MemoryStore, NoConnector>>,
 }
 
 fn env(seed: u8, link: Arc<dyn PairingLink>) -> Env {
@@ -115,7 +117,7 @@ fn env(seed: u8, link: Arc<dyn PairingLink>) -> Env {
         NoConnector,
         format!("test-{seed}"),
     ));
-    let federation = Federation::new(replica.clone(), runner, pairings.clone());
+    let federation = Federation::new(replica.clone(), runner.clone(), pairings.clone());
     let app = admin_router(AdminState {
         federation,
         gate: Arc::new(Gate),
@@ -125,6 +127,7 @@ fn env(seed: u8, link: Arc<dyn PairingLink>) -> Env {
         app,
         replica,
         pairings,
+        runner,
     }
 }
 
@@ -336,6 +339,35 @@ async fn two_servers_pair_through_their_admin_routes() {
     assert_eq!(peers[0]["switches"], json!({"send": false, "pull": false}));
     let (_, left) = admin(&a.app, Method::GET, "/admin/v1/federation/pairings", None).await;
     assert_eq!(left, json!([]));
+
+    // A keeps a copy of a vault of B's, with a change B has not had yet.
+    let vault = Owner::User(UserId::random());
+    let (a_id, b_id) = (a.replica.server_id(), b.replica.server_id());
+    a.replica
+        .store()
+        .put_vault(&VaultFederation::federated(vault, b_id, vec![a_id]))
+        .await
+        .expect("settings");
+    a.replica
+        .store()
+        .put(draft(ItemId::random(), vault, None, 1, 1_000))
+        .expect("an item");
+    let (_, before) = admin(&a.app, Method::GET, "/admin/v1/federation", None).await;
+    assert_eq!(before["vaults"][0]["waitingChanges"], 1, "{before}");
+
+    // Once the pairing has ended, nothing waits for B, and A can still name it.
+    let remove = format!("/admin/v1/federation/peers/{}", b_id.0);
+    let (status, _) = admin(&a.app, Method::DELETE, &remove, None).await;
+    assert!(status.is_success(), "{status}");
+    let (_, after) = admin(&a.app, Method::GET, "/admin/v1/federation", None).await;
+    assert_eq!(after["vaults"][0]["waitingChanges"], 0, "{after}");
+    assert_eq!(after["ended"][0]["peer"], b_id.0.to_string());
+    assert_eq!(after["ended"][0]["byPeer"], false);
+    let address = after["ended"][0]["address"].as_str();
+    assert!(
+        address.is_some_and(|at| at.contains("example.org")),
+        "{after}"
+    );
 }
 
 #[tokio::test]
@@ -954,4 +986,137 @@ async fn accepting_an_offer_for_an_account_copied_from_another_server_has_its_ow
             .as_str()
             .is_some_and(|d| d.contains("re-homing"))
     );
+}
+
+/// A connector that takes a while to fail.
+struct Slowly;
+
+impl Connector for Slowly {
+    type Chan = NoChannel;
+
+    async fn connect(&self, _peer: &Peer) -> Result<NoChannel, FedError> {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        Err(FedError::Remote("no answer".to_owned()))
+    }
+
+    async fn close(&self, _channel: NoChannel) -> Result<(), FedError> {
+        Ok(())
+    }
+}
+
+/// A request that is cut off (a time limit, a closed tab) must not leave the pairing half ended.
+#[tokio::test]
+async fn an_unpairing_goes_on_when_its_request_is_cut_off() {
+    let (me, them) = (
+        identity(1, unix_now(), &Suite::IMPLEMENTED),
+        identity(2, unix_now(), &Suite::IMPLEMENTED),
+    );
+    let replica = Arc::new(Replica::new(MemoryStore::new(me.server), Arc::new(me)));
+    replica
+        .pin_peer(&them.descriptor, unix_now())
+        .await
+        .expect("pin");
+    let pairings = Arc::new(Pairings::new(replica.clone(), Arc::new(Dead)));
+    let runner = Arc::new(PeerRunner::new(replica.clone(), Slowly, "test".to_owned()));
+    let app = admin_router(AdminState {
+        federation: Federation::new(replica.clone(), runner, pairings),
+        gate: Arc::new(Gate),
+    });
+    let uri = format!(
+        "/admin/v1/federation/peers/{}/unpair?anyway=true",
+        them.server
+    );
+    let cut = tokio::time::timeout(
+        std::time::Duration::from_millis(50),
+        admin(&app, Method::POST, &uri, None),
+    )
+    .await;
+    assert!(cut.is_err(), "the request was still running");
+
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    let held = replica.store().get_peer(them.server).await.expect("read");
+    assert!(held.is_none(), "{held:?}");
+}
+
+/// What is asked is on record before anything is sent, so a restart midway leaves a trace.
+#[tokio::test]
+async fn an_unpairing_is_audited_when_it_is_asked_for_and_when_it_is_over() {
+    let id = identity(1, unix_now(), &Suite::IMPLEMENTED);
+    let replica = Arc::new(Replica::new(MemoryStore::new(id.server), Arc::new(id)));
+    let pairings = Arc::new(Pairings::new(replica.clone(), Arc::new(Dead)));
+    let runner = Arc::new(PeerRunner::new(
+        replica.clone(),
+        NoConnector,
+        "audit".to_owned(),
+    ));
+    let gate = Arc::new(Recording {
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let app = admin_router(AdminState {
+        federation: Federation::new(replica, runner, pairings),
+        gate: gate.clone(),
+    });
+    let peer = uuid::Uuid::new_v4();
+
+    call(
+        &app,
+        Method::POST,
+        &format!("/admin/v1/federation/peers/{peer}/unpair"),
+        None,
+        &[("x-admin", "1"), ("x-step-up", "1")],
+    )
+    .await;
+
+    let seen: Vec<&str> = gate
+        .seen
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .map(|(action, _)| *action)
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            "federation.admin.peer_unpair_asked",
+            "federation.admin.peer_unpair_refused"
+        ]
+    );
+}
+
+/// B lost this pairing, and A kept failing to reach it. Once they are paired again A calls B at
+/// once, and doesn't call it offline until the pause its earlier failures made is over.
+#[tokio::test]
+async fn pairing_again_forgets_that_the_peer_did_not_answer() {
+    let b = env(2, Arc::new(Dead));
+    let a = env(1, Arc::new(Loop(b.pairings.clone())));
+    let b_id = b.replica.server_id();
+    let ack = json!({"metadata": true, "deletion": true, "crossBorder": true, "by": "admin"});
+    let pair = async || {
+        let code_path = "/admin/v1/federation/pairing/code";
+        let (_, code) = admin(&b.app, Method::POST, code_path, None).await;
+        let typed = json!({"address": "http://b.example.org", "code": code["code"]});
+        let pairing = "/admin/v1/federation/pairing";
+        let (status, answer) = admin(&a.app, Method::POST, pairing, Some(typed)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let path = format!("/admin/v1/federation/pairings/{}/confirm", b_id.0);
+        let agreed = json!({"fingerprintMatches": true, "acknowledgement": ack});
+        let (status, answer) = admin(&a.app, Method::POST, &path, Some(agreed)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    };
+    pair().await;
+    let now = unix_now();
+    for _ in 0..6 {
+        a.runner
+            .run_peer(b_id, now)
+            .await
+            .expect_err("nobody there");
+        assert_eq!(a.runner.probe_peer(b_id, now).await, Some(false));
+    }
+    assert_eq!(a.runner.health_status(b_id, now), HealthStatus::Offline);
+    assert!(a.runner.probe_tick(now + 1).await.is_empty());
+
+    pair().await;
+    assert!(a.runner.status_of(b_id).is_none());
+    assert_eq!(a.runner.health_status(b_id, now), HealthStatus::Unknown);
+    assert_eq!(a.runner.probe_tick(now + 1).await, vec![(b_id, false)]);
 }

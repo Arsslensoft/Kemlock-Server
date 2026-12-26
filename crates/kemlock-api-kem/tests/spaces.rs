@@ -16,8 +16,14 @@ use axum::http::StatusCode;
 use common::{App, Client, Reply, Req, Session, b64, register_and_sign_in_with};
 use kemlock_api_kem::spaces_router;
 use kemlock_api_kem::testing::DpopSigner;
-use kemlock_app::notices::{BoxFuture, InvitationNotice, Notice, Outbox};
-use kemlock_domain::UserId;
+use kemlock_app::federation_view::{
+    BoxFut, FederationView, MergedVersion, Resolution, SharedView, SiblingSet, VaultServers,
+};
+use kemlock_app::notices::{BoxFuture, InvitationNotice, Notice, Outbox, SignInHint};
+use kemlock_app::ports::StoreError;
+use kemlock_domain::{
+    ChangeId, Hlc, Item, ItemFormat, ItemId, ItemKind, Owner, Revision, ServerId, SpaceId, UserId,
+};
 use serde_json::{Value, json};
 use space_fakes::{FakeSpaces, name, sealed_key};
 use uuid::Uuid;
@@ -1748,6 +1754,64 @@ async fn an_invitation_is_mailed_with_the_link_to_its_space() {
     // the email of their account.
     assert_eq!(sent[0].space, None);
     assert_eq!(sent[0].inviter.as_deref(), Some("sam@example.org"));
+    // No server is paired: the mail says nothing of which account signs in.
+    assert_eq!(sent[0].sign_in, SignInHint::Usual);
+}
+
+/// A view of a paired server whose every account has its home elsewhere.
+struct HomeElsewhere;
+
+type Seen<'a, T> = kemlock_app::federation_view::BoxFut<'a, Result<T, StoreError>>;
+
+impl FederationView for HomeElsewhere {
+    fn vault_servers(&self, _vault: Owner) -> Seen<'_, Option<VaultServers>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn siblings(&self, _owner: Owner) -> Seen<'_, Vec<SiblingSet>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn resolve_siblings(
+        &self,
+        _owner: Owner,
+        _item: ItemId,
+        _resolution: Resolution,
+    ) -> Seen<'_, u64> {
+        Box::pin(async { Ok(0) })
+    }
+    fn is_replica_account(&self, _user: UserId) -> Seen<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
+    fn sign_in_hint(&self, _user: UserId) -> Seen<'_, SignInHint> {
+        Box::pin(async { Ok(SignInHint::HomeElsewhere(None)) })
+    }
+}
+
+#[tokio::test]
+async fn an_invitation_of_a_paired_server_says_which_account_signs_in() {
+    let mailbox = std::sync::Arc::new(Invitations::default());
+    let mut rig = Rig::mailing(mailbox.clone());
+    let view: SharedView = std::sync::Arc::new(HomeElsewhere);
+    rig.router = rig.router.layer(axum::Extension(view));
+    let sam = rig.person("sam@example.org").await;
+    let _ana = rig.person("ana@example.org").await;
+    let (space, _collection) = make_space(&sam).await;
+
+    let invited = sam
+        .post(
+            &format!("/kem/v1/spaces/{space}/members"),
+            json!({"email": "ana@example.org", "role": "member"}),
+        )
+        .await;
+    assert_eq!(invited.status, StatusCode::CREATED);
+    for _ in 0..200 {
+        if !mailbox.0.lock().expect("the lock").is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    // Ana has a password here, so it is this server's account they sign in with.
+    let sent = mailbox.0.lock().expect("the lock").clone();
+    assert_eq!(sent[0].sign_in, SignInHint::ThisServer);
 }
 
 #[tokio::test]
@@ -2357,4 +2421,350 @@ async fn inviting_by_email_is_limited_per_caller_apart_from_lookups() {
     let looked = sam.get(&lookup_uri(space, "nobody@example.org")).await;
     assert_eq!(looked.status, StatusCode::NOT_FOUND);
     assert_eq!(looked.problem(), "no-account");
+}
+
+// ---- the versions two servers wrote of a space's item --------------------------------------
+
+/// Federation as the sync and resolve routes see it: the versions held beside heads.
+#[derive(Default)]
+struct Beside {
+    sets: std::sync::Mutex<Vec<(Owner, SiblingSet)>>,
+    resolved: std::sync::Mutex<Vec<(Owner, ItemId, Resolution)>>,
+}
+
+impl FederationView for Beside {
+    fn vault_servers(&self, _vault: Owner) -> BoxFut<'_, Result<Option<VaultServers>, StoreError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn siblings(&self, owner: Owner) -> BoxFut<'_, Result<Vec<SiblingSet>, StoreError>> {
+        Box::pin(async move {
+            let sets = self.sets.lock().expect("lock");
+            Ok(sets
+                .iter()
+                .filter(|(of, _)| *of == owner)
+                .map(|(_, set)| set.clone())
+                .collect())
+        })
+    }
+
+    fn resolve_siblings(
+        &self,
+        owner: Owner,
+        item: ItemId,
+        resolution: Resolution,
+    ) -> BoxFut<'_, Result<u64, StoreError>> {
+        Box::pin(async move {
+            self.resolved
+                .lock()
+                .expect("lock")
+                .push((owner, item, resolution));
+            Ok(1)
+        })
+    }
+
+    fn is_replica_account(&self, _user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+impl Beside {
+    /// Holds a second version of the space's item `id` beside its head.
+    fn write_beside(&self, space: Uuid, id: Uuid) {
+        let owner = Owner::Space(SpaceId(space));
+        let item = ItemId(id);
+        let version = Item {
+            id: item,
+            owner,
+            kind: ItemKind::try_from("login".to_owned()).expect("a kind"),
+            format: ItemFormat::Kem1,
+            revision: Revision(1),
+            key_version: 1,
+            ciphertext: Some(vec![0x5a; 64]),
+            item_key: Some(vec![0x5b; 60]),
+            deleted_at: None,
+            updated_at: time::OffsetDateTime::UNIX_EPOCH,
+            change: ChangeId {
+                origin: ServerId::random(),
+                seq: 1,
+                hlc: Hlc(1),
+            },
+            signature: None,
+        };
+        let set = SiblingSet {
+            item,
+            siblings: vec![version],
+        };
+        self.sets.lock().expect("lock").push((owner, set));
+    }
+}
+
+/// The items a sync gave sibling versions of, each with the collection its versions name.
+async fn beside(person: &Person) -> Vec<(String, String)> {
+    let synced = person.get("/kem/v1/sync").await;
+    assert_eq!(synced.status, StatusCode::OK);
+    let json = synced.json();
+    let mut listed: Vec<(String, String)> = json["siblings"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|set| {
+            let id = set["itemId"].as_str().expect("an id");
+            let head = json["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .find(|item| item["id"] == id)
+                .expect("a sibling is only ever sent beside its item");
+            let collection = set["versions"][0]["collectionId"]
+                .as_str()
+                .expect("a collection");
+            assert_eq!(head["collectionId"], collection);
+            assert_eq!(set["versions"][0]["owner"], head["owner"]);
+            (id.to_owned(), collection.to_owned())
+        })
+        .collect();
+    listed.sort();
+    listed
+}
+
+#[tokio::test]
+async fn a_spaces_siblings_go_to_those_who_get_the_item_and_only_an_editor_drops_them() {
+    let view = std::sync::Arc::new(Beside::default());
+    let mut rig = Rig::new();
+    let shared: SharedView = view.clone();
+    rig.router = rig.router.clone().layer(axum::Extension(shared));
+    let sam = rig.person("sam@example.org").await;
+    let ana = rig.person("ana@example.org").await;
+    let vic = rig.person("vic@example.org").await;
+    let pat = rig.person("pat@example.org").await;
+    let zed = rig.person("zed@example.org").await;
+    let (space, everyone) = make_space(&sam).await;
+    join(&sam, &ana, space, everyone).await;
+    // Vic may only look; Pat is invited and not confirmed.
+    for (person, permission) in [(&vic, "view"), (&pat, "edit")] {
+        let invited = sam
+            .post(
+                &format!("/kem/v1/spaces/{space}/members"),
+                json!({
+                    "email": person.email,
+                    "role": "member",
+                    "grants": [{"collection": everyone.to_string(), "permission": permission}],
+                }),
+            )
+            .await;
+        assert_eq!(invited.status, StatusCode::CREATED, "{:?}", invited.json());
+        let accepted = person
+            .post(
+                &format!("/kem/v1/spaces/{space}/members/me/accept"),
+                json!({}),
+            )
+            .await;
+        assert_eq!(accepted.status, StatusCode::OK, "{:?}", accepted.json());
+    }
+    let confirmed = sam
+        .post(
+            &format!("/kem/v1/spaces/{space}/members/{}/confirm", vic.id),
+            confirm_body(&sam, &vic, space, everyone, 6),
+        )
+        .await;
+    assert_eq!(confirmed.status, StatusCode::OK, "{:?}", confirmed.json());
+    // Finance, which only Sam opens.
+    let finance = Uuid::new_v4();
+    let made = sam
+        .post(
+            &format!("/kem/v1/spaces/{space}/collections"),
+            json!({"id": finance.to_string(), "name": b64(&name(10)),
+                   "keys": [signed_key(&sam, space, Some(finance), 1, sam.id, 11)]}),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{:?}", made.json());
+
+    let (shared_item, finance_item) = (Uuid::new_v4(), Uuid::new_v4());
+    for (id, collection) in [(shared_item, everyone), (finance_item, finance)] {
+        let created = sam
+            .put_new(id, space_item(space, Some(collection), id, 1))
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        view.write_beside(space, id);
+    }
+
+    // Every confirmed member is sent every envelope of the space, and the siblings with them.
+    let mut both = vec![
+        (shared_item.to_string(), everyone.to_string()),
+        (finance_item.to_string(), finance.to_string()),
+    ];
+    both.sort();
+    for member in [&sam, &ana, &vic] {
+        assert_eq!(beside(member).await, both, "{}", member.email);
+    }
+    for outsider in [&pat, &zed] {
+        assert_eq!(beside(outsider).await, Vec::new(), "{}", outsider.email);
+    }
+
+    let resolve = |id: Uuid| format!("/kem/v1/items/{id}/siblings/resolve");
+    for (person, id, status) in [
+        (&zed, shared_item, StatusCode::NOT_FOUND),
+        (&pat, shared_item, StatusCode::NOT_FOUND),
+        (&vic, shared_item, StatusCode::FORBIDDEN),
+        (&ana, finance_item, StatusCode::FORBIDDEN),
+    ] {
+        let reply = person.post(&resolve(id), json!({})).await;
+        assert_eq!(reply.status, status, "{}: {:?}", person.email, reply.json());
+    }
+    assert!(view.resolved.lock().expect("lock").is_empty());
+
+    // The versions are listed once, on the last page.
+    let first = sam.get("/kem/v1/sync?limit=1").await.json();
+    assert_eq!(first["more"], true);
+    assert_eq!(first["siblings"], json!([]));
+    let since = first["cursor"].as_str().expect("a cursor");
+    let last = sam
+        .get(&format!("/kem/v1/sync?limit=1&since={since}"))
+        .await
+        .json();
+    assert_eq!(last["more"], false);
+    assert_eq!(last["siblings"].as_array().map(Vec::len), Some(2));
+
+    let short = json!({"merged": [{"revision": 1, "hash": b64(&[1; 31])}]});
+    let reply = ana.post(&resolve(shared_item), short).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.json());
+
+    let named = json!({"merged": [{"revision": 1, "hash": b64(&[7; 32])}]});
+    let reply = ana.post(&resolve(shared_item), named).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    assert_eq!(reply.json()["resolved"], 1);
+    let reply = ana.post(&resolve(shared_item), json!({})).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    let asked = |merged| {
+        (
+            Owner::Space(SpaceId(space)),
+            ItemId(shared_item),
+            Resolution {
+                actor: ana.id,
+                merged,
+            },
+        )
+    };
+    assert_eq!(
+        *view.resolved.lock().expect("lock"),
+        vec![
+            asked(Some(vec![MergedVersion {
+                revision: Revision(1),
+                hash: [7; 32],
+            }])),
+            asked(None),
+        ]
+    );
+}
+
+impl Beside {
+    /// Puts `versions` versions of `size` bytes beside item `n` of `owner`.
+    fn hold(&self, owner: Owner, n: u128, versions: u64, size: usize) {
+        let item = ItemId(Uuid::from_u128(n));
+        let version = |seq| Item {
+            id: item,
+            owner,
+            kind: ItemKind::try_from("login".to_owned()).expect("a kind"),
+            format: ItemFormat::Kem1,
+            revision: Revision(1),
+            key_version: 1,
+            ciphertext: Some(vec![0x5a; size]),
+            item_key: Some(vec![0x5b; 60]),
+            deleted_at: None,
+            updated_at: time::OffsetDateTime::UNIX_EPOCH,
+            change: ChangeId {
+                origin: ServerId::random(),
+                seq,
+                hlc: Hlc(1),
+            },
+            signature: None,
+        };
+        let set = SiblingSet {
+            item,
+            siblings: (1..=versions).map(version).collect(),
+        };
+        self.sets.lock().expect("lock").push((owner, set));
+    }
+
+    fn drop_set(&self, n: u128) {
+        let item = ItemId(Uuid::from_u128(n));
+        self.sets
+            .lock()
+            .expect("lock")
+            .retain(|(_, set)| set.item != item);
+    }
+}
+
+/// The items whose sets the last page of a full sync lists, in order, and the answer's length.
+async fn listed_beside(person: &Person) -> (Vec<u128>, usize) {
+    let synced = person.get("/kem/v1/sync").await;
+    assert_eq!(synced.status, StatusCode::OK);
+    let json = synced.json();
+    assert_eq!(json["more"], false);
+    let listed = json["siblings"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|set| {
+            let id = set["itemId"].as_str().expect("an id");
+            Uuid::parse_str(id).expect("a UUID").as_u128()
+        })
+        .collect();
+    (listed, json.to_string().len())
+}
+
+#[tokio::test]
+async fn an_answers_siblings_keep_within_what_the_apps_read() {
+    const KIB: usize = 1024;
+    /// What the apps read of one answer.
+    const APPS_READ: usize = 8 * 1024 * 1024;
+    let view = std::sync::Arc::new(Beside::default());
+    let mut rig = Rig::new();
+    let shared: SharedView = view.clone();
+    rig.router = rig.router.clone().layer(axum::Extension(shared));
+    let sam = rig.person("sam@example.org").await;
+    let (space, everyone) = make_space(&sam).await;
+    let (own, theirs) = (Owner::User(sam.id), Owner::Space(SpaceId(space)));
+
+    // More versions than the apps read of one set, and three of 1.2 MiB, 800 KiB and 100 KiB.
+    view.hold(theirs, 1, 65, 10);
+    view.hold(theirs, 4, 1, 100 * KIB);
+    view.hold(theirs, 3, 2, 400 * KIB);
+    view.hold(theirs, 2, 3, 400 * KIB);
+    // The account's own come first, whatever their ids.
+    view.hold(own, 9, 1, 500 * KIB);
+    assert_eq!(listed_beside(&sam).await.0, vec![9, 2, 4]);
+    // The one left out has its turn once an earlier one is resolved.
+    view.drop_set(2);
+    assert_eq!(listed_beside(&sam).await.0, vec![9, 3, 4]);
+
+    // A set over the budget by itself waits for the others, then goes alone.
+    view.sets.lock().expect("lock").clear();
+    view.hold(theirs, 5, 3, 900 * KIB);
+    view.hold(theirs, 6, 1, 100);
+    assert_eq!(listed_beside(&sam).await.0, vec![6]);
+    view.drop_set(6);
+    assert_eq!(listed_beside(&sam).await.0, vec![5]);
+
+    // One no answer could hold is never listed, and none is cut short.
+    view.drop_set(5);
+    view.hold(theirs, 7, 7, 1024 * KIB);
+    let (listed, length) = listed_beside(&sam).await;
+    assert_eq!(listed, Vec::<u128>::new());
+    assert!(length < APPS_READ, "{length}");
+
+    // What the page's own items take is not there for the sets.
+    view.drop_set(7);
+    for _ in 0..4 {
+        let id = Uuid::new_v4();
+        let mut item = space_item(space, Some(everyone), id, 1);
+        item["ciphertext"] = json!(b64(&vec![1; 1000 * KIB]));
+        let created = sam.put_new(id, item).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    }
+    view.hold(theirs, 8, 2, 1000 * KIB);
+    let (listed, length) = listed_beside(&sam).await;
+    assert_eq!(listed, Vec::<u128>::new());
+    assert!(length < APPS_READ, "{length}");
 }

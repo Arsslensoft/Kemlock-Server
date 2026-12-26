@@ -306,6 +306,12 @@ pub trait UserRepo: Send + Sync {
     fn account_disabled(&self, id: UserId)
     -> impl Future<Output = Result<bool, StoreError>> + Send;
 
+    /// Whether this server kept the account after another server stopped sharing it, and no admin
+    /// has allowed it since: it gets no new way in (password, passkey, single sign-on).
+    fn awaits_admin(&self, _id: UserId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        async { Ok(false) }
+    }
+
     /// Whether the account has at least one confirmed single sign-on identity.
     fn has_confirmed_sso(
         &self,

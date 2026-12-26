@@ -1,0 +1,36 @@
+/* The "Technical details" section (ui/TechnicalDetails.tsx), closed at first. */
+.tech {
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.tech > summary {
+  cursor: pointer;
+  min-height: 24px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.tech[open] > summary {
+  margin-bottom: 10px;
+}
+.tech dl {
+  margin: 0;
+}
+.tech dt {
+  font-weight: 600;
+  color: var(--text-2);
+}
+.tech dd {
+  margin: 0 0 10px;
+}
+.tech dd:last-child {
+  margin-bottom: 0;
+}
+.tech p {
+  margin: 0;
+}
+/* At the foot of a card, under its rows. */
+.card > .tech {
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+}

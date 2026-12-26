@@ -74,6 +74,59 @@ export interface Described {
   values?: Values;
 }
 
+/** Refusals whose problem code says enough for a sentence (crates/kemlock-api-kem). */
+const REFUSED: Readonly<Record<string, MessageId>> = {
+  'account-being-deleted': 'error.accountBeingDeleted',
+  'account-changed': 'error.accountChanged',
+  'already-uploaded': 'error.alreadyUploaded',
+  'collection-needs-editor': 'error.collectionNeedsEditor',
+  'held-not-rotated': 'error.spaceChainRefused',
+  'invalid-item': 'error.itemRefused',
+  'invalid-revision': 'error.revisionRefused',
+  'item-too-large': 'error.itemTooLarge',
+  'length-mismatch': 'error.uploadBroke',
+  'mail-failed': 'error.mailFailed',
+  'mail-off': 'error.mailOff',
+  'no-mail': 'error.mailOff',
+  'not-found': 'error.notFound',
+  overloaded: 'error.overloaded',
+  'passwordless-not-ready': 'error.passwordlessNotReady',
+  'payload-too-large': 'error.tooLarge',
+  'pending-change-mismatch': 'error.changedMeanwhile',
+  'recovery-not-enabled': 'error.recoveryOff',
+  'request-timeout': 'error.uploadSlow',
+  'rotation-spaces-pending': 'error.spacesPending',
+  'rotation-stale-version': 'error.changedMeanwhile',
+  'rotation-unsupported-items': 'security.rotate.error.items',
+  'server-answering': 'error.serverAnswering',
+  'server-matching-off': 'error.matchingOff',
+  'siblings-already-sent': 'error.mergedSent',
+  'space-chain-conflict': 'space.error.chainConflict',
+  'space-chain-quota': 'error.spaceChainQuota',
+  'space-chain-refused': 'error.spaceChainRefused',
+  'sso-not-configured': 'sso.notConfigured',
+  'sso-not-set-up': 'error.ssoNotSetUp',
+  'sso-provider-failed': 'sso.providerFailed',
+  'stale-dedup-version': 'error.changedMeanwhile',
+  'stale-key-version': 'space.error.staleKey',
+  'stale-manifest': 'error.changedMeanwhile',
+  'stale-recovery-key': 'error.changedMeanwhile',
+  'too-many-change-password-requests': 'error.tooManyRequests',
+  'upload-interrupted': 'error.uploadBroke',
+};
+
+/** A malformed or refused request says why in words only: the words a person can meet. */
+const DETAILS: ReadonlyArray<readonly [string, MessageId]> = [
+  ['at most five security keys', 'error.securityKeyLimit'],
+  ['already the address of the account', 'error.sameAddress'],
+  ['nested collections', 'error.nestedCollections'],
+  ['registration is in progress', 'error.keyRegistrationExpired'],
+  ["the authenticator's answer", 'error.keyAnswer'],
+  ['the grant changed', 'error.grantChanged'],
+  ["the grant can't take that step", 'error.grantChanged'],
+  ["the link isn't valid", 'error.linkInvalid'],
+];
+
 export function describeError(error: unknown): Described {
   if (error instanceof NetworkError) return { id: 'error.network' };
   if (error instanceof SessionRenewedError) return { id: 'error.sessionRenewed' };
@@ -123,6 +176,13 @@ export function describeError(error: unknown): Described {
         return { id: 'error.stale' };
       case 'forbidden':
         return { id: 'error.forbidden' };
+      // A replica of the vault: members, rights and keys are changed at its home server.
+      case 'home-only': {
+        const home = error.problem?.['home'] as { address?: unknown } | undefined;
+        return typeof home?.address === 'string'
+          ? { id: 'error.homeOnlyAt', values: { address: home.address } }
+          : { id: 'error.homeOnly' };
+      }
       // "Require single sign-on" of a space: the password or passkey was not what was wrong.
       case 'sso-required':
         return { id: 'error.ssoRequired' };
@@ -162,8 +222,21 @@ export function describeError(error: unknown): Described {
           id: 'itemForm.error.fileTooLarge',
           values: { mb: Math.floor(Number(error.problem?.['maxSize'] ?? 0) / 104_857.6) / 10 },
         };
-      default:
-        return { id: error.status >= 500 ? 'error.server' : 'error.generic' };
+      // The proof a request carries is made with this device's clock.
+      case 'invalid-dpop-proof':
+        return { id: error.detail?.includes("server's clock") ? 'error.clock' : 'error.generic' };
+      case 'send-home-unavailable': {
+        const home = error.problem?.['home'];
+        return typeof home === 'string' ? { id: 'error.sendHomeAt', values: { home } } : { id: 'error.sendHome' };
+      }
+      case 'invalid-request': {
+        const known = DETAILS.find(([words]) => error.detail?.includes(words));
+        return { id: known?.[1] ?? 'error.generic' };
+      }
+      default: {
+        const known = REFUSED[error.slug];
+        return { id: known ?? (error.status >= 500 ? 'error.server' : 'error.generic') };
+      }
     }
   }
   // Not one the app knows: say so in the console, which is the only place its cause shows.

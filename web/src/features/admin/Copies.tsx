@@ -5,7 +5,8 @@ import type { FedVault, Peer, ShareableVault } from '@/api/admin';
 import { useT } from '@/i18n';
 import { AppDialog } from '@/ui/AppDialog';
 import { Button } from '@/ui/Button';
-import { bytes, shortId } from './format';
+import { bytes } from './format';
+import { vaultName } from './vaultName';
 import { CheckBox, SelectBox } from './ui';
 
 export function CopiesDialog({
@@ -31,8 +32,11 @@ export function CopiesDialog({
   const servers = peers.filter(
     (peer) => was.includes(peer.serverId) || (peer.state !== 'revoked' && peer.state !== 'contested'),
   );
-  const stops = was.length > 0 && chosen.length === 0;
-  const name = vault ? (vault.name ?? vault.ownerEmail ?? shortId(vault.id)) : '';
+  // A server taken off has its copy deleted, whether or not others are left.
+  const removed = was.filter((id) => !chosen.includes(id));
+  const stops = removed.length > 0;
+  const removedNames = removed.map((id) => peers.find((peer) => peer.serverId === id)?.name ?? id).join(', ');
+  const name = vault ? vaultName(vault, t) : '';
   const nothingLeft = vault === null && shareable?.length === 0;
   return (
     <AppDialog
@@ -64,7 +68,7 @@ export function CopiesDialog({
             { value: '', label: t('admin.fed.copies.pick') },
             ...(shareable ?? []).map((v) => ({
               value: v.id,
-              label: `${v.name ?? shortId(v.id)} · ${
+              label: `${vaultName(v, t)} · ${
                 v.kind === 'personal' ? t('admin.fed.personal') : t('admin.fed.space', { members: v.members ?? 0 })
               } · ${bytes(v.sizeBytes)}`,
             })),
@@ -95,7 +99,7 @@ export function CopiesDialog({
       {vault === null && chosen.length > 0 && shareable?.some((v) => v.id === owner && v.kind !== 'personal') ? (
         <p className="hint">{t('admin.pair.shareSpace')}</p>
       ) : null}
-      {stops ? <p role="status">{t('admin.fed.copies.stopBody')}</p> : null}
+      {stops ? <p role="status">{t('admin.fed.copies.stopBody', { servers: removedNames })}</p> : null}
     </AppDialog>
   );
 }

@@ -7,6 +7,7 @@ import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { QrCode } from '@/ui/QrCode';
 import { reveal } from '@/ui/reveal';
+import { CryptoDetails } from '@/ui/TechnicalDetails';
 import '@/styles/account.css';
 import { FingerprintCard } from './FingerprintCard';
 import { DeleteAccountCard, type DeleteAccountProps } from './DeleteAccountCard';
@@ -78,6 +79,8 @@ export interface SecurityViewProps {
   /** Signed writes only for the account's own vault: turn on, turn off with the password. */
   /** Set for an account with no master password: where it can set its first one. */
   firstPassword?: FirstPasswordCardProps | undefined;
+  /** Kept from another server: no new way to sign in until an admin allows it. */
+  awaitsAdmin?: boolean | undefined;
   signedWrites?: SignedWritesProps | undefined;
   /** The danger zone: delete the account. */
   deleteAccount?: DeleteAccountProps | undefined;
@@ -113,6 +116,7 @@ export function SecurityView({
   recoveryKit,
   rotateKeys,
   firstPassword,
+  awaitsAdmin,
   signedWrites,
   deleteAccount,
   ownFingerprint,
@@ -197,9 +201,8 @@ export function SecurityView({
                 </Button>
               ) : null}
             </div>
+            <CryptoDetails />
           </section>
-
-          {ownFingerprint ? <FingerprintCard fingerprint={ownFingerprint} hint={t('security.fingerprint.hint')} /> : null}
 
           <section className="card" aria-labelledby="h-2fa">
             <div className="card-head">
@@ -378,8 +381,10 @@ export function SecurityView({
         </div>
 
         <div className="acct-col">
+          {awaitsAdmin ? <Notice tone="warn">{t('security.awaitsAdmin')}</Notice> : null}
           {firstPassword ? <FirstPasswordCard {...firstPassword} /> : null}
           <EmergencyCard {...emergency} />
+          {ownFingerprint ? <FingerprintCard fingerprint={ownFingerprint} hint={t('security.fingerprint.hint')} /> : null}
 
           {signedWrites ? <SignedWritesCard {...signedWrites} /> : null}
           {deleteAccount ? <DeleteAccountCard {...deleteAccount} /> : null}

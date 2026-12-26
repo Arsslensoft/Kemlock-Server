@@ -10,8 +10,8 @@ use common::*;
 use kemlock_api_kem::testing::DpopSigner;
 use kemlock_app::b64url;
 use kemlock_app::federation_view::{
-    BoxFut, CancelOutcome, FederationView, PeerHealthView, PeerStatus, ResumeOutcome, ServerEntry,
-    ServerRole, SharedView, SiblingSet, VaultServers, WaitingChanges,
+    BoxFut, CancelOutcome, EarlierRecord, FederationView, PeerHealthView, PeerStatus, Resolution,
+    ResumeOutcome, ServerEntry, ServerRole, SharedView, SiblingSet, VaultServers, WaitingChanges,
 };
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{
@@ -25,7 +25,10 @@ use time::OffsetDateTime;
 /// A federation view over maps, with a record of what was resolved.
 #[derive(Default)]
 struct FakeView {
+    unaccepted: Mutex<Vec<ServerId>>,
     vaults: HashMap<Owner, VaultServers>,
+    /// The promotion records before the current one, per vault.
+    earlier: HashMap<Owner, Vec<EarlierRecord>>,
     /// Vaults added once an account exists, whose id the test learns at sign-in.
     late_vaults: Mutex<HashMap<Owner, VaultServers>>,
     siblings: Mutex<HashMap<Owner, Vec<SiblingSet>>>,
@@ -51,11 +54,26 @@ struct FakeView {
 }
 
 impl FederationView for FakeView {
+    fn earlier_promotions(
+        &self,
+        vault: Owner,
+    ) -> BoxFut<'_, Result<Vec<EarlierRecord>, StoreError>> {
+        Box::pin(async move { Ok(self.earlier.get(&vault).cloned().unwrap_or_default()) })
+    }
+
     fn vault_servers(&self, vault: Owner) -> BoxFut<'_, Result<Option<VaultServers>, StoreError>> {
         Box::pin(async move {
             let late = self.late_vaults.lock().expect("lock").get(&vault).cloned();
             Ok(self.vaults.get(&vault).cloned().or(late))
         })
+    }
+
+    fn promotion_key<'a>(
+        &'a self,
+        _vault: Owner,
+        record: &'a [u8],
+    ) -> BoxFut<'a, Result<Option<Vec<u8>>, StoreError>> {
+        Box::pin(async move { Ok((record == [7; 12]).then(|| vec![4; 8])) })
     }
 
     fn siblings(&self, owner: Owner) -> BoxFut<'_, Result<Vec<SiblingSet>, StoreError>> {
@@ -70,7 +88,12 @@ impl FederationView for FakeView {
         })
     }
 
-    fn resolve_siblings(&self, owner: Owner, item: ItemId) -> BoxFut<'_, Result<u64, StoreError>> {
+    fn resolve_siblings(
+        &self,
+        owner: Owner,
+        item: ItemId,
+        _resolution: Resolution,
+    ) -> BoxFut<'_, Result<u64, StoreError>> {
         Box::pin(async move {
             if self.refuse_resolve {
                 return Err(StoreError::Backend(
@@ -130,6 +153,11 @@ impl FederationView for FakeView {
                 .cloned()
                 .unwrap_or_default())
         })
+    }
+
+    fn not_accepted(&self, _vault: Owner) -> BoxFut<'_, Result<Vec<ServerId>, StoreError>> {
+        let unaccepted = self.unaccepted.lock().expect("lock").clone();
+        Box::pin(async move { Ok(unaccepted) })
     }
 
     fn withheld_from(&self, _vault: Owner) -> BoxFut<'_, Result<Vec<ServerId>, StoreError>> {
@@ -242,6 +270,54 @@ async fn an_epoch_one_vault_has_no_promotion_record() {
         .await
         .json();
     assert!(json["vaults"][0]["promotion"].is_null());
+}
+
+#[tokio::test]
+async fn config_lists_the_earlier_promotions_of_a_space_only() {
+    let space = Owner::Space(kemlock_domain::SpaceId::random());
+    let user = Owner::User(UserId::random());
+    let once = Owner::Space(kemlock_domain::SpaceId::random());
+    let mut view = FakeView::default();
+    for vault in [space, user] {
+        view.vaults
+            .insert(vault, servers_of(vault, 3, Some(vec![7; 12])));
+        let earlier = |identity_key| EarlierRecord {
+            record: vec![6; 12],
+            new_home: kemlock_domain::ServerId(uuid::Uuid::from_u128(9)),
+            identity_key,
+        };
+        view.earlier
+            .insert(vault, vec![earlier(Some(vec![5; 8])), earlier(None)]);
+    }
+    view.vaults
+        .insert(once, servers_of(once, 2, Some(vec![7; 12])));
+    let (_app, client) = with_view(Arc::new(view));
+
+    let json = client
+        .get(&format!(
+            "/kem/v1/config?vault={space}&vault={user}&vault={once}"
+        ))
+        .await
+        .json();
+    let (promotion, server) = (b64url::encode(&[6; 12]), uuid::Uuid::from_u128(9));
+    assert_eq!(
+        json["vaults"][0]["earlierPromotions"],
+        json!([
+            {"promotion": promotion, "serverId": server, "identityKey": b64url::encode(&[5; 8])},
+            {"promotion": promotion, "serverId": server},
+        ])
+    );
+    for listed in [&json["vaults"][1], &json["vaults"][2]] {
+        assert!(listed.get("earlierPromotions").is_none(), "{listed}");
+    }
+    // The key of the current record, for spaces.
+    for (listed, key) in [(0, true), (1, false), (2, true)] {
+        let expected = key.then(|| json!(b64url::encode(&[4; 8])));
+        assert_eq!(
+            json["vaults"][listed].get("promotionKey"),
+            expected.as_ref()
+        );
+    }
 }
 
 #[tokio::test]
@@ -817,6 +893,16 @@ async fn placement_says_which_server_is_down_and_what_waits_for_it() {
     assert_eq!(json["vaults"][0]["servers"][0]["withheld"], true);
     assert_eq!(json["vaults"][0]["servers"][1]["withheld"], false);
     view.withheld.lock().expect("lock").clear();
+
+    // A replica whose admin has not accepted the vault says so.
+    assert_eq!(json["vaults"][0]["servers"][0]["waiting"], false);
+    view.unaccepted.lock().expect("lock").push(home);
+    let json = client
+        .get_authed("/kem/v1/placement", &session.access_token)
+        .await
+        .json();
+    assert_eq!(json["vaults"][0]["servers"][0]["waiting"], true);
+    assert_eq!(json["vaults"][0]["servers"][1]["waiting"], false);
 
     // A slow server is degraded, and says nothing of when it went down.
     view.health.lock().expect("lock").insert(

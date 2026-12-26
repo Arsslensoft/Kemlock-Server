@@ -21,15 +21,17 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use kemlock_app::b64url;
 use kemlock_app::federation_view::BoxFut;
+use kemlock_app::placement::host_of;
 use kemlock_domain::{Owner, ServerId, UserId};
 use kemlock_federation::consent::OfferTerms;
+use kemlock_federation::descriptor::other_organisation;
 use kemlock_federation::extra::{Acknowledgement, StoredOffer};
 use kemlock_federation::home::{Policy, VaultFederation};
 use kemlock_federation::hub::{AwaitingPeer, Confirmation, Side};
 use kemlock_federation::job::{PeerStatus, VaultStatus};
 use kemlock_federation::ports::{LogSwitches, StoredHomeRecord};
 use kemlock_federation::{
-    Connector, FedError, FedStore, Federation, KeyChange, Leases, PeerView, UnpairReport,
+    Connector, FedError, FedStore, Federation, Kept, KeyChange, Leases, PeerView, UnpairReport,
     VaultView, unix_now,
 };
 use serde::{Deserialize, Serialize};
@@ -126,6 +128,8 @@ pub struct ApiError {
     detail: Option<String>,
     /// The `WWW-Authenticate` header of the answer, when it has one.
     challenge: Option<&'static str>,
+    /// Members of the problem beyond the usual ones.
+    more: Vec<(&'static str, serde_json::Value)>,
 }
 
 impl ApiError {
@@ -141,6 +145,7 @@ impl ApiError {
             title,
             detail,
             challenge: None,
+            more: Vec::new(),
         }
     }
 
@@ -164,6 +169,11 @@ impl ApiError {
                 "detail".to_owned(),
                 serde_json::Value::String(detail.clone()),
             );
+        }
+        if let Some(map) = body.as_object_mut() {
+            for (name, value) in &self.more {
+                map.insert((*name).to_owned(), value.clone());
+            }
         }
         body
     }
@@ -235,6 +245,35 @@ impl From<FedError> for ApiError {
                         .to_owned(),
                 ),
             ),
+            FedError::AccountKeptHere => ApiError::new(
+                StatusCode::CONFLICT,
+                "account-kept-here",
+                "This server looks after the account",
+                Some(
+                    "this server looks after this account, so another server can't take it over"
+                        .to_owned(),
+                ),
+            ),
+            FedError::WouldLose {
+                vaults,
+                unreachable,
+            } => {
+                let mut problem = ApiError::new(
+                    StatusCode::CONFLICT,
+                    "unpair-would-lose-changes",
+                    "Unpairing would lose changes",
+                    Some(
+                        "the other server may hold what has not arrived here: unpair with `anyway=true` to do it all the same"
+                            .to_owned(),
+                    ),
+                );
+                let vaults: Vec<String> = vaults.iter().map(ToString::to_string).collect();
+                problem.more = vec![
+                    ("vaults", vaults.into()),
+                    ("unreachable", unreachable.into()),
+                ];
+                problem
+            }
             FedError::KeyMismatch { .. } => ApiError::new(
                 StatusCode::CONFLICT,
                 "key-mismatch",
@@ -391,7 +430,7 @@ struct AwaitingDto {
     addresses: Vec<String>,
     /// The six words both admins compare.
     fingerprint: Vec<String>,
-    /// The peer's operator isn't this server's: the three acknowledgements are needed.
+    /// The peer isn't known to be this operator's: the three acknowledgements are needed.
     other_organisation: bool,
     /// The peer's `sig1` identity key from its descriptor, hex: what this pairing would pin.
     identity_key: String,
@@ -455,6 +494,8 @@ struct StatusDto {
     /// Hex of the identity key a peer offered that wasn't the pinned one: "Possible man in the
     /// middle".
     key_mismatch: Option<String>,
+    /// The peer is up and closed the last session without answering: it turns this server away.
+    refused: bool,
     vaults: Vec<VaultStatusDto>,
 }
 
@@ -521,8 +562,8 @@ struct VaultDto {
     is_home: bool,
     /// The signed promotion record that made this epoch, base64url.
     promotion: Option<String>,
-    /// The owner's email, for an account's vault. A vault's name is ciphertext only its members
-    /// can read, so the server has none to give; a space has no email either.
+    /// The owner's email, for an account's vault; for a space, the address of one of its owners.
+    /// A vault's name is ciphertext only its members can read, so the server has none to give.
     owner_email: Option<String>,
     /// People who can open the vault, when this server holds it.
     members: Option<u64>,
@@ -541,6 +582,28 @@ struct VaultDto {
     /// account here (no password record, no device that may sign in by its key, no passkey, no
     /// single sign-on link). The console warns before promoting.
     no_way_in: bool,
+    /// At the home: the servers it stopped copying the vault to that have not removed it yet.
+    /// They are asked again at every visit.
+    withdrawing: Vec<WithdrawingDto>,
+    /// The servers that stopped copying the vault to this one, which kept it, and why.
+    stopped_by: Vec<WithdrawingDto>,
+    /// The home answered that it doesn't share the vault with this server, which keeps what it
+    /// holds. Nothing waits to be sent.
+    home_stopped_sharing: bool,
+}
+
+/// A server a vault is no longer copied to, or from, while the copy is still held.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+struct WithdrawingDto {
+    #[schema(value_type = String)]
+    peer: ServerId,
+    /// Why the copy is kept: `home` (the server that holds it calls itself the home),
+    /// `own-account`, `unsynced` (it holds changes the home has not taken), `sends` (it holds
+    /// Sends made there), `too-large` (it holds files over the home's limit), `paused` (the
+    /// hour's bytes of files from it are used up), `failed` (taking back didn't work) or `other`.
+    /// Absent while the server has not answered.
+    kept: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -672,6 +735,8 @@ fn key_change_dto(change: KeyChange) -> KeyChangeDto {
 struct UnpairDto {
     /// The peer was asked to delete what it holds, and answered.
     asked: bool,
+    /// The peer was sent the notice and has not answered: it may still be deleting.
+    no_answer: bool,
     /// What the peer says it deleted. Its word: nothing here can force it.
     peer_deleted: Option<PeerDeletedDto>,
     /// Why the peer couldn't be asked, if it couldn't.
@@ -690,6 +755,7 @@ struct PeerDeletedDto {
 fn unpair_dto(report: UnpairReport) -> UnpairDto {
     UnpairDto {
         asked: report.asked,
+        no_answer: report.no_answer,
         peer_deleted: report.peer_report.map(|p| PeerDeletedDto {
             vaults: p.vaults,
             items: p.items,
@@ -707,6 +773,22 @@ struct OverviewDto {
     pairings: Vec<AwaitingDto>,
     vaults: Vec<VaultDto>,
     offers: Vec<OfferDto>,
+    /// The pairings that ended since this server started.
+    ended: Vec<EndedDto>,
+}
+
+/// A server this one was paired with.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+struct EndedDto {
+    #[schema(value_type = String)]
+    peer: ServerId,
+    /// The first address it was paired at.
+    address: String,
+    /// It ended the pairing and asked this server to delete what it held because of it.
+    by_peer: bool,
+    /// Unix seconds.
+    at: u64,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -755,6 +837,7 @@ fn status_dto(s: &PeerStatus) -> StatusDto {
         down_since: s.down_since,
         last_error: s.last_error.clone(),
         key_mismatch: s.key_mismatch.as_deref().map(hex::encode),
+        refused: s.refused,
         vaults: s.vaults.iter().map(vault_status_dto).collect(),
     }
 }
@@ -825,6 +908,9 @@ fn settings_dto(settings: &VaultFederation, is_home: bool) -> VaultDto {
         held_demotion: held.first().cloned(),
         held_promotions: held,
         no_way_in: false,
+        withdrawing: Vec::new(),
+        stopped_by: Vec::new(),
+        home_stopped_sharing: false,
     }
 }
 
@@ -838,6 +924,23 @@ fn vault_dto(view: &VaultView) -> VaultDto {
     dto.waiting_changes = view.waiting.changes;
     dto.waiting_note = waiting_note(&view.waiting);
     dto.no_way_in = view.no_way_in;
+    dto.withdrawing = view
+        .withdrawing
+        .iter()
+        .map(|(peer, kept)| WithdrawingDto {
+            peer: *peer,
+            kept: kept.map(Kept::as_str),
+        })
+        .collect();
+    dto.home_stopped_sharing = view.home_stopped_sharing;
+    dto.stopped_by = view
+        .stopped_by
+        .iter()
+        .map(|(peer, kept)| WithdrawingDto {
+            peer: *peer,
+            kept: Some(kept.as_str()),
+        })
+        .collect();
     dto
 }
 
@@ -849,20 +952,6 @@ fn waiting_note(waiting: &kemlock_federation::Waiting) -> Option<String> {
         Some("counted against the last pull from each server".to_owned())
     } else {
         None
-    }
-}
-
-/// The host of an address: `https://vault.example.co:443/x` is `vault.example.co`.
-fn host_of(address: &str) -> String {
-    let bare = address
-        .split_once("://")
-        .map_or(address, |(_, rest)| rest)
-        .split('/')
-        .next()
-        .unwrap_or_default();
-    match bare.rsplit_once(':') {
-        Some((host, port)) if port.chars().all(|c| c.is_ascii_digit()) => host.to_owned(),
-        _ => bare.to_owned(),
     }
 }
 
@@ -895,7 +984,7 @@ fn awaiting_dto(awaiting: &AwaitingPeer, our_operator: &str) -> AwaitingDto {
         operator: d.operator.clone(),
         addresses: d.addresses.clone(),
         fingerprint: awaiting.words(),
-        other_organisation: d.operator != our_operator,
+        other_organisation: other_organisation(our_operator, &d.operator),
         identity_key: hex::encode(d.identity_key.as_bytes()),
         side: match awaiting.side {
             Side::Typed => "typed",
@@ -980,6 +1069,18 @@ where
             .await?
             .iter()
             .map(vault_dto)
+            .collect(),
+        ended: state
+            .federation
+            .ended()
+            .await?
+            .into_iter()
+            .map(|(peer, ended)| EndedDto {
+                peer,
+                address: ended.address,
+                by_peer: ended.by_peer,
+                at: ended.at,
+            })
             .collect(),
         offers: state
             .federation
@@ -1105,8 +1206,7 @@ where
     };
     state
         .federation
-        .pairings()
-        .confirm(peer, confirmation, now)
+        .confirm_pairing(peer, confirmation, now)
         .await?;
     Ok(Json(peer_dto(&peer_view(&state, peer).await?)))
 }
@@ -1209,23 +1309,49 @@ where
     }
 }
 
+/// `?anyway=true` on an unpairing: the admin accepts that what only the other server holds is
+/// lost.
+#[derive(Debug, Default, serde::Deserialize)]
+struct Unpair {
+    #[serde(default)]
+    anyway: bool,
+}
+
 async fn unpair_peer<S, C>(
     State(state): State<AdminState<S, C>>,
     Admin(actor): Admin,
     Path(id): Path<String>,
+    Query(asked): Query<Unpair>,
 ) -> Result<Json<UnpairDto>, ApiError>
 where
     S: FedStore + Leases + 'static,
     C: Connector + 'static,
 {
     require_step_up(&actor)?;
-    state
-        .gate
-        .audit(&actor, "federation.admin.peer_unpair", peer_target(&id))
-        .await;
-    Ok(Json(unpair_dto(
-        state.federation.unpair(parse_server(&id)?).await?,
-    )))
+    let peer = parse_server(&id)?;
+    // In a task of its own: a request that is cut off must not leave the pairing half ended.
+    let unpairing = tokio::spawn(async move {
+        // Recorded before anything is sent, so a restart midway leaves a trace.
+        let action = if asked.anyway {
+            "federation.admin.peer_unpair_anyway_asked"
+        } else {
+            "federation.admin.peer_unpair_asked"
+        };
+        state.gate.audit(&actor, action, peer_target(&id)).await;
+        let done = state.federation.unpair(peer, asked.anyway).await;
+        let action = match (&done, asked.anyway) {
+            (Ok(_), false) => "federation.admin.peer_unpair",
+            (Ok(_), true) => "federation.admin.peer_unpair_anyway",
+            (Err(_), false) => "federation.admin.peer_unpair_refused",
+            (Err(_), true) => "federation.admin.peer_unpair_anyway_refused",
+        };
+        state.gate.audit(&actor, action, peer_target(&id)).await;
+        done
+    });
+    let done = unpairing
+        .await
+        .map_err(|_| FedError::Store("the unpairing stopped".to_owned()))?;
+    Ok(Json(unpair_dto(done?)))
 }
 
 async fn vaults<S, C>(

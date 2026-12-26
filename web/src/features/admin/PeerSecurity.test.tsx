@@ -79,6 +79,16 @@ describe('PeerSecurityView', () => {
     expect(within(dialog).getByText(/^These vaults still list this server: Family, Side projects\. /)).toBeInTheDocument();
   });
 
+  it('names three of them and counts the rest', async () => {
+    const user = userEvent.setup();
+    view({ namedIn: ['a@example.co', 'b@example.co', 'Space 55555555', 'd@example.co', 'e@example.co'] });
+    await user.click(screen.getByRole('button', { name: 'Revoke and pair again' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByText(/^These vaults still list this server: a@example\.co, b@example\.co, Space 55555555 and 2 more\. /),
+    ).toBeInTheDocument();
+  });
+
   it('asks about no vault when none lists the peer', async () => {
     const user = userEvent.setup();
     view({ namedIn: [] });

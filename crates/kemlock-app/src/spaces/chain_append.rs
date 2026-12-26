@@ -970,8 +970,8 @@ fn id_of_collection(id: kemlock_domain::spaces::CollectionId) -> sc::Id {
     *id.as_bytes()
 }
 
-/// A4: only the home accepts records, and after a promotion only the `fence` that names this
-/// server and the promotion, then records of that epoch.
+/// A4: only the home accepts records, and after a promotion only the `fence`s that name the
+/// promotions the chain hasn't taken yet, oldest first, then records of the current epoch.
 fn check_home(gate: Option<&HomeGate>, state: &sc::State, rec: &Record) -> Result<(), AppendError> {
     let Some(gate) = gate else {
         return Ok(());
@@ -993,27 +993,39 @@ fn check_home(gate: Option<&HomeGate>, state: &sc::State, rec: &Record) -> Resul
     match state.epoch.cmp(&gate.epoch) {
         std::cmp::Ordering::Equal if !is_fence => Ok(()),
         std::cmp::Ordering::Equal => Err(bad("a fence follows a promotion of the home")),
-        std::cmp::Ordering::Less => match &rec.body {
-            Body::Fence { home, promotion }
-                if rec.epoch == gate.epoch
-                    && *home == gate.server
-                    && gate.promotion.is_none_or(|p| p == *promotion) =>
-            {
-                Ok(())
-            }
-            _ => Err(bad(
-                "after a promotion this server takes only the fence that names it and the \
-                 promotion, signed by an Owner",
-            )),
-        },
+        std::cmp::Ordering::Less if takes_fence(gate, state.epoch, rec) => Ok(()),
+        std::cmp::Ordering::Less => Err(bad(
+            "after a promotion this server takes only the fence that names the next promotion \
+             and its home, signed by an Owner",
+        )),
         std::cmp::Ordering::Greater => Err(bad(
             "the chain's epoch is ahead of the space's federation epoch",
         )),
     }
 }
 
+/// Whether `rec` is the `fence` a chain at `epoch` needs next: the one of the epoch after it,
+/// naming that epoch's promotion and the server it made the home. For the current epoch that is
+/// this server.
+fn takes_fence(gate: &HomeGate, epoch: u32, rec: &Record) -> bool {
+    let Body::Fence { home, promotion } = &rec.body else {
+        return false;
+    };
+    if Some(rec.epoch) != epoch.checked_add(1) {
+        return false;
+    }
+    if rec.epoch == gate.epoch {
+        *home == gate.server && gate.promotion.is_none_or(|p| p == *promotion)
+    } else {
+        gate.earlier
+            .iter()
+            .any(|e| e.epoch == rec.epoch && e.home == *home && e.promotion == *promotion)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::chain::EarlierPromotion;
     use super::*;
 
     fn rec(body: Body, epoch: u32) -> Record {
@@ -1047,6 +1059,7 @@ mod tests {
         epoch: 2,
         server: [7; 16],
         promotion: Some([8; 32]),
+        earlier: Vec::new(),
     };
 
     fn reason(r: Result<(), AppendError>) -> Option<Reason> {
@@ -1054,6 +1067,49 @@ mod tests {
             Err(AppendError::Refused { error, .. }) => Some(error.reason),
             _ => None,
         }
+    }
+
+    #[test]
+    fn a_chain_that_missed_promotions_takes_one_fence_for_each_in_order() {
+        // Promoted to server 6 at epoch 2, then back to server 7 (this one) at epoch 3.
+        let gate = HomeGate {
+            epoch: 3,
+            promotion: Some([9; 32]),
+            earlier: vec![EarlierPromotion {
+                epoch: 2,
+                home: [6; 16],
+                promotion: [8; 32],
+            }],
+            ..GATE
+        };
+        let refused = |state: &sc::State, record: Record| {
+            reason(check_home(Some(&gate), state, &record)) == Some(Reason::BadEpoch)
+        };
+        let state = state_at(1);
+        assert!(check_home(Some(&gate), &state, &rec(fence([6; 16], [8; 32]), 2)).is_ok());
+        for bad in [
+            // No skipping to the current promotion, and no other record first.
+            rec(fence([7; 16], [9; 32]), 3),
+            rec(fence([7; 16], [9; 32]), 2),
+            rec(Body::RecoveryKeyClear, 1),
+            // The epoch-2 fence names the epoch-2 promotion and its home.
+            rec(fence([7; 16], [8; 32]), 2),
+            rec(fence([6; 16], [9; 32]), 2),
+        ] {
+            assert!(refused(&state, bad));
+        }
+        // With the first fence in, only the second is taken.
+        let state = state_at(2);
+        assert!(refused(&state, rec(Body::RecoveryKeyClear, 2)));
+        assert!(refused(&state, rec(fence([6; 16], [8; 32]), 3)));
+        assert!(check_home(Some(&gate), &state, &rec(fence([7; 16], [9; 32]), 3)).is_ok());
+        assert!(check_home(Some(&gate), &state_at(3), &rec(Body::RecoveryKeyClear, 3)).is_ok());
+        // A promotion this server no longer keeps can't be named.
+        let gate = HomeGate {
+            earlier: Vec::new(),
+            ..gate
+        };
+        assert!(check_home(Some(&gate), &state_at(1), &rec(fence([6; 16], [8; 32]), 2)).is_err());
     }
 
     #[test]

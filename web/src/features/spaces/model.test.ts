@@ -31,7 +31,11 @@ import {
   AlreadyInSpace,
   ChainConflict,
   type SpaceDeps,
+  SpaceMoved,
   SpaceNotChecked,
+  type SpaceServers,
+  confirmMove,
+  spaceMove,
   acceptUnsignedSpace,
   canManageUsers,
   canReplaceKeys,
@@ -1318,6 +1322,14 @@ describe('sealing again what a replacement left under an old key', () => {
     expect(phases.at(-1)).toEqual(['sending', 2, 2]);
   });
 
+  it('goes on in a space whose home moved, as its items are still taken there', async () => {
+    const all = [item(1, INFRA, 1)];
+    const { spaceDeps, api, loaded } = await leftOver(all, all);
+    const moved = { ...loaded, moved: { kind: 'owner' as const } };
+    expect(await resealItems(spaceDeps, moved)).toEqual({ rewritten: 1, stuck: 0 });
+    expect(api.putBatch).toHaveBeenCalledTimes(1);
+  });
+
   it('signs what it seals again, the signature binding the collection of each item', async () => {
     const all = [item(1, INFRA, 1), item(2, INFRA, 1)];
     const { spaceDeps, api, crypto, loaded } = await leftOver(all, all);
@@ -1371,5 +1383,185 @@ describe('sealing again what a replacement left under an old key', () => {
     expect(await resealItems(run.spaceDeps, loaded)).toEqual({ rewritten: 0, stuck: 1 });
     expect(run.crypto.resealings).toEqual([]);
     expect(await resealItems(run.spaceDeps, detail())).toEqual({ rewritten: 0, stuck: 0 });
+  });
+});
+
+describe("a space whose home moved", () => {
+  const server = (serverId: string, role: 'home' | 'replica') => ({
+    serverId,
+    address: `https://${serverId}.example`,
+    identityKey: `key-${serverId}`,
+    role,
+  });
+  /** This server is `here`, the home; `there` was the home before it. */
+  const held = (over: Partial<SpaceServers> = {}): SpaceServers => ({
+    vault: `space:${SPACE}`,
+    serverId: 'here',
+    epoch: 2,
+    servers: [server('here', 'home'), server('there', 'replica')],
+    promotion: 'p2',
+    ...over,
+  });
+  const keyed = (id: string) => ({ server: id, identityKey: `key-${id}` });
+
+  it('is asked nothing while its chain is at the home’s epoch', () => {
+    expect(spaceMove({ epoch: 2 }, held(), true)).toBeUndefined();
+  });
+
+  it('has its Owner sign one move, which must have made this server the home', () => {
+    expect(spaceMove({ epoch: 1 }, held(), true)).toEqual({
+      kind: 'sign',
+      address: 'https://here.example',
+      moves: [{ epoch: 2, promotion: 'p2', servers: [keyed('here')] }],
+    });
+  });
+
+  it('signs the current move under the key that verifies it, after the home rotated its own', () => {
+    expect(spaceMove({ epoch: 1 }, held({ promotionKey: 'key-before' }), true)).toMatchObject({
+      kind: 'sign',
+      moves: [{ epoch: 2, promotion: 'p2', servers: [{ server: 'here', identityKey: 'key-before' }] }],
+    });
+  });
+
+  /** A move to a home that has since been unpaired: the server gave its key with the record. */
+  const through = { promotion: 'p2', serverId: 'gone', identityKey: 'key-gone' };
+
+  it('signs each move it missed, oldest first, each under the key of the home it made', () => {
+    const twice = held({ epoch: 3, promotion: 'p3', earlierPromotions: [through] });
+    expect(spaceMove({ epoch: 1 }, twice, true)).toMatchObject({
+      kind: 'sign',
+      moves: [
+        { epoch: 2, promotion: 'p2', servers: [keyed('gone')] },
+        { epoch: 3, promotion: 'p3', servers: [keyed('here')] },
+      ],
+    });
+    // Only the records the chain hasn't named.
+    expect(spaceMove({ epoch: 2 }, twice, true)).toMatchObject({
+      moves: [{ epoch: 3, promotion: 'p3', servers: [keyed('here')] }],
+    });
+  });
+
+  it('signs nothing without a record for every move', () => {
+    expect(spaceMove({ epoch: 1 }, held({ epoch: 3 }), true)).toEqual({ kind: 'unproven' });
+    expect(spaceMove({ epoch: 1 }, held({ promotion: null }), true)).toEqual({ kind: 'unproven' });
+    // A record whose home's key the server no longer holds proves nothing.
+    const keyless = { promotion: 'p2', serverId: 'gone' };
+    expect(spaceMove({ epoch: 1 }, held({ epoch: 3, promotion: 'p3', earlierPromotions: [keyless] }), true)).toEqual({
+      kind: 'unproven',
+    });
+  });
+
+  it('leaves it to an Owner, at the home', () => {
+    expect(spaceMove({ epoch: 1 }, held(), false)).toEqual({ kind: 'owner' });
+    expect(spaceMove({ epoch: 1 }, held({ serverId: 'there' }), true)).toEqual({
+      kind: 'owner',
+      address: 'https://here.example',
+      you: true,
+    });
+  });
+
+  const moved = (loaded: ReturnType<typeof chainedDeps>['loaded']) => ({
+    ...loaded,
+    moved: spaceMove({ epoch: 1 }, held({ epoch: 3, promotion: 'p3', earlierPromotions: [through] }), true)!,
+  });
+
+  it('is told of the move when it is opened', async () => {
+    const { spaceDeps } = chainedDeps();
+    const open = { ...spaceDeps, servers: async () => held() };
+    expect((await loadSpaceDetail(open, SPACE)).moved?.kind).toBe('sign');
+    expect((await loadSpaceDetail({ ...spaceDeps, servers: async () => null }, SPACE)).moved).toBeUndefined();
+    // A server list that can't be read asks nothing: the home refuses a change by itself.
+    const failing = {
+      ...spaceDeps,
+      servers: async () => {
+        throw new NetworkError('offline');
+      },
+    };
+    expect((await loadSpaceDetail(failing, SPACE)).moved).toBeUndefined();
+  });
+
+  it('refuses every change about its people until the move is confirmed, saying why', async () => {
+    const { spaceDeps, loaded, api } = chainedDeps();
+    const detail = moved(loaded);
+    for (const change of [
+      () => grantAccess(spaceDeps, detail, { collection: FINANCE, grantee: `user:${LEE}`, permission: 'view' }),
+      () => changeRole(spaceDeps, detail, LEE, 'admin', []),
+      () => setPolicies(spaceDeps, detail, {}),
+    ]) {
+      await expect(change()).rejects.toBeInstanceOf(SpaceMoved);
+    }
+    expect(api.appendChain).not.toHaveBeenCalled();
+  });
+
+  /** The fake worker's chain moves to the next epoch with each fence the server takes. */
+  function movingChain() {
+    const run = chainedDeps();
+    const fenced = () => {
+      const chain = run.crypto.chain as ChainView;
+      run.crypto.chain = { ...chain, epoch: chain.epoch + 1 };
+    };
+    run.api.appendChain.mockImplementation(async () => {
+      fenced();
+      return { link: 'bGluaw', seq: 0 };
+    });
+    // More than the head the worker holds, so each read verifies the chain again.
+    const record = { entry: 'ZQ', signature: 'cw' };
+    run.api.chain.mockResolvedValue([record, record]);
+    return { ...run, fenced };
+  }
+  const p2 = { action: 'fence', promotion: 'p2', servers: [keyed('gone')] };
+  const p3 = { action: 'fence', promotion: 'p3', servers: [keyed('here')] };
+  const conflict = () =>
+    new ApiError(409, { type: 'urn:kemlock:problem:space-chain-conflict', title: 'The chain moved', status: 409 });
+
+  it('confirms each move with a fence of its own, one request each, in order', async () => {
+    const { spaceDeps, loaded, api, crypto } = movingChain();
+    await confirmMove(spaceDeps, moved(loaded));
+    expect(crypto.changes).toEqual([p2, p3]);
+    expect(api.appendChain).toHaveBeenCalledTimes(2);
+  });
+
+  it('passes over a move another Owner confirmed while this one was being sent', async () => {
+    const { spaceDeps, loaded, api, crypto, fenced } = movingChain();
+    api.appendChain.mockImplementationOnce(async () => {
+      fenced();
+      throw conflict();
+    });
+    await confirmMove(spaceDeps, moved(loaded));
+    // The first was signed once and not again; only the second went in from here.
+    expect(crypto.changes).toEqual([p2, p3]);
+    expect(api.appendChain).toHaveBeenCalledTimes(2);
+  });
+
+  it('succeeds with nothing left to sign, from a page that hadn’t read that it was done', async () => {
+    const { spaceDeps, loaded, api, crypto, fenced } = movingChain();
+    const detail = moved(loaded);
+    fenced();
+    fenced();
+    await confirmMove(spaceDeps, detail);
+    expect(crypto.changes).toEqual([]);
+    expect(api.appendChain).not.toHaveBeenCalled();
+  });
+
+  it('signs only the move still missing after one went in and the next failed', async () => {
+    const { spaceDeps, loaded, api, crypto } = movingChain();
+    const detail = moved(loaded);
+    api.appendChain.mockImplementationOnce(api.appendChain.getMockImplementation()!);
+    api.appendChain.mockImplementationOnce(async () => {
+      throw new NetworkError('offline');
+    });
+    await expect(confirmMove(spaceDeps, detail)).rejects.toBeInstanceOf(NetworkError);
+    await confirmMove(spaceDeps, detail);
+    expect(crypto.changes).toEqual([p2, p3, p3]);
+  });
+
+  it('sends nothing for a record the worker refuses', async () => {
+    const { spaceDeps, loaded, api, crypto } = chainedDeps();
+    crypto.built = { ok: false, reason: 'bad promotion', seq: null };
+    await expect(confirmMove(spaceDeps, moved(loaded))).rejects.toMatchObject({
+      name: 'FenceRefused',
+      reason: 'bad promotion',
+    });
+    expect(api.appendChain).not.toHaveBeenCalled();
   });
 });

@@ -148,6 +148,12 @@ describe('openSend', () => {
     const broken = deps({ open: () => Promise.reject(new Error('offline')) });
     expect(await openSend(broken, link)).toEqual({ state: 'failed' });
   });
+
+  it("says when only the sender's home server may open it and that one is away", async () => {
+    const link = { accessId: ACCESS_ID, key: 'A'.repeat(43) };
+    const away = deps({ open: () => Promise.reject(problem(503, 'send-home-unavailable')) });
+    expect(await openSend(away, link)).toEqual({ state: 'home-away' });
+  });
 });
 
 describe('downloadFile', () => {

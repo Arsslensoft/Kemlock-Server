@@ -2,8 +2,8 @@
 
 use super::view::MaybeView;
 use crate::dto::{
-    BatchResponse, ClearSignedWritesRequest, ItemDto, ResolveResponse, SiblingSetDto,
-    SignedWritesDto, SyncBody, SyncQuery, SyncResponse,
+    BatchResponse, ClearSignedWritesRequest, ItemDto, ResolveRequest, ResolveResponse,
+    SiblingSetDto, SignedWritesDto, SyncBody, SyncQuery, SyncResponse,
 };
 use crate::extract::{Authed, BatchBody, Body};
 use crate::problem::{Problem, rate_limited};
@@ -18,13 +18,14 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use kemlock_app::federation_view::{FederationView, Resolution, SiblingSet};
 use kemlock_app::ports::{ItemStore, StoreError, TokenSigner, UserRepo};
 use kemlock_app::signed_writes::SetSignedWrites;
 use kemlock_app::spaces::sync_owners::owners_of;
-use kemlock_app::spaces::{SpaceRepo, SpacesError};
+use kemlock_app::spaces::{SpaceAccess, SpaceRepo, SpacesError};
 use kemlock_app::{AppError, SyncOutcome, b64url};
 use kemlock_domain::spaces::CollectionId;
-use kemlock_domain::{ItemId, Owner, Revision, SyncCursor};
+use kemlock_domain::{ItemId, Owner, Revision, SyncCursor, UserId};
 use std::collections::BTreeMap;
 
 /// A revision from an `If-Match` value: `4`, `"4"` or `W/"4"`.
@@ -57,6 +58,14 @@ fn expected_revision(headers: &HeaderMap) -> Result<Option<Revision>, Problem> {
         )),
     }
 }
+
+/// The most ciphertext the sibling sets of one answer carry together, and the most versions of one
+/// set: the apps read no set of more, and refuse the whole page that holds one.
+const MAX_SIBLING_BYTES: usize = 2 * 1024 * 1024;
+const MAX_SIBLING_VERSIONS: usize = 64;
+/// The most bytes the items, the cursor and the sibling sets of one answer take together. The apps
+/// read no answer over 8 MiB; the rest is for what wraps them.
+const MAX_SIBLING_ANSWER_BYTES: usize = 8 * 1024 * 1024 - 256 * 1024;
 
 /// The longest cursor repeated as an ETag. A cursor grows with the spaces and servers it covers,
 /// and a header of many KiB is refused by proxies; the body has the cursor whatever its length.
@@ -466,28 +475,26 @@ where
                     .into_iter()
                     .collect()
             };
-            // The siblings of the account's own vault, listed on every page that isn't a 304, so a
-            // device that has just synced a head sees what sits beside it.
-            let siblings: Vec<SiblingSetDto> = match view {
-                Some(view) => view
-                    .siblings(Owner::User(caller.actor().user))
-                    .await
-                    .map_err(|e| Problem::from(AppError::from(e)))?
-                    .iter()
-                    .map(SiblingSetDto::from_set)
-                    .collect(),
-                None => Vec::new(),
+            let items: Vec<ItemDto> = page
+                .items
+                .iter()
+                .map(|i| {
+                    ItemDto::from_item(i)
+                        .in_collection(collections.get(&i.id).copied())
+                        .held(page.held.contains(&i.id))
+                })
+                .collect();
+            // Listed on the last page, once, so a device that has just synced a head sees what
+            // sits beside it.
+            let siblings = match view {
+                Some(view) if !more => {
+                    let taken = (items.as_slice(), cursor.as_str());
+                    siblings_for(env, &*view, caller.actor().user, taken).await?
+                }
+                _ => Vec::new(),
             };
             let mut response = Json(SyncResponse {
-                items: page
-                    .items
-                    .iter()
-                    .map(|i| {
-                        ItemDto::from_item(i)
-                            .in_collection(collections.get(&i.id).copied())
-                            .held(page.held.contains(&i.id))
-                    })
-                    .collect(),
+                items,
                 cursor,
                 more,
                 siblings,
@@ -499,6 +506,98 @@ where
             Ok(response)
         }
     }
+}
+
+/// The siblings of everything the account syncs: its own vault and each space it is confirmed in.
+/// The same owners as the items, so nobody is sent a version of an item they aren't sent, and each
+/// version of a space's item names the item's collection, as the item does. Only as many as the
+/// answer has room for beside `taken`, its items and cursor ([`sets_that_fit`]).
+async fn siblings_for<S, P, K, R>(
+    env: &Env<S, P, K, R>,
+    view: &dyn FederationView,
+    user: UserId,
+    taken: (&[ItemDto], &str),
+) -> Result<Vec<SiblingSetDto>, Problem>
+where
+    S: Store,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+    R: SpaceRepo + Clone + 'static,
+{
+    let owners = owners_of(&env.spaces, user).await?;
+    let sets = view
+        .siblings_of(&owners)
+        .await
+        .map_err(|e| Problem::from(AppError::from(e)))?;
+    let shared: Vec<ItemId> = sets
+        .iter()
+        .filter(|set| matches!(set.siblings.first(), Some(i) if matches!(i.owner, Owner::Space(_))))
+        .map(|set| set.item)
+        .collect();
+    let collections: BTreeMap<ItemId, CollectionId> = if shared.is_empty() {
+        BTreeMap::new()
+    } else {
+        env.spaces
+            .item_collections(&shared)
+            .await
+            .map_err(SpacesError::from)?
+            .into_iter()
+            .collect()
+    };
+    if sets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (items, cursor) = taken;
+    let room = MAX_SIBLING_ANSWER_BYTES.saturating_sub(encoded_len(items) + cursor.len());
+    Ok(sets_that_fit(sets, &collections, room))
+}
+
+/// The bytes `value` takes in an answer.
+fn encoded_len<T: serde::Serialize + ?Sized>(value: &T) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len())
+}
+
+/// The sets that go in an answer with `room` bytes left for them: the account's own vault's first,
+/// then each space's, by item. The order doesn't change, so a set left out comes round once those
+/// before it are resolved. Only whole sets: a released app resolves without naming versions, which
+/// would drop any it was never shown. A set over [`MAX_SIBLING_BYTES`] by itself goes alone, once
+/// no other is listed.
+fn sets_that_fit(
+    mut sets: Vec<SiblingSet>,
+    collections: &BTreeMap<ItemId, CollectionId>,
+    room: usize,
+) -> Vec<SiblingSetDto> {
+    sets.retain(|set| set.siblings.len() <= MAX_SIBLING_VERSIONS);
+    // An account's own vault sorts before every space.
+    sets.sort_by_key(|set| (set.siblings.first().map(|i| i.owner), set.item));
+    let listed_as = |set: &SiblingSet| {
+        SiblingSetDto::from_set(set).in_collection(collections.get(&set.item).copied())
+    };
+    let (mut listed, mut bytes, mut left) = (Vec::new(), 0, room);
+    for set in &sets {
+        let ciphertext: usize = set
+            .siblings
+            .iter()
+            .filter_map(|version| version.ciphertext.as_ref().map(Vec::len))
+            .sum();
+        if bytes + ciphertext > MAX_SIBLING_BYTES {
+            continue;
+        }
+        let dto = listed_as(set);
+        let size = encoded_len(&dto);
+        if size <= left {
+            (bytes, left) = (bytes + ciphertext, left - size);
+            listed.push(dto);
+        }
+    }
+    if listed.is_empty() {
+        listed.extend(
+            sets.iter()
+                .map(listed_as)
+                .find(|dto| encoded_len(dto) <= room),
+        );
+    }
+    listed
 }
 
 /// The problem for a store that wouldn't resolve: a head already sent to a peer can no longer
@@ -518,14 +617,16 @@ fn resolve_problem(e: StoreError) -> Problem {
 }
 
 /// `POST /kem/v1/items/{id}/siblings/resolve`: the device merged the item's siblings and wrote
-/// the result as a new revision; this drops the siblings and names them in that revision's
-/// lineage. 404 for an item outside the caller's own vault, and when the server has no
+/// the result as a new revision; this drops the siblings it names (with none named, those of a
+/// revision below the head's) and names them in that revision's lineage. For an item of the caller's own vault, or of a space by a member who may edit its
+/// collection (403 otherwise); 404 for an item the caller doesn't sync, and when the server has no
 /// federation; 409 when the revision was already sent to a peer.
 async fn resolve_siblings<S, P, K, R>(
     State(env): State<Env<S, P, K, R>>,
     caller: Caller,
     MaybeView(view): MaybeView,
     Path(id): Path<String>,
+    body: Body,
 ) -> Result<Json<ResolveResponse>, Problem>
 where
     S: Store,
@@ -536,16 +637,43 @@ where
     let id: ItemId = id
         .parse()
         .map_err(|_| Problem::bad_request("the item id isn't a UUID"))?;
+    let merged = if body.is_empty() {
+        None
+    } else {
+        body.json::<ResolveRequest>()?.merged()?
+    };
     let view = view.ok_or_else(Problem::not_found)?;
-    let owner = Owner::User(caller.actor().user);
-    let stored = ItemStore::get(&env.api.store, id)
+    let user = caller.actor().user;
+    let owner = ItemStore::get(&env.api.store, id)
         .await
-        .map_err(|e| Problem::from(AppError::from(e)))?;
-    if stored.is_none_or(|item| item.owner != owner) {
+        .map_err(|e| Problem::from(AppError::from(e)))?
+        .ok_or_else(Problem::not_found)?
+        .owner;
+    // Someone who isn't sent the item learns nothing of it.
+    if !owners_of(&env.spaces, user).await?.contains(&owner) {
         return Err(Problem::not_found());
     }
+    if let Owner::Space(space) = owner {
+        let collection = env
+            .spaces
+            .item_collections(&[id])
+            .await
+            .map_err(SpacesError::from)?
+            .first()
+            .map(|(_, collection)| *collection)
+            .ok_or_else(Problem::not_found)?;
+        // Dropping a version takes the right that writing the item takes.
+        SpaceAccess::load_and_authorize(&env.spaces, user, space, collection, None).await?;
+    }
     let resolved = view
-        .resolve_siblings(owner, id)
+        .resolve_siblings(
+            owner,
+            id,
+            Resolution {
+                actor: user,
+                merged,
+            },
+        )
         .await
         .map_err(resolve_problem)?;
     Ok(Json(ResolveResponse { resolved }))

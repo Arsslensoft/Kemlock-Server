@@ -22,6 +22,7 @@
 use super::attempts;
 use super::guard;
 use super::new_device::announce;
+use super::profile::require_allowed;
 use super::two_step::{
     Adding, ProofRequest, announce_change, has_password_or_step, methods_on, proof_steps,
     require_proof, require_proof_to_add,
@@ -542,6 +543,7 @@ where
     M: Send + Sync + 'static,
 {
     guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
+    require_allowed(&api.store, authed.actor.user).await?;
     let options = manage(&api, &runtime)
         .start_registration(authed.actor.user)
         .await?;
@@ -571,6 +573,7 @@ where
         &format!("passkey:{}", authed.actor.user),
         now,
     )?;
+    require_allowed(&api.store, authed.actor.user).await?;
     let prf = match request.prf {
         Some(prf) => Some(PrfWrap {
             wrapped_key: decode("prf.wrappedKey", &prf.wrapped_key)?,

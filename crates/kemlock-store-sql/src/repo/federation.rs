@@ -8,8 +8,11 @@
 //! device writes queue instead of interleaving. It decides with `kemlock_federation::conflict`,
 //! the same code the in-memory store uses.
 
+use super::federation_forget::{
+    drop_pending_offers, former_peer_key, release_copies_of, release_members_of_the_gone,
+};
 use crate::convert::{corrupt, from_i64, to_i64};
-use crate::error::StoreResult;
+use crate::error::{StoreResult, map_db};
 use crate::store::SqlStore;
 use crate::tables::federation::{
     change_meta, home_records, item_siblings, peer_cursors, peer_log_switches, peers,
@@ -26,7 +29,10 @@ use crate::tables::federation_wiring::{
 };
 use crate::tables::items::{self, owner_parts};
 use crate::tables::space_tables::item_collections;
-use crate::tables::{auth_requests, changes, devices, email_changes, refresh_tokens, server_meta};
+use crate::tables::{
+    auth_requests, changes, devices, email_changes, refresh_tokens, server_meta, settings,
+};
+use kemlock_app::federation_view::Resolution;
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{Item, ItemId, Owner, Revision, ServerId, UserId, VersionVector};
 use kemlock_federation::FedError;
@@ -42,12 +48,13 @@ use kemlock_federation::ports::{
 };
 use kemlock_federation::wire::{ChangeKey, pack_keys, unpack_keys};
 use sea_orm::ActiveValue::{NotSet, Set};
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     AccessMode, ColumnTrait, Condition, DatabaseTransaction, DbBackend, EntityTrait,
     IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 use std::collections::{HashMap, HashSet};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 fn fed(e: FedError) -> StoreError {
@@ -185,6 +192,54 @@ pub(super) async fn lock_meta(txn: &DatabaseTransaction) -> Result<(), StoreErro
     Ok(())
 }
 
+/// The home changed the servers of a vault: queues an erasure for each one it left out, which
+/// the replication job passes on, and drops what was queued for those it names.
+async fn queue_withdrawals(
+    txn: &DatabaseTransaction,
+    held: &VaultFederation,
+    next: &VaultFederation,
+) -> Result<(), StoreError> {
+    let (owner_type, owner_id) = owner_parts(next.owner);
+    if !next.replicas.is_empty() {
+        federation_erasures::Entity::delete_many()
+            .filter(federation_erasures::Column::OwnerType.eq(owner_type))
+            .filter(federation_erasures::Column::OwnerId.eq(owner_id))
+            .filter(federation_erasures::Column::Peer.is_in(next.replicas.iter().map(|p| p.0)))
+            .exec(txn)
+            .await
+            .store()?;
+    }
+    let queued_at = OffsetDateTime::now_utc().unix_timestamp();
+    for peer in held.replicas.iter().filter(|p| !next.replicas.contains(p)) {
+        let queued = federation_erasures::Entity::insert(federation_erasures::ActiveModel {
+            peer: Set(peer.0),
+            owner_type: Set(owner_type),
+            owner_id: Set(owner_id),
+            queued_at: Set(queued_at),
+        })
+        .on_conflict(
+            OnConflict::columns([
+                federation_erasures::Column::Peer,
+                federation_erasures::Column::OwnerType,
+                federation_erasures::Column::OwnerId,
+            ])
+            .do_nothing_on([
+                federation_erasures::Column::Peer,
+                federation_erasures::Column::OwnerType,
+                federation_erasures::Column::OwnerId,
+            ])
+            .to_owned(),
+        )
+        .exec(txn)
+        .await;
+        match queued {
+            Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => {}
+            Err(err) => return Err(map_db(err)),
+        }
+    }
+    Ok(())
+}
+
 /// Writes a vault's federation row, and for a personal vault that is federated, or homed here
 /// whatever its policy, moves the account copy's marker to the vault's home with it: after a
 /// promotion the copy follows the new home, so that unpairing the old one can't take the account
@@ -254,6 +309,14 @@ pub(super) async fn write_vault(
             .exec(txn)
             .await
             .store()?;
+        if me == Some(vault.home.0) {
+            drop_pending_offers(txn, user).await?;
+        }
+    }
+    if let Owner::Space(space) = vault.owner
+        && me == Some(vault.home.0)
+    {
+        release_members_of_the_gone(txn, space, vault.home).await?;
     }
     Ok(())
 }
@@ -356,6 +419,21 @@ fn uncovered_siblings(since: &VersionVector) -> Condition {
         );
     }
     any.add(item_siblings::Column::Origin.is_not_in(known))
+}
+
+/// Whether `owner` has a version, head or sibling, that `since` does not cover.
+pub(super) async fn holds_uncovered(
+    txn: &DatabaseTransaction,
+    owner: Owner,
+    since: &VersionVector,
+) -> Result<bool, StoreError> {
+    let mut heads = items::Entity::find().filter(items_of(owner));
+    let mut siblings = item_siblings::Entity::find().filter(siblings_of(owner));
+    if !since.is_empty() {
+        heads = heads.filter(uncovered_items(since));
+        siblings = siblings.filter(uncovered_siblings(since));
+    }
+    Ok(heads.one(txn).await.store()?.is_some() || siblings.one(txn).await.store()?.is_some())
 }
 
 /// The head of an item and its siblings.
@@ -817,16 +895,28 @@ async fn resolve_in(
     server: ServerId,
     owner: Owner,
     id: ItemId,
+    resolution: &Resolution,
 ) -> Result<u64, StoreError> {
     lock_meta(txn).await?;
+    if let Owner::Space(space) = owner {
+        super::spaces::authorize_resolve(txn, resolution.actor, space, id).await?;
+    }
     let (head, siblings) = held_versions(txn, id).await?;
     let Some(head) = head else {
         return Ok(0);
     };
-    if head.owner != owner || siblings.is_empty() {
+    if head.owner != owner {
         return Ok(0);
     }
+    // A version that stays is no part of what the head replaced.
     let sibling_keys = keys_of(&siblings);
+    let dropped: Vec<Item> = siblings
+        .into_iter()
+        .filter(|sibling| resolution.drops(sibling, head.revision))
+        .collect();
+    if dropped.is_empty() {
+        return Ok(0);
+    }
     let (lineage, signature) = ensure_meta(txn, server, &head, &sibling_keys).await?;
     if signature.is_some() {
         return Err(StoreError::Backend(
@@ -834,8 +924,8 @@ async fn resolve_in(
                 .to_owned(),
         ));
     }
-    // The siblings go to the front of the lineage, latest first.
-    let mut ordered = siblings.clone();
+    // The siblings dropped go to the front of the lineage, latest first.
+    let mut ordered = dropped.clone();
     ordered.sort_by_key(|i| std::cmp::Reverse((i.change.hlc, ChangeKey::of(&i.change))));
     let mut combined: Vec<ChangeKey> = ordered.iter().map(|i| ChangeKey::of(&i.change)).collect();
     for key in lineage {
@@ -855,12 +945,22 @@ async fn resolve_in(
         .exec(txn)
         .await
         .store()?;
+    let mut gone = Condition::any();
+    for sibling in &dropped {
+        let key = ChangeKey::of(&sibling.change);
+        gone = gone.add(
+            Condition::all()
+                .add(item_siblings::Column::Origin.eq(key.origin.0))
+                .add(item_siblings::Column::Seq.eq(to_i64(key.seq, "sequence number")?)),
+        );
+    }
     item_siblings::Entity::delete_many()
         .filter(item_siblings::Column::ItemId.eq(id.0))
+        .filter(gone)
         .exec(txn)
         .await
         .store()?;
-    Ok(siblings.len() as u64)
+    Ok(dropped.len() as u64)
 }
 
 impl ReplicaStore for SqlStore {
@@ -1095,7 +1195,7 @@ impl ReplicaStore for SqlStore {
             Ok(_) => Ok(()),
             // Pinned already, or by another write between the read and this one.
             Err(err) if crate::error::is_unique_violation(&err) => Ok(()),
-            Err(err) => Err(crate::error::map_db(err)),
+            Err(err) => Err(map_db(err)),
         }
     }
 
@@ -1186,9 +1286,14 @@ impl ReplicaStore for SqlStore {
             .collect()
     }
 
-    async fn resolve_siblings(&self, owner: Owner, item: ItemId) -> Result<u64, StoreError> {
+    async fn resolve_siblings(
+        &self,
+        owner: Owner,
+        item: ItemId,
+        resolution: &Resolution,
+    ) -> Result<u64, StoreError> {
         let txn = self.writer().begin().await.store()?;
-        let result = resolve_in(&txn, self.origin(), owner, item).await;
+        let result = resolve_in(&txn, self.origin(), owner, item, resolution).await;
         finish(txn, result).await
     }
 }
@@ -1278,6 +1383,24 @@ impl PeerRepo for SqlStore {
                 }
             }
             write_vault(&txn, &vault).await?;
+        }
+        // The accounts copied from it are not left marked as copies of a server that is gone.
+        release_copies_of(&txn, id, me).await?;
+        if let Some(address) = peers::Entity::find_by_id(id.0)
+            .one(&txn)
+            .await
+            .store()?
+            .and_then(|peer| peer.addresses.lines().next().map(str::to_owned))
+        {
+            let row = settings::ActiveModel {
+                key: Set(former_peer_key(id.0)),
+                value: Set(address),
+            };
+            settings::Entity::delete_by_id(former_peer_key(id.0))
+                .exec(&txn)
+                .await
+                .store()?;
+            settings::Entity::insert(row).exec(&txn).await.store()?;
         }
         vault_offers::Entity::delete_many()
             .filter(vault_offers::Column::Home.eq(id.0))
@@ -1441,6 +1564,12 @@ impl VaultRepo for SqlStore {
             return Ok(false);
         }
         write_vault(&txn, next).await?;
+        let me = self.origin();
+        if next.home == me
+            && let Some(held) = held.filter(|held| held.home == me)
+        {
+            queue_withdrawals(&txn, &held, next).await?;
+        }
         txn.commit().await.store()?;
         Ok(true)
     }
@@ -1517,11 +1646,16 @@ impl VaultRepo for SqlStore {
         if exists {
             return Ok(false);
         }
-        home_records::Entity::insert(home_records::active(stored)?)
+        // Another pass may have written this index since the read above: the key says so.
+        match home_records::Entity::insert(home_records::active(stored)?)
             .exec(self.writer())
             .await
-            .store()?;
-        Ok(true)
+            .store()
+        {
+            Ok(_) => Ok(true),
+            Err(StoreError::Duplicate) => Ok(false),
+            Err(err) => Err(err),
+        }
     }
 
     async fn home_records(

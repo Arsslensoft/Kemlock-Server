@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/errors';
 import type { CustomFields } from '@/api/admin';
 import { renderWithIntl } from '@/test/render';
 import { FieldsView, type FieldsViewProps } from './Fields';
@@ -189,6 +190,26 @@ describe('adding a field', () => {
     expect(props.onSave).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('dialog', { name: 'Add a field' })).toBeInTheDocument();
     expect(within(dialog).getByLabelText('Name')).toHaveValue('Pin');
+  });
+
+  it('says at the name that another field has it, and drops it once the name changes', async () => {
+    const taken = new ApiError(409, {
+      type: 'urn:kemlock:problem:wrong-state',
+      title: 'x',
+      status: 409,
+      detail: 'another custom field already has that name',
+    } as never);
+    view({ onSave: vi.fn(async () => false), error: taken });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Add a field' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add a field' });
+    const name = within(dialog).getByLabelText('Name');
+    await user.type(name, 'Pin');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(name).toHaveAccessibleDescription(/Another custom field already has that name/);
+    expect(dialog).not.toHaveTextContent('Something went wrong');
+    await user.type(name, '2');
+    expect(dialog).not.toHaveTextContent('Another custom field already has that name');
   });
 
   it('closes on Cancel without sending anything', async () => {

@@ -5,8 +5,8 @@ type: application
 # The chart's version moves with its templates; appVersion is the image tag used when
 # image.tag is empty, so a release moves it to the release's version by hand (the "chore: release"
 # pull request), and tools/check-versions.sh, run by CI, fails when it differs from Cargo.toml.
-version: 0.5.1
-appVersion: "0.5.1"
+version: 0.5.2
+appVersion: "0.5.2"
 kubeVersion: ">=1.27.0-0"
 home: https://github.com/arsslensoft/klavidor-server
 sources:

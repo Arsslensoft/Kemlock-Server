@@ -23,8 +23,8 @@ const pgpTypeSchema = z.enum(['pqCat5', 'pqStandard', 'pqGnupg', 'ed25519', 'rsa
 
 /** What a generated key is called in the hint after it is made; algorithm names are not translated. */
 const PGP_TYPE_NAMES: Record<WebPgpKeyType, string> = {
-  pqCat5: 'post-quantum (ML-DSA-87 + Ed448)',
-  pqStandard: 'post-quantum (ML-DSA-65 + Ed25519)',
+  pqCat5: 'ready for quantum computers (ML-DSA-87 + Ed448)',
+  pqStandard: 'ready for quantum computers (ML-DSA-65 + Ed25519)',
   pqGnupg: 'Ed25519 + Kyber-768',
   ed25519: 'Ed25519',
   rsa4096: 'RSA 4096',

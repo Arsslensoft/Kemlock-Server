@@ -6,9 +6,15 @@
 //! does two things. It moves the next sequence number far ahead, so no number is given twice. And
 //! it stores a new random mark, which every sync cursor given from then on carries: a cursor
 //! without it was made before the restore and is refused (`full-sync-required`).
+//!
+//! It also drops the withdrawals the backup had queued for other servers. They say what an admin
+//! stopped then, which may have been taken up again since; the admin can stop it again. The
+//! erasures of vaults that are gone stay.
 
 use crate::error::{StoreResult, map_db};
 use crate::store::SqlStore;
+use crate::tables::federation::vault_federation;
+use crate::tables::federation_wiring::federation_erasures;
 use crate::tables::{job_leases, server_meta, settings};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::ServerId;
@@ -47,7 +53,41 @@ pub(crate) async fn mark_in(txn: &DatabaseTransaction) -> Result<(), StoreError>
         .exec(txn)
         .await
         .store()?;
+    drop_restored_withdrawals(txn).await?;
     put(txn, MARK_KEY, Uuid::new_v4().to_string()).await
+}
+
+/// A queued entry whose vault is still held here asks a server to remove its copy of a vault that
+/// lives on: dropped. One whose vault is gone is an erasure, and stays.
+async fn drop_restored_withdrawals(txn: &DatabaseTransaction) -> Result<(), StoreError> {
+    let mut dropped = 0u64;
+    for entry in federation_erasures::Entity::find().all(txn).await.store()? {
+        let held = vault_federation::Entity::find_by_id((entry.owner_type, entry.owner_id))
+            .one(txn)
+            .await
+            .store()?
+            .is_some();
+        if !held {
+            continue;
+        }
+        dropped += federation_erasures::Entity::delete_by_id((
+            entry.peer,
+            entry.owner_type,
+            entry.owner_id,
+        ))
+        .exec(txn)
+        .await
+        .store()?
+        .rows_affected;
+    }
+    if dropped > 0 {
+        tracing::warn!(
+            dropped,
+            "the restored data still had copies to be removed from other servers: dropped. \
+             Stop copying those vaults again if that is still wanted."
+        );
+    }
+    Ok(())
 }
 
 /// Says, inside the caller's transaction, that the files of a restore are still to come.

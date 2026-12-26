@@ -359,6 +359,9 @@ export function createApi(deps: ApiDeps) {
 
     /** What a client reads before signing in. */
     config: () => json<ConfigResponse>({ method: 'GET', path: `${BASE}/config`, mode: 'public' }),
+    /** The same, with the servers of one vault (`space:<uuid>`), when it is federated. */
+    vaultConfig: (vault: string) =>
+      json<ConfigResponse>({ method: 'GET', path: `${BASE}/config?vault=${encodeURIComponent(vault)}`, mode: 'public' }),
 
     /** Trades the setup code from the server's log for a grant to register the first admin. */
     setupVerify: (code: string) =>

@@ -1,6 +1,6 @@
 // The vaults an item can be in, named for the Vault column and the Vault filter: "Personal" and
 // each space by its name. The names come from the space list (opened in the worker); a space whose
-// name can't be opened yet is "A space".
+// name can't be opened yet is "Name not readable yet".
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { useT } from '@/i18n';

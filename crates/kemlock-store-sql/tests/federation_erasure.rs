@@ -5,29 +5,39 @@
 mod common;
 
 use common::{MADE_AT, draft, memory, put, unique_email, user};
+use kemlock_app::admin::{AdminUserRepo, Allowed};
 use kemlock_app::dedup::TagStore;
 use kemlock_app::devices::ApprovalRepo;
+use kemlock_app::emergency::EmergencyRepo;
+use kemlock_app::passkeys::PasskeyRepo;
 use kemlock_app::ports::{DeviceRepo, ItemStore, RefreshToken, ServerInfo, TokenRepo, UserRepo};
 use kemlock_app::privacy::{AccountEraser, PrivacyLog};
 use kemlock_app::profile::ProfileRepo;
+use kemlock_app::recovery_kit::RecoveryKitRepo;
+use kemlock_app::sends::SendRepo;
 use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
 use kemlock_app::sso::{SsoIdentity, SsoIdentityRepo, SsoSettings, SsoSettingsRepo};
+use kemlock_domain::sends::{SendId, SendKind, SendRecord};
 use kemlock_domain::spaces::{CustomPermissions, Member, MemberState, Space, SpaceRole};
-use kemlock_domain::unlock::{ApprovalId, ApprovalState, AuthRequest};
+use kemlock_domain::unlock::{
+    ApprovalId, ApprovalState, AuthRequest, EmergencyGrant, EmergencyKind, GrantId,
+};
 use kemlock_domain::{
-    DedupTag, DeviceId, DeviceKind, Email, EmailChange, ItemId, Owner, Revision, Role, ServerId,
-    SpaceId, TagSet, User, UserId,
+    DedupTag, DeviceId, DeviceKind, Email, EmailChange, ItemId, Owner, Passkey, PasskeyId,
+    RecoveryKit, Revision, Role, ServerId, SpaceId, TagSet, User, UserId, VersionVector,
 };
 use kemlock_federation::eventsync::{EventSync, LogEntry};
 use kemlock_federation::extra::{
-    AccountStanding, ErasureOutbox, FedAdminRepo, MemberApply, MemberStore, StoredOffer,
-    VaultErasure,
+    AccountStanding, ErasureOutbox, FedAdminRepo, MemberApply, MemberStore, OfferWrite,
+    StoredOffer, VaultErased, VaultErasure, Withdrawal,
 };
+use kemlock_federation::forget::Forgetting as _;
 use kemlock_federation::home::VaultFederation;
-use kemlock_federation::members::{MemberAccount, MemberDevice};
+use kemlock_federation::members::{MemberAccount, MemberDevice, SignedOutDevice};
 use kemlock_federation::message::OfferState;
-use kemlock_federation::ports::{PeerRepo, VaultRepo};
+use kemlock_federation::ports::{Peer, PeerRepo, PeerState, ReplicaStore, VaultRepo};
 use kemlock_federation::relay::{LearnedKey, OriginKeys};
+use kemlock_federation::sendsync::{SendApply, SendSync};
 use kemlock_store_sql::SqlStore;
 use time::macros::datetime;
 
@@ -41,6 +51,41 @@ async fn account_with_items(store: &SqlStore, name: &str, items: usize) -> (User
         ids.push(id);
     }
     (account, ids)
+}
+
+fn gone(done: Result<Withdrawal, kemlock_app::ports::StoreError>) -> VaultErased {
+    match done.expect("a withdrawal") {
+        Withdrawal::Erased(erased) => erased,
+        kept => panic!("kept: {kept:?}"),
+    }
+}
+
+fn note(owner: UserId) -> SendRecord {
+    let made = datetime!(2026-06-01 12:00:00 UTC);
+    SendRecord {
+        id: SendId::random(),
+        owner,
+        kind: SendKind::Text,
+        meta: vec![1; 40],
+        sealed_key: vec![2; 64],
+        payload: vec![3; 60],
+        file: None,
+        password: None,
+        max_access: None,
+        access_count: 0,
+        hide_email: false,
+        disabled: false,
+        expires_at: None,
+        deletion_at: made + time::Duration::days(7),
+        created_at: made,
+        revised_at: made,
+    }
+}
+
+/// The home changes a vault's servers, which queues a withdrawal for each one left out.
+async fn take_off(store: &SqlStore, next: &VaultFederation) {
+    let held = store.get_vault(next.owner).await.expect("read");
+    assert_eq!(store.replace_vault(held.as_ref(), next).await, Ok(true));
 }
 
 async fn events_named(store: &SqlStore, action: &str) -> usize {
@@ -1631,4 +1676,965 @@ async fn a_device_registered_as_the_vault_moves_away_is_not_marked() {
         rows_in(&url, "devices WHERE registered_jkt IS NOT NULL").await,
         0
     );
+}
+
+#[tokio::test]
+async fn a_home_that_leaves_a_server_out_queues_its_withdrawal_until_it_is_named_again() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let vault = Owner::User(UserId::random());
+    let (kept, left) = (ServerId::random(), ServerId::random());
+    let both = VaultFederation::federated(vault, me, vec![kept, left]);
+    assert!(store.replace_vault(None, &both).await.expect("saved"));
+
+    let mut one = both.clone();
+    one.replicas = vec![kept];
+    assert!(store.replace_vault(Some(&both), &one).await.expect("saved"));
+    let pending = store.pending_erasures(left).await.expect("pending");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].vault, vault);
+    assert!(
+        store
+            .pending_erasures(kept)
+            .await
+            .expect("pending")
+            .is_empty()
+    );
+
+    // Named again before it was told: nothing is left to tell it.
+    assert!(store.replace_vault(Some(&one), &both).await.expect("saved"));
+    assert!(
+        store
+            .pending_erasures(left)
+            .await
+            .expect("pending")
+            .is_empty()
+    );
+
+    // Made local, every replica is told.
+    let mut local = both.clone();
+    local.policy = kemlock_federation::home::Policy::Local;
+    local.replicas.clear();
+    assert!(
+        store
+            .replace_vault(Some(&both), &local)
+            .await
+            .expect("saved")
+    );
+    for peer in [kept, left] {
+        assert_eq!(
+            store.pending_erasures(peer).await.expect("pending").len(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_withdrawn_copy_goes_and_can_be_copied_here_again() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let home = ServerId::random();
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    let copy = copy_of(id, &unique_email("ada"));
+    store
+        .put_vault(&VaultFederation::federated(vault, home, vec![me]))
+        .await
+        .expect("settings");
+    assert_eq!(
+        store.apply_member_account(vault, home, &copy).await,
+        Ok(MemberApply::Applied)
+    );
+    let item = ItemId::random();
+    put(&store, draft(item, vault, None, 1)).await;
+
+    // A home or an epoch that was replaced since the caller read the row: nothing goes.
+    let has = ReplicaStore::latest(&store, vault).await.expect("latest");
+    for (by, epoch) in [(ServerId::random(), 1), (home, 0)] {
+        let kept = VaultErasure::withdraw_vault(&store, vault, by, epoch, &has).await;
+        assert_eq!(kept, Ok(Withdrawal::Moved));
+        assert!(ItemStore::get(&store, item).await.expect("read").is_some());
+    }
+
+    // A change the home is not known to hold keeps the whole copy.
+    let kept = VaultErasure::withdraw_vault(&store, vault, home, 1, &VersionVector::new()).await;
+    assert_eq!(kept, Ok(Withdrawal::Untaken));
+    assert!(ItemStore::get(&store, item).await.expect("read").is_some());
+
+    // So does a Send made here, which the home never takes.
+    let send = note(id);
+    SendRepo::add_send(&store, &send).await.expect("a Send");
+    let kept = VaultErasure::withdraw_vault(&store, vault, home, 1, &has).await;
+    assert_eq!(kept, Ok(Withdrawal::Sends));
+    SendRepo::remove_send(&store, send.id)
+        .await
+        .expect("deleted");
+
+    let erased = gone(VaultErasure::withdraw_vault(&store, vault, home, 1, &has).await);
+
+    assert_eq!(erased.items, 1);
+    assert_eq!(erased.accounts, 1);
+    assert_eq!(store.get_vault(vault).await, Ok(None));
+    assert_eq!(UserRepo::by_id(&store, id).await, Ok(None));
+    assert_eq!(ItemStore::get(&store, item).await, Ok(None));
+    // The home may offer it again: unlike an erasure, nothing is remembered as erased. The
+    // settings and the items are taken as the first time, from the start.
+    let settings = VaultFederation::federated(vault, home, vec![me]);
+    store.put_vault(&settings).await.expect("settings");
+    assert_eq!(
+        store.apply_member_account(vault, home, &copy).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(store.get_vault(vault).await, Ok(Some(settings)));
+    assert_eq!(
+        VaultRepo::peer_cursor(&store, home, vault).await,
+        Ok(VersionVector::new())
+    );
+    let again = ItemId::random();
+    put(&store, draft(again, vault, None, 1)).await;
+    assert!(ItemStore::get(&store, again).await.expect("read").is_some());
+}
+
+/// A space here with `user` in it, its vault homed at `home`.
+async fn space_homed_at(store: &SqlStore, home: ServerId, user: UserId) -> SpaceId {
+    let me = ServerInfo::server_id(store);
+    let space = SpaceId::random();
+    let now = datetime!(2026-06-01 12:00 UTC);
+    let mut changes = SpaceChanges::new(space);
+    changes.space = Some(Space {
+        id: space,
+        name: vec![1; 40],
+        key_version: 1,
+        keys_pending_since: None,
+        created_at: now,
+        updated_at: now,
+    });
+    let mut member = Member::invited(
+        space,
+        user,
+        SpaceRole::Member,
+        CustomPermissions::NONE,
+        user,
+        now,
+    );
+    member.state = MemberState::Confirmed;
+    changes.members.push(member);
+    SpaceRepo::create(store, changes).await.expect("a space");
+    store
+        .put_vault(&VaultFederation::federated(
+            Owner::Space(space),
+            home,
+            vec![me],
+        ))
+        .await
+        .expect("settings");
+    space
+}
+
+/// An account copied from `home` with its vault, a member of a space homed at `other`, and a Send
+/// of theirs copied from `home`.
+async fn copy_with_a_send(store: &SqlStore, home: ServerId, other: ServerId) -> (UserId, SendId) {
+    let me = ServerInfo::server_id(store);
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    store
+        .put_vault(&VaultFederation::federated(vault, home, vec![me]))
+        .await
+        .expect("settings");
+    assert_eq!(
+        store
+            .apply_member_account(vault, home, &copy_of(id, &unique_email("ada")))
+            .await,
+        Ok(MemberApply::Applied)
+    );
+    space_homed_at(store, other, id).await;
+    let send = note(id);
+    assert_eq!(
+        SendSync::apply_replicated_send(store, home, &send).await,
+        Ok(SendApply::Added)
+    );
+    (id, send.id)
+}
+
+#[tokio::test]
+async fn copied_sends_go_with_the_vault_when_the_account_stays_for_a_space() {
+    let store = memory().await;
+    let (home, other) = (ServerId::random(), ServerId::random());
+
+    let (ada, send) = copy_with_a_send(&store, home, other).await;
+    gone(
+        VaultErasure::withdraw_vault(&store, Owner::User(ada), home, 1, &VersionVector::new())
+            .await,
+    );
+    assert!(UserRepo::by_id(&store, ada).await.expect("read").is_some());
+    assert_eq!(SendSync::send_row(&store, send).await, Ok(None));
+
+    // And when the server they came from is unpaired.
+    let (bob, send) = copy_with_a_send(&store, home, other).await;
+    store.forget_peer(home).await.expect("forgotten");
+    assert!(UserRepo::by_id(&store, bob).await.expect("read").is_some());
+    assert_eq!(SendSync::send_row(&store, send).await, Ok(None));
+}
+
+/// This server stopped copying a vault to C while C was down, then handed the home to B. When B
+/// stops copying here too, or is unpaired, what was queued for C must not turn into an erasure.
+#[tokio::test]
+async fn a_queued_withdrawal_goes_with_the_vault_and_is_not_sent_as_an_erasure() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    for unpaired in [false, true] {
+        let (b, c) = (ServerId::random(), ServerId::random());
+        let vault = Owner::Space(SpaceId::random());
+        store
+            .put_vault(&VaultFederation::federated(vault, me, vec![c, b]))
+            .await
+            .expect("settings");
+        take_off(&store, &VaultFederation::federated(vault, me, vec![b])).await;
+        assert_eq!(store.pending_erasures(c).await.expect("queued").len(), 1);
+        let mut handed = VaultFederation::federated(vault, b, vec![me]);
+        handed.epoch = 2;
+        store.put_vault(&handed).await.expect("B is the home");
+
+        if unpaired {
+            store.forget_peer(b).await.expect("forgotten");
+        } else {
+            gone(VaultErasure::withdraw_vault(&store, vault, b, 2, &VersionVector::new()).await);
+        }
+
+        assert!(store.pending_erasures(c).await.expect("pending").is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_restore_drops_the_queued_withdrawals_and_keeps_the_erasures() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let peer = ServerId::random();
+    let (stopped, _) = account_with_items(&store, "ada", 1).await;
+    let (erased, _) = account_with_items(&store, "bob", 1).await;
+    for account in [&stopped, &erased] {
+        store
+            .put_vault(&VaultFederation::federated(
+                Owner::User(account.id),
+                me,
+                vec![peer],
+            ))
+            .await
+            .expect("settings");
+    }
+    // Ada's copy is stopped, Bob's account is erased: both are queued for the peer.
+    take_off(&store, &VaultFederation::local(Owner::User(stopped.id), me)).await;
+    AccountEraser::erase_user(&store, &erased)
+        .await
+        .expect("erased");
+    assert_eq!(store.pending_erasures(peer).await.expect("queued").len(), 2);
+
+    store.mark_restored().await.expect("as a restore does");
+
+    let pending = store.pending_erasures(peer).await.expect("pending");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].vault, Owner::User(erased.id));
+}
+
+#[tokio::test]
+async fn a_withdrawal_never_removes_an_account_that_lives_here() {
+    let store = memory().await;
+    let (ada, items) = account_with_items(&store, "ada", 2).await;
+    let (home, me) = (ServerId::random(), ServerInfo::server_id(&store));
+    store
+        .put_vault(&VaultFederation::federated(
+            Owner::User(ada.id),
+            home,
+            vec![me],
+        ))
+        .await
+        .expect("settings");
+
+    let refused =
+        VaultErasure::withdraw_vault(&store, Owner::User(ada.id), home, 1, &VersionVector::new())
+            .await;
+
+    assert_eq!(refused, Ok(Withdrawal::OwnAccount));
+    assert!(
+        UserRepo::by_id(&store, ada.id)
+            .await
+            .expect("read")
+            .is_some()
+    );
+    for item in items {
+        assert!(ItemStore::get(&store, item).await.expect("read").is_some());
+    }
+}
+
+#[tokio::test]
+async fn a_withdrawn_space_goes_with_the_account_copies_that_were_only_here_for_it() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let home = ServerId::random();
+    let copied = UserId::random();
+    store
+        .apply_member_account(
+            Owner::User(copied),
+            home,
+            &copy_of(copied, &unique_email("ada")),
+        )
+        .await
+        .expect("a copy");
+    let (local, _) = account_with_items(&store, "bob", 1).await;
+    let space = SpaceId::random();
+    let now = datetime!(2026-06-01 12:00 UTC);
+    let mut changes = SpaceChanges::new(space);
+    changes.space = Some(Space {
+        id: space,
+        name: vec![1; 40],
+        key_version: 1,
+        keys_pending_since: None,
+        created_at: now,
+        updated_at: now,
+    });
+    for (user, role) in [(copied, SpaceRole::Owner), (local.id, SpaceRole::Member)] {
+        let mut member = Member::invited(space, user, role, CustomPermissions::NONE, copied, now);
+        member.state = MemberState::Confirmed;
+        changes.members.push(member);
+    }
+    SpaceRepo::create(&store, changes).await.expect("a space");
+    store
+        .put_vault(&VaultFederation::federated(
+            Owner::Space(space),
+            home,
+            vec![me],
+        ))
+        .await
+        .expect("settings");
+
+    let erased = gone(
+        VaultErasure::withdraw_vault(&store, Owner::Space(space), home, 1, &VersionVector::new())
+            .await,
+    );
+
+    assert_eq!(erased.accounts, 1);
+    assert_eq!(SpaceRepo::load(&store, space).await, Ok(None));
+    assert_eq!(UserRepo::by_id(&store, copied).await, Ok(None));
+    assert!(
+        UserRepo::by_id(&store, local.id)
+            .await
+            .expect("read")
+            .is_some()
+    );
+}
+
+/// An account that is here only as a member of a space homed at `home`, with nothing of its own.
+async fn member_copy(store: &SqlStore, home: ServerId) -> (UserId, SpaceId) {
+    let id = UserId::random();
+    assert_eq!(
+        store
+            .apply_member_account(
+                Owner::Space(SpaceId::random()),
+                home,
+                &copy_of(id, &unique_email("ada")),
+            )
+            .await,
+        Ok(MemberApply::Applied)
+    );
+    (id, space_homed_at(store, home, id).await)
+}
+
+/// Three such accounts, each in a space of its own: one saved an item in its own vault here, one
+/// made a Send here, one did neither.
+async fn member_copies(
+    store: &SqlStore,
+    home: ServerId,
+) -> ([(UserId, SpaceId); 3], ItemId, SendId) {
+    let saved = member_copy(store, home).await;
+    let sent = member_copy(store, home).await;
+    let bare = member_copy(store, home).await;
+    let item = ItemId::random();
+    put(store, draft(item, Owner::User(saved.0), None, 1)).await;
+    let send = note(sent.0);
+    SendRepo::add_send(store, &send).await.expect("a Send");
+    ([saved, sent, bare], item, send.id)
+}
+
+async fn kept_with_what_they_saved(
+    store: &SqlStore,
+    users: [UserId; 3],
+    item: ItemId,
+    send: SendId,
+) {
+    let [saved, sent, bare] = users;
+    assert!(UserRepo::by_id(store, saved).await.expect("read").is_some());
+    assert!(ItemStore::get(store, item).await.expect("read").is_some());
+    assert!(UserRepo::by_id(store, sent).await.expect("read").is_some());
+    assert!(
+        SendSync::send_row(store, send)
+            .await
+            .expect("read")
+            .is_some()
+    );
+    assert_eq!(UserRepo::by_id(store, bare).await, Ok(None));
+    // What stays is this server's account: its person can set a password here.
+    // An admin says whether they get a password here.
+    for user in [saved, sent] {
+        assert_eq!(MemberStore::became_home(store, user).await, Ok(true));
+        assert_eq!(UserRepo::awaits_admin(store, user).await, Ok(true));
+    }
+}
+
+#[tokio::test]
+async fn a_withdrawn_space_takes_no_account_that_saved_something_of_its_own() {
+    let store = memory().await;
+    let home = ServerId::random();
+    let (members, item, send) = member_copies(&store, home).await;
+
+    for (_, space) in members {
+        gone(
+            VaultErasure::withdraw_vault(
+                &store,
+                Owner::Space(space),
+                home,
+                1,
+                &VersionVector::new(),
+            )
+            .await,
+        );
+        assert_eq!(store.get_vault(Owner::Space(space)).await, Ok(None));
+    }
+
+    kept_with_what_they_saved(&store, members.map(|(user, _)| user), item, send).await;
+}
+
+#[tokio::test]
+async fn unpairing_takes_no_account_that_saved_something_of_its_own() {
+    let store = memory().await;
+    let home = ServerId::random();
+    let (members, item, send) = member_copies(&store, home).await;
+
+    store.forget_peer(home).await.expect("forgotten");
+
+    for (_, space) in members {
+        assert_eq!(store.get_vault(Owner::Space(space)).await, Ok(None));
+    }
+    kept_with_what_they_saved(&store, members.map(|(user, _)| user), item, send).await;
+}
+
+/// Whether the account `user` could be given its first password now. Nothing is changed where it
+/// couldn't.
+async fn takes_a_password(store: &SqlStore, user: UserId) -> bool {
+    let before = UserRepo::by_id(store, user)
+        .await
+        .expect("read")
+        .expect("the account");
+    let mut after = before.clone();
+    after.opaque_record = Some(vec![7; 40]);
+    ProfileRepo::replace_credentials(store, &before, &after)
+        .await
+        .expect("a write")
+}
+
+/// Anyone who homes a space can list a person in it, so a space never makes its home speak for an
+/// account: withdrawn or unpaired, a copy goes to the home of its own vault or is kept.
+#[tokio::test]
+async fn a_kept_account_is_taken_over_by_no_space_and_waits_for_an_admin() {
+    for unpaired in [false, true] {
+        let store = memory().await;
+        let (home, other) = (ServerId::random(), ServerId::random());
+        let (ada, _) = copy_with_a_send(&store, home, other).await;
+        assert!(
+            !takes_a_password(&store, ada).await,
+            "another server's copy"
+        );
+
+        if unpaired {
+            store.forget_peer(home).await.expect("forgotten");
+        } else {
+            gone(
+                VaultErasure::withdraw_vault(
+                    &store,
+                    Owner::User(ada),
+                    home,
+                    1,
+                    &VersionVector::new(),
+                )
+                .await,
+            );
+        }
+
+        // Neither the space's home nor the server it came from speaks for it again.
+        let mut theirs = copy_of(ada, &unique_email("ada"));
+        theirs.wrapped_root_key = vec![0xEE; 100];
+        for by in [other, home] {
+            assert_eq!(
+                store
+                    .apply_member_account(Owner::Space(SpaceId::random()), by, &theirs)
+                    .await,
+                Ok(MemberApply::Refused)
+            );
+        }
+        assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(true));
+        assert!(!takes_a_password(&store, ada).await, "not allowed yet");
+        a_device_on(&store, ada).await;
+
+        assert_eq!(
+            AdminUserRepo::allow_kept(&store, ada).await,
+            Ok(Allowed::Done)
+        );
+        assert_eq!(
+            AdminUserRepo::allow_kept(&store, ada).await,
+            Ok(Allowed::NotKept)
+        );
+        assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(false));
+        assert!(takes_a_password(&store, ada).await);
+    }
+}
+
+/// The server that does the unpairing marks no one as a copy of a server that is gone, and nor
+/// does a space it takes over.
+#[tokio::test]
+async fn copies_of_a_server_that_is_gone_are_kept() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+
+    let gone_home = ServerId::random();
+    let (ada, _) = member_copy(&store, gone_home).await;
+    PeerRepo::remove_peer(&store, gone_home)
+        .await
+        .expect("removed");
+    assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(true));
+
+    let never_paired = ServerId::random();
+    let (bob, space) = member_copy(&store, never_paired).await;
+    let mut promoted = VaultFederation::federated(Owner::Space(space), me, vec![never_paired]);
+    promoted.epoch = 2;
+    store.put_vault(&promoted).await.expect("the promotion");
+    assert_eq!(UserRepo::awaits_admin(&store, bob).await, Ok(true));
+}
+
+/// A record decided on before a first password, and written after it, would take the password
+/// away again; a first password decided on before a record makes the account a copy again would
+/// be written on a copy.
+#[tokio::test]
+async fn a_share_and_a_first_password_are_decided_under_one_lock() {
+    let kept_first = |user: UserId, me: ServerId, from: ServerId| {
+        format!(
+            "UPDATE replicated_accounts SET home = x'{}', origin = x'{}' WHERE user_id = x'{}'; \
+             UPDATE users SET opaque_record = x'0707' WHERE id = x'{}';",
+            me.0.simple(),
+            from.0.simple(),
+            user.0.simple(),
+            user.0.simple()
+        )
+    };
+    let shared_first = |user: UserId, from: ServerId| {
+        format!(
+            "UPDATE replicated_accounts SET home = x'{}', origin = NULL WHERE user_id = x'{}';",
+            from.0.simple(),
+            user.0.simple()
+        )
+    };
+
+    // The record read a copy; the account was kept and given a password before the lock.
+    let (store, dir) = common::file().await;
+    let url = common::file_url(&dir.path().join("kemlock.db"));
+    let me = ServerInfo::server_id(&store);
+    let from = ServerId::random();
+    let (ada, space) = member_copy(&store, from).await;
+    at_the_lock(&url, &kept_first(ada, me, from)).await;
+    let mut newer = copy_of(ada, &unique_email("ada"));
+    newer.wrapped_root_key = vec![0xEE; 100];
+    assert_eq!(
+        store
+            .apply_member_account(Owner::Space(space), from, &newer)
+            .await,
+        Ok(MemberApply::Refused)
+    );
+    let kept = UserRepo::by_id(&store, ada)
+        .await
+        .expect("read")
+        .expect("the account");
+    assert_eq!(kept.opaque_record, Some(vec![7, 7]));
+    assert_ne!(kept.wrapped_root_key, newer.wrapped_root_key);
+
+    // The first password read an allowed account; it was a copy again before the lock.
+    let (store, dir) = common::file().await;
+    let url = common::file_url(&dir.path().join("kemlock.db"));
+    let (bob, _) = member_copy(&store, from).await;
+    PeerRepo::remove_peer(&store, from).await.expect("removed");
+    a_device_on(&store, bob).await;
+    assert_eq!(
+        AdminUserRepo::allow_kept(&store, bob).await,
+        Ok(Allowed::Done)
+    );
+    at_the_lock(&url, &shared_first(bob, from)).await;
+    assert!(!takes_a_password(&store, bob).await);
+}
+
+/// Has the next write lock run `sql` first, as another writer committed just before would.
+async fn at_the_lock(url: &str, sql: &str) {
+    let db = sea_orm::Database::connect(url)
+        .await
+        .expect("a raw connection");
+    let trigger = format!("CREATE TRIGGER landed AFTER UPDATE ON server_meta BEGIN {sql} END");
+    sea_orm::ConnectionTrait::execute_unprepared(&db, &trigger)
+        .await
+        .expect("the trigger is made");
+    db.close().await.expect("closed");
+}
+
+async fn pair(store: &SqlStore, id: ServerId) {
+    PeerRepo::insert_peer(
+        store,
+        &Peer {
+            id,
+            operator: "Office".to_owned(),
+            identity_key: id.0.as_bytes().to_vec(),
+            addresses: vec!["https://office.example.org".to_owned()],
+            suites: Vec::new(),
+            state: PeerState::Paired,
+            paired_at: 1,
+            last_seen: None,
+        },
+    )
+    .await
+    .expect("paired");
+}
+
+/// A device with a key on the account, so that allowing it leaves a way in.
+async fn a_device_on(store: &SqlStore, user: UserId) -> DeviceId {
+    let id = DeviceId::random();
+    DeviceRepo::upsert(
+        store,
+        &kemlock_domain::Device {
+            id,
+            user,
+            name: "A phone".to_owned(),
+            kind: DeviceKind::KemlockAndroid,
+            dpop_jkt: Some(format!("jkt-{}", id.0)),
+            created_at: MADE_AT,
+            last_seen_at: MADE_AT,
+        },
+    )
+    .await
+    .expect("a device");
+    id
+}
+
+/// A copy that saved something here, so an unpairing keeps it.
+async fn saved_copy(store: &SqlStore, home: ServerId) -> (UserId, SpaceId) {
+    let (ada, space) = member_copy(store, home).await;
+    put(store, draft(ItemId::random(), Owner::User(ada), None, 1)).await;
+    (ada, space)
+}
+
+/// An offer made while the account was a copy, or after it was kept, must not hand it to whoever
+/// offers its vault: accepting one would let that server replace its keys and devices.
+#[tokio::test]
+async fn an_offer_can_not_take_an_account_this_server_kept() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let (from, hostile) = (ServerId::random(), ServerId::random());
+    let (ada, _) = saved_copy(&store, from).await;
+    let vault = Owner::User(ada);
+    a_device_on(&store, ada).await;
+    let offer = StoredOffer {
+        vault,
+        home: hostile,
+        epoch: 1,
+        replicas: vec![me],
+        state: OfferState::Pending,
+        received_at: 1,
+    };
+    store.put_offer(&offer).await.expect("offered");
+
+    store.forget_peer(from).await.expect("forgotten");
+    assert_eq!(store.offer(vault).await.expect("read"), None, "dropped");
+
+    // The same offer again, before and after an admin allows the account.
+    for allowed in [false, true] {
+        if allowed {
+            assert_eq!(
+                AdminUserRepo::allow_kept(&store, ada).await,
+                Ok(Allowed::Done)
+            );
+        }
+        store.put_offer(&offer).await.expect("offered again");
+        let accepted = StoredOffer {
+            state: OfferState::Accepted,
+            ..offer.clone()
+        };
+        let settings = VaultFederation::federated(vault, hostile, vec![me]);
+        assert_eq!(
+            store
+                .accept_stored_offer(&offer, &accepted, &settings)
+                .await,
+            Ok(OfferWrite::SpokenForHere)
+        );
+        assert_eq!(store.get_vault(vault).await.expect("read"), None);
+        assert_eq!(
+            store.account_standing(ada).await,
+            Ok(AccountStanding::Local)
+        );
+    }
+}
+
+/// While an account waits for an admin, the server it was kept from may still sign its devices
+/// out, and an admin may let that server look after it again once it is paired.
+#[tokio::test]
+async fn a_kept_account_still_loses_devices_its_server_signs_out_and_can_be_given_back() {
+    let store = memory().await;
+    let (from, other) = (ServerId::random(), ServerId::random());
+    let (ada, _) = saved_copy(&store, from).await;
+    let account = UserRepo::by_id(&store, ada)
+        .await
+        .expect("read")
+        .expect("the account");
+    let phone = DeviceId::random();
+    signed_in(&store, &account, phone, "phone-jkt").await;
+    let listed = [SignedOutDevice {
+        id: phone,
+        registered_at: MADE_AT.unix_timestamp(),
+        jkt: Some("phone-jkt".to_owned()),
+    }];
+    store.forget_peer(from).await.expect("forgotten");
+    assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(true));
+    assert_eq!(
+        AdminUserRepo::give_back_kept(&store, ada).await,
+        Ok(false),
+        "not paired"
+    );
+
+    pair(&store, from).await;
+    let row = AdminUserRepo::user_row(&store, ada)
+        .await
+        .expect("read")
+        .expect("a row");
+    assert!(row.can_return);
+    assert_eq!(
+        store
+            .sign_out_copied_devices(other, ada, &[from], &listed)
+            .await,
+        Ok(0),
+        "only the server it was kept from"
+    );
+    assert_eq!(
+        store.sign_out_copied_devices(from, ada, &[], &listed).await,
+        Ok(1)
+    );
+    assert!(
+        DeviceRepo::get(&store, phone)
+            .await
+            .expect("read")
+            .is_none()
+    );
+    assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(true));
+
+    assert_eq!(AdminUserRepo::give_back_kept(&store, ada).await, Ok(true));
+    assert_eq!(
+        store.account_standing(ada).await,
+        Ok(AccountStanding::Copy(from))
+    );
+    assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(false));
+    assert_eq!(AdminUserRepo::give_back_kept(&store, ada).await, Ok(false));
+
+    // Not one that was allowed, and not one with a password here.
+    let third = ServerId::random();
+    pair(&store, third).await;
+    let (bob, _) = saved_copy(&store, third).await;
+    a_device_on(&store, bob).await;
+    let (cat, _) = saved_copy(&store, third).await;
+    PeerRepo::remove_peer(&store, third).await.expect("removed");
+    pair(&store, third).await;
+    assert_eq!(
+        AdminUserRepo::allow_kept(&store, bob).await,
+        Ok(Allowed::Done)
+    );
+    assert_eq!(AdminUserRepo::give_back_kept(&store, bob).await, Ok(false));
+    let mut kept = UserRepo::by_id(&store, cat)
+        .await
+        .expect("read")
+        .expect("the account");
+    kept.opaque_record = Some(vec![7; 40]);
+    UserRepo::update(&store, &kept)
+        .await
+        .expect("a password from before it was kept");
+    assert_eq!(AdminUserRepo::give_back_kept(&store, cat).await, Ok(false));
+    // A newer password counts as one too.
+    let mut newer = vec![0; kemlock_domain::OPAQUE2_RECORD_LEN];
+    newer[0] = 2;
+    kept.opaque_record = Some(newer);
+    UserRepo::update(&store, &kept).await.expect("a password");
+    assert_eq!(
+        UserRepo::opaque2_record(&store, cat)
+            .await
+            .map(|r| r.is_some()),
+        Ok(true)
+    );
+    assert_eq!(AdminUserRepo::give_back_kept(&store, cat).await, Ok(false));
+    let row = AdminUserRepo::user_row(&store, cat)
+        .await
+        .expect("read")
+        .expect("a row");
+    assert!(!row.can_return);
+}
+
+/// Whoever held the account as a copy could leave ways back into it: allowing it here takes them
+/// away.
+#[tokio::test]
+async fn allowing_a_kept_account_takes_away_the_ways_back_into_it() {
+    let store = memory().await;
+    let from = ServerId::random();
+    let (ada, _) = saved_copy(&store, from).await;
+    let mut credential = from.0.as_bytes().to_vec();
+    credential.resize(32, 0xab);
+    PasskeyRepo::insert_passkey(
+        &store,
+        &Passkey {
+            id: PasskeyId::random(),
+            user: ada,
+            credential_id: credential,
+            name: "Key".to_owned(),
+            credential: br#"{"cred_id":"x","counter":0}"#.to_vec(),
+            prf_wrap: None,
+            created_at: MADE_AT,
+            last_used_at: None,
+        },
+    )
+    .await
+    .expect("a passkey");
+    SsoIdentityRepo::insert_identity(
+        &store,
+        &SsoIdentity {
+            issuer: "https://idp.example.org".to_owned(),
+            subject: ada.0.to_string(),
+            user: ada,
+            email: unique_email("sso"),
+            linked_at: MADE_AT,
+            last_login_at: MADE_AT,
+            confirmed: true,
+        },
+    )
+    .await
+    .expect("linked");
+    RecoveryKitRepo::insert_recovery_kit(
+        &store,
+        ada,
+        &RecoveryKit {
+            kit_id: "ABCDEFGH".to_owned(),
+            wrapped_key: vec![3; 92],
+            key_version: 1,
+            created_at: MADE_AT,
+        },
+    )
+    .await
+    .expect("a kit");
+    let contact = EmergencyGrant::invite(
+        GrantId::random(),
+        ada,
+        Email::parse(&unique_email("contact")).expect("an address"),
+        EmergencyKind::Takeover,
+        7,
+        MADE_AT,
+    )
+    .expect("a grant");
+    EmergencyRepo::insert_grant(&store, &contact)
+        .await
+        .expect("invited");
+    // A sign-in somebody asked for, and one already answered: either would add a device.
+    let mut requests = Vec::new();
+    for state in [ApprovalState::Pending, ApprovalState::Approved] {
+        let request = AuthRequest {
+            id: ApprovalId::random(),
+            user: ada,
+            device: DeviceId::random(),
+            device_name: "another".to_owned(),
+            device_kind: DeviceKind::KemlockWeb,
+            public_key: vec![7; 1600],
+            jkt: "another-jkt".to_owned(),
+            ip: "203.0.113.0/24".to_owned(),
+            state,
+            sealed_key: None,
+            answered_at: None,
+            approver_auth_time: None,
+            approver_device: None,
+            approver_stamp: None,
+            created_at: MADE_AT,
+            expires_at: datetime!(2100-01-01 0:00 UTC),
+        };
+        ApprovalRepo::insert_request(&store, &request)
+            .await
+            .expect("an approval request");
+        requests.push(request.id);
+    }
+    let asked = || async {
+        let mut left = 0;
+        for id in &requests {
+            let held = ApprovalRepo::request(&store, *id).await.expect("read");
+            left += usize::from(held.is_some());
+        }
+        left
+    };
+    let held = || async {
+        (
+            PasskeyRepo::passkeys_of(&store, ada)
+                .await
+                .expect("list")
+                .len(),
+            SsoIdentityRepo::identities_of(&store, ada)
+                .await
+                .expect("list")
+                .len(),
+            RecoveryKitRepo::recovery_kit(&store, ada)
+                .await
+                .expect("read")
+                .is_some(),
+            EmergencyRepo::grants_of_grantor(&store, ada)
+                .await
+                .expect("list")
+                .len(),
+        )
+    };
+
+    // Not kept: nothing is allowed, and nothing goes.
+    assert_eq!(
+        AdminUserRepo::allow_kept(&store, ada).await,
+        Ok(Allowed::NotKept)
+    );
+    assert_eq!(held().await, (1, 1, true, 1));
+
+    store.forget_peer(from).await.expect("forgotten");
+    // No device and no password: the passkey and the link are the only ways in there would be.
+    let can_allow = || async {
+        AdminUserRepo::user_row(&store, ada)
+            .await
+            .expect("read")
+            .expect("a row")
+            .can_allow
+    };
+    assert!(!can_allow().await);
+    assert_eq!(
+        AdminUserRepo::allow_kept(&store, ada).await,
+        Ok(Allowed::NoWayIn)
+    );
+    assert_eq!(held().await, (1, 1, true, 1), "nothing goes");
+    assert_eq!(asked().await, 2);
+    assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(true));
+    // A device whose sessions were ended has no key left, and can't sign in either.
+    let phone = a_device_on(&store, ada).await;
+    let jkt = format!("jkt-{}", phone.0);
+    DeviceRepo::clear_key(&store, phone, &jkt)
+        .await
+        .expect("cleared");
+    assert!(!can_allow().await);
+    assert_eq!(
+        AdminUserRepo::allow_kept(&store, ada).await,
+        Ok(Allowed::NoWayIn)
+    );
+
+    a_device_on(&store, ada).await;
+    assert!(can_allow().await);
+    assert_eq!(
+        AdminUserRepo::allow_kept(&store, ada).await,
+        Ok(Allowed::Done)
+    );
+    assert_eq!(held().await, (0, 0, false, 0));
+    assert_eq!(asked().await, 0);
 }

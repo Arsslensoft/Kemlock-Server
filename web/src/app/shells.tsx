@@ -27,7 +27,7 @@ import { PendingScreen } from './states';
 import { useAccountName } from './useAccountName';
 
 /** The icon, label and optional count inside a nav link. */
-function Item({ icon, count, children }: { icon: IconName; count?: number; children: string }) {
+function Item({ icon, count, children }: { icon: IconName; count?: number | undefined; children: string }) {
   return (
     <>
       <Icon name={icon} />
@@ -42,7 +42,7 @@ function Item({ icon, count, children }: { icon: IconName; count?: number; child
  * on the path and the kind only; the search box, the page and the favourites filter must not turn
  * the highlight off, so it is not the router's own match (which compares the whole search).
  */
-function KindLink({ kind, icon, count, children }: { kind?: string; icon: IconName; count: number; children: string }) {
+function KindLink({ kind, icon, count, children }: { kind?: string; icon: IconName; count: number | undefined; children: string }) {
   const props = useLinkProps({ to: '/vault', search: kind ? { kind } : {} });
   const active = useRouterState({
     select: (s) =>
@@ -101,7 +101,9 @@ export function VaultShell() {
   useAccountName(state);
   const search = useSearch({ strict: false }) as { q?: string };
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const { total, byKind, trashed } = useKindCounts();
+  const { total, byKind, trashed, isKnown } = useKindCounts();
+  // No number until the vault was read: a 0 would say that it is empty.
+  const shown = (count: number) => (isKnown ? count : undefined);
   const menu = useNavMenu();
   const name = state.name?.trim() || state.email || '';
   // Locked, and still waiting for a last write: nothing of the vault stays on screen.
@@ -202,11 +204,11 @@ export function VaultShell() {
       <div className="shell-body">
         <nav id="side-nav" className="nav" data-open={menu.open || undefined} aria-label={t('shell.nav.vault')}>
           <h2>{t('shell.nav.vault')}</h2>
-          <KindLink icon="items" count={total}>
+          <KindLink icon="items" count={shown(total)}>
             {t('nav.all')}
           </KindLink>
           {KIND_ORDER.map((kind) => (
-            <KindLink key={kind} kind={kind} icon={kindIcon(kind)} count={byKind[kind] ?? 0}>
+            <KindLink key={kind} kind={kind} icon={kindIcon(kind)} count={shown(byKind[kind] ?? 0)}>
               {t(kindPluralLabel(kind))}
             </KindLink>
           ))}
@@ -231,7 +233,7 @@ export function VaultShell() {
             <Item icon="server">{t('nav.storage')}</Item>
           </Link>
           <Link to="/trash" activeOptions={{ exact: true }}>
-            <Item icon="trash" count={trashed}>{t('nav.trash')}</Item>
+            <Item icon="trash" count={shown(trashed)}>{t('nav.trash')}</Item>
           </Link>
         </nav>
         <main id="main" className="page" tabIndex={-1}>

@@ -54,6 +54,29 @@ describe('the list pages\' address', () => {
     expect(router.buildLocation({ to: '/vault', search: {} }).href).toBe('/vault');
   });
 
+  it.each([
+    ['/vault/passkeys', 'passkey'],
+    ['/vault/logins', 'login'],
+    ['/vault/ssh-key', 'ssh-key'],
+    ['/vault/identities', 'identity'],
+    ['/vault/mfa', 'otp'],
+    ['/vault/passkeys/edit', 'passkey'],
+  ])('takes %s, which is no item, to the list of that type', async (address, kind) => {
+    const at = await visit(address);
+    expect(at.pathname).toBe('/vault');
+    expect(at.search['kind']).toBe(kind);
+  });
+
+  it('takes any other word under /vault to All items, and leaves an item id alone', async () => {
+    const lost = await visit('/vault/nothing-here');
+    expect(lost.pathname).toBe('/vault');
+    expect(lost.search['kind']).toBeUndefined();
+    expect((await visit('/vault/3f6a0c2e-4b1d-4e7a-9c52-6d0f8a91b4e3')).pathname).toBe(
+      '/vault/3f6a0c2e-4b1d-4e7a-9c52-6d0f8a91b4e3',
+    );
+    expect((await visit('/vault/new')).pathname).toBe('/vault/new');
+  });
+
   it('has Trash and Duplicates beside it, each with its own page', async () => {
     expect((await visit('/trash')).pathname).toBe('/trash');
     expect((await visit('/duplicates')).pathname).toBe('/duplicates');

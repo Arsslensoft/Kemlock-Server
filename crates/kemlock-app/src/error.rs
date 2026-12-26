@@ -28,6 +28,10 @@ pub enum AppError {
     SessionEnded(&'static str),
     #[error("forbidden")]
     Forbidden,
+    /// An account this server kept after another server stopped sharing it, which no admin has
+    /// allowed yet: it gets no password, passkey or single sign-on.
+    #[error("an admin has not allowed this account yet")]
+    AwaitsAdmin,
     /// Browser web-vault sessions (`KemlockWeb`) are disabled for this server or account.
     #[error("web vault access is disabled")]
     WebVaultDisabled,

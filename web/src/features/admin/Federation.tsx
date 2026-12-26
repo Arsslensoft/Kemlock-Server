@@ -1,12 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useState } from 'react';
-import { type AddressChange, type FedVault, type FederationOverview, type KeyRotation, type Peer, type PeerState, type ShareableVault, isCopyFromAnotherServer } from '@/api/admin';
+import { type AddressChange, type FedVault, type FederationOverview, type KeyRotation, type Peer, type PeerState, type ShareableVault, type UnpairLoss, type UnpairReport, isCopyFromAnotherServer, unpairWouldLose } from '@/api/admin';
 import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import { readEvery } from '../../app/readEvery';
 import { admin } from './client';
+import { runBy } from './runBy';
+import { vaultName } from './vaultName';
 import { CopiesDialog } from './Copies';
 import { clock, dateTime, bytes, relative, shortId, span } from './format';
 import { type LabelsOf, KeyBadge } from './keys';
@@ -14,13 +16,16 @@ import { type AdminNav, useAdminNav } from './nav';
 import { useReauth } from './reauth';
 import { CheckBox, ErrorNotice, LoadFailed, Loading, PageHead, Toggle } from './ui';
 
-const STATE: Record<PeerState, MessageId> = {
+// `unpaired`: a vault names a server this one is not paired with.
+const STATE: Record<PeerState | 'unpaired', MessageId> = {
   online: 'admin.fed.state.online',
   degraded: 'admin.fed.state.degraded',
   offline: 'admin.fed.state.offline',
   'catching-up': 'admin.fed.state.catchingUp',
   revoked: 'admin.fed.state.revoked',
   contested: 'admin.fed.state.contested',
+  refused: 'admin.fed.state.refused',
+  unpaired: 'admin.fed.state.unpaired',
 };
 
 /** The promotions held for a vault: every one the server lists, or the one older servers show. */
@@ -74,6 +79,19 @@ function Offer({
   );
 }
 
+/** A server's address and country, without the address where the name over it already says all of it. */
+function ServerPlace({ server }: { server: { name: string; address: string; country?: string | null } }) {
+  const address = server.address === `https://${server.name}` ? '' : server.address;
+  if (!address && !server.country) return null;
+  return (
+    <div className="adm-cell-sub adm-break">
+      {address ? <span className="mono">{address}</span> : null}
+      {address && server.country ? ' · ' : ''}
+      {server.country}
+    </div>
+  );
+}
+
 function stateTag(state: PeerState): string {
   return state === 'online'
     ? 'tag ok'
@@ -116,8 +134,14 @@ export interface FederationViewProps {
   onAcceptRehome?: (vault: FedVault) => void;
   /** Trusts a contested peer again. */
   onClearContest?: (peer: Peer) => void;
-  /** Unpairs a contested peer, to pair it again with a new code. */
+  /** Ends the pairing with a peer, asking it to delete when it is still trusted. */
   onUnpair?: (peer: Peer) => void;
+  /** An unpairing that was refused: it would lose what only the other server holds. */
+  wouldLose?: (UnpairLoss & { peer: Peer }) | undefined;
+  onUnpairAnyway?: (peer: Peer) => void;
+  onKeepPairing?: () => void;
+  /** What the last unpairing did. */
+  unpaired?: { name: string; report: UnpairReport };
   /** The vaults homed here that no other server holds yet. */
   shareable?: ShareableVault[] | undefined;
   /** Sets which servers copy a vault, in the order apps turn to them; none makes it local again. */
@@ -149,6 +173,10 @@ export function FederationView({
   onAcceptRehome,
   onClearContest,
   onUnpair,
+  wouldLose,
+  onUnpairAnyway,
+  onKeepPairing,
+  unpaired,
   shareable,
   onSetCopies,
   labelsOf,
@@ -164,14 +192,18 @@ export function FederationView({
   const [unpairing, setUnpairing] = useState<Peer | null>(null);
   // The vault whose copies are being chosen, or "new" for one no other server holds yet.
   const [copying, setCopying] = useState<FedVault | 'new' | null>(null);
-  const nameOf = (id: string) => (id === self.serverId ? self.name : (peers.find((p) => p.serverId === id)?.name ?? id.slice(0, 8)));
-  /** A vault as the table below names it: the server knows it by an id only. */
-  const vaultName = (id: string) => {
+  const ended = overview.ended ?? [];
+  const nameOf = (id: string) =>
+    id === self.serverId
+      ? self.name
+      : (peers.find((p) => p.serverId === id)?.name ?? ended.find((e) => e.peerId === id)?.name ?? id.slice(0, 8));
+  /** A vault as the table below names it. */
+  const nameOfVault = (id: string) => {
     const vault = vaults.find((v) => v.id === id);
-    return vault?.name ?? vault?.ownerEmail ?? shortId(id);
+    return vaultName(vault ?? { id, kind: id.startsWith('space:') ? 'space' : 'personal' }, t);
   };
-  const stateOf = (id: string): PeerState =>
-    id === self.serverId ? self.state : (peers.find((p) => p.serverId === id)?.state ?? 'online');
+  const stateOf = (id: string): PeerState | 'unpaired' =>
+    id === self.serverId ? self.state : (peers.find((p) => p.serverId === id)?.state ?? 'unpaired');
   /** What accepting an offer for a vault already held changes: the admin accepts these by name. */
   const changesOf = (vault: FedVault) => {
     const terms = vault.request?.newVault ? undefined : vault.request?.terms;
@@ -190,7 +222,27 @@ export function FederationView({
   const moved = (addressChanges ?? []).filter((change) => !firstCall(change));
   const waits = (peer: Peer) => peer.state === 'offline' && toAllow.some((change) => change.peerId === peer.serverId);
   const offline = peers.filter((p) => p.state === 'offline' && !waits(p));
+  const refusing = peers.filter((p) => p.state === 'refused');
   const promoted = vaults.find((v) => v.id === promoting);
+  // A server that was told to delete its copy and kept it, and one that stopped copying here
+  // while this server kept the vault: both are for the admin to settle.
+  const keptBy = vaults.flatMap((vault) => (vault.withdrawing ?? []).flatMap((w) => (w.kept ? [{ vault, peerId: w.peerId, kept: w.kept }] : [])));
+  // Two homes are only there while this server still is one.
+  const stopped = vaults.flatMap((vault) =>
+    (vault.stoppedBy ?? []).flatMap((s) =>
+      s.kept !== 'home' || vault.homeId === self.serverId ? [{ vault, peerId: s.peerId, kept: s.kept }] : [],
+    ),
+  );
+  const KEPT = {
+    home: 'home',
+    'own-account': 'account',
+    unsynced: 'unsynced',
+    sends: 'sends',
+    other: 'other',
+    'too-large': 'tooLarge',
+    paused: 'paused',
+    failed: 'failed',
+  } as const;
 
   return (
     <>
@@ -239,6 +291,62 @@ export function FederationView({
         </div>
       ))}
 
+      {refusing.map((peer) => (
+        <div className="adm-banner bad" role="status" key={peer.serverId}>
+          <p>
+            <b>{t('admin.fed.refused', { name: peer.name })}</b> {t('admin.fed.refusedBody', { name: peer.name })}
+          </p>
+        </div>
+      ))}
+
+      {ended
+        .filter((e) => e.byPeer)
+        .map((e) => (
+          <div className="adm-banner" role="status" key={e.peerId}>
+            <p>
+              <b>{t('admin.fed.ended', { name: e.name })}</b> {t('admin.fed.endedBody', { name: e.name })}
+            </p>
+          </div>
+        ))}
+
+      {unpaired ? (
+        <div className="adm-banner" role="status">
+          <p>
+            {unpaired.report.asked
+              ? t('admin.fed.unpaired.asked', {
+                  name: unpaired.name,
+                  vaults: unpaired.report.peerDeleted?.vaults ?? 0,
+                  items: unpaired.report.peerDeleted?.items ?? 0,
+                })
+              : unpaired.report.noAnswer
+                ? t('admin.fed.unpaired.noAnswer', { name: unpaired.name })
+                : t('admin.fed.unpaired.notAsked', { name: unpaired.name })}
+          </p>
+        </div>
+      ) : null}
+
+      {keptBy.map(({ vault, peerId, kept }) => (
+        <div className={kept === 'home' ? 'adm-banner bad' : 'adm-banner'} role={kept === 'home' ? 'alert' : 'status'} key={`${vault.id} ${peerId}`}>
+          <p>
+            <b>{t(`admin.fed.withdraw.${KEPT[kept]}`, { peer: nameOf(peerId), vault: nameOfVault(vault.id) })}</b>{' '}
+            {t(`admin.fed.withdraw.${KEPT[kept]}Body`, { peer: nameOf(peerId) })}
+          </p>
+        </div>
+      ))}
+
+      {stopped.map(({ vault, peerId, kept }) => {
+        // A copy that waits for the home to take what it holds is no conflict.
+        const waits = kept === 'unsynced' || kept === 'sends';
+        return (
+          <div className={waits ? 'adm-banner' : 'adm-banner bad'} role={waits ? 'status' : 'alert'} key={`${vault.id} ${peerId}`}>
+            <p>
+              <b>{t('admin.fed.stopped.title', { peer: nameOf(peerId), vault: nameOfVault(vault.id) })}</b>{' '}
+              {t(`admin.fed.stopped.${waits ? kept : kept === 'home' ? 'home' : 'account'}`, { peer: nameOf(peerId) })}
+            </p>
+          </div>
+        );
+      })}
+
       <section className="card" aria-labelledby="h-peers">
         <div className="adm-head">
           <h2 id="h-peers">{t('admin.fed.peers')}</h2>
@@ -249,12 +357,11 @@ export function FederationView({
         <p className="hint adm-pad">{t('admin.fed.peersHint')}</p>
         {/* It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1). */}
         <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.fed.peers') })} tabIndex={0}>
-          <table className="tbl">
+          <table className="tbl folds adm-pinned adm-fed">
             <thead>
               <tr>
                 <th scope="col">{t('admin.fed.col.server')}</th>
                 <th scope="col">{t('admin.fed.col.state')}</th>
-                <th scope="col">{t('admin.fed.col.lag')}</th>
                 <th scope="col">{t('admin.fed.col.last')}</th>
                 <th scope="col">{t('admin.fed.col.key')}</th>
                 <th scope="col">{t('admin.fed.col.logs')}</th>
@@ -267,25 +374,20 @@ export function FederationView({
               <tr>
                 <td>
                   <div>
-                    {self.name} <span className="hint">{t('admin.fed.thisServer')}</span>
+                    {self.name} <span className="hint adm-whole">{t('admin.fed.thisServer')}</span>
                   </div>
-                  <div className="adm-cell-sub">
-                    <span className="mono">{self.address}</span>
-                    {self.database ? ` · ${self.database}` : ''}
-                    {self.country ? ` · ${self.country}` : ''}
-                  </div>
+                  <ServerPlace server={self} />
                   <div className="adm-cell-sub">{t('admin.fed.runByYou')}</div>
                 </td>
-                <td>
+                <td data-label={t('admin.fed.col.state')}>
                   <span className={stateTag(self.state)}>{t(STATE[self.state])}</span>
                 </td>
-                <td>{t('admin.fed.lag.none')}</td>
-                <td>{t('admin.fed.now')}</td>
-                <td>
+                <td data-label={t('admin.fed.col.last')}>{t('admin.fed.now')}</td>
+                <td data-label={t('admin.fed.col.key')}>
                   <KeyBadge identityKey={self.identityKey} labelsOf={labelsOf} />
                   <div className="adm-cell-sub">{t('admin.fed.itsOwn')}</div>
                 </td>
-                <td className="adm-cell-sub">{t('admin.fed.logs.perPeer')}</td>
+                <td data-label={t('admin.fed.col.logs')} className="adm-cell-sub">{t('admin.fed.logs.perPeer')}</td>
                 <td>
                   <div className="adm-row-actions">
                     <Button size="small" onPress={() => onNavigate({ to: 'peer' })}>
@@ -298,18 +400,12 @@ export function FederationView({
                 <tr key={peer.serverId}>
                   <td>
                     <div>{peer.name}</div>
+                    <ServerPlace server={peer} />
                     <div className="adm-cell-sub">
-                      <span className="mono">{peer.address}</span>
-                      {peer.database ? ` · ${peer.database}` : ''}
-                      {peer.country ? ` · ${peer.country}` : ''}
-                    </div>
-                    <div className="adm-cell-sub">
-                      {peer.operator === 'own'
-                        ? t('admin.fed.runByYou')
-                        : t('admin.fed.runByOther', { name: peer.operatorName ?? '' })}
+                      {t(...runBy(peer))}
                     </div>
                   </td>
-                  <td>
+                  <td data-label={t('admin.fed.col.state')}>
                     {waits(peer) ? (
                       <span className="tag warn">{t('admin.fed.state.allow')}</span>
                     ) : (
@@ -323,6 +419,15 @@ export function FederationView({
                         ? ` · ${t('admin.fed.latency', { ms: peer.latencyMs })}`
                         : ''}
                     </div>
+                    {peer.lagSeconds === null ? null : (
+                      <div className="adm-cell-sub">
+                        {t('admin.fed.lag', {
+                          lag: peer.lagChanges
+                            ? t('admin.fed.lag.changes', { span: span(peer.lagSeconds), changes: peer.lagChanges })
+                            : span(peer.lagSeconds),
+                        })}
+                      </div>
+                    )}
                     {peer.mismatch ? (
                       <div>
                         <span className="tag bad">{t('admin.fed.mismatch.tag')}</span>
@@ -343,24 +448,17 @@ export function FederationView({
                       </div>
                     ) : null}
                   </td>
-                  <td>
-                    {peer.lagSeconds === null
-                      ? t('admin.fed.lag.none')
-                      : peer.lagChanges
-                        ? t('admin.fed.lag.changes', { span: span(peer.lagSeconds), changes: peer.lagChanges })
-                        : span(peer.lagSeconds)}
-                  </td>
-                  <td>
+                  <td data-label={t('admin.fed.col.last')}>
                     {peer.lastChangeAt === null ? '—' : relative(peer.lastChangeAt, now)}
-                    {peer.lastChangeVault ? <div className="adm-cell-sub">{vaultName(peer.lastChangeVault)}</div> : null}
+                    {peer.lastChangeVault ? <div className="adm-cell-sub adm-break">{nameOfVault(peer.lastChangeVault)}</div> : null}
                   </td>
-                  <td>
+                  <td data-label={t('admin.fed.col.key')}>
                     <KeyBadge identityKey={peer.identityKey} labelsOf={labelsOf} />
                     <div className="adm-cell-sub">
                       {t('admin.fed.pinned', { date: dateTime(peer.pinnedAt) })}
                     </div>
                   </td>
-                  <td>
+                  <td data-label={t('admin.fed.col.logs')}>
                     <div className="stack">
                       <Toggle
                         label={t('admin.fed.logs.send')}
@@ -400,12 +498,15 @@ export function FederationView({
                           {t('admin.fed.mismatch.open')}
                         </Button>
                       ) : null}
-                      {peer.state === 'revoked' && onUnpair ? (
+                      {peer.state !== 'contested' && onUnpair ? (
                         <Button
                           size="small"
                           variant="danger"
                           isDisabled={busy}
-                          aria-label={t('admin.fed.contested.unpair.of', { peer: peer.name })}
+                          // Only a revoked server is unpaired so that it can be paired again.
+                          aria-label={t(peer.state === 'revoked' ? 'admin.fed.contested.unpair.of' : 'admin.fed.unpair.of', {
+                            peer: peer.name,
+                          })}
                           onPress={() => setUnpairing(peer)}
                         >
                           {t('admin.fed.contested.unpair')}
@@ -435,12 +536,11 @@ export function FederationView({
           <p className="empty">{t('admin.fed.vaultsNone')}</p>
         ) : (
         <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.fed.vaults') })} tabIndex={0}>
-          <table className="tbl">
+          <table className="tbl folds adm-pinned adm-fed">
             <thead>
               <tr>
                 <th scope="col">{t('admin.fed.col.vault')}</th>
                 <th scope="col">{t('admin.fed.col.owner')}</th>
-                <th scope="col">{t('admin.fed.col.policy')}</th>
                 <th scope="col">{t('admin.fed.col.home')}</th>
                 <th scope="col">{t('admin.fed.col.replicas')}</th>
                 <th scope="col">{t('admin.fed.col.size')}</th>
@@ -452,45 +552,64 @@ export function FederationView({
             </thead>
             <tbody>
               {vaults.map((vault) => {
-                const name = vaultName(vault.id);
+                const name = nameOfVault(vault.id);
                 const homeHere = vault.homeId === self.serverId;
                 return (
                   <tr key={vault.id}>
-                    <td>{name}</td>
                     <td>
-                      <div>
-                        {vault.kind === 'personal'
-                          ? t('admin.fed.personal')
-                          : t('admin.fed.space', { members: vault.members ?? 0 })}
-                      </div>
-                      <div className="adm-cell-sub">
-                        {vault.waitingChanges > 0
-                          ? t('admin.fed.waiting', { n: vault.waitingChanges })
-                          : (vault.ownerEmail ?? '')}
-                      </div>
-                    </td>
-                    <td>
+                      <div className="adm-break">{name}</div>
                       <span className={vault.federated ? 'tag ok' : 'tag'}>
                         {vault.federated ? t('admin.fed.federated') : t('admin.fed.local')}
                       </span>
                     </td>
-                    <td>
+                    <td data-label={t('admin.fed.col.owner')}>
+                      <div>
+                        {vault.kind === 'personal'
+                          ? t('admin.fed.personal')
+                          : vault.members === null
+                            ? t('admin.fed.spaceOnly')
+                            : t('admin.fed.space', { members: vault.members })}
+                      </div>
+                      <div className="adm-cell-sub adm-break">
+                        {vault.waitingChanges > 0
+                          ? t('admin.fed.waiting', { n: vault.waitingChanges })
+                          : vault.kind === 'personal' && vault.ownerEmail !== name
+                            ? (vault.ownerEmail ?? '')
+                            : ''}
+                      </div>
+                      {vault.homeStoppedSharing ? (
+                        <div className="adm-cell-sub">{t('admin.fed.unshared', { home: nameOf(vault.homeId) })}</div>
+                      ) : null}
+                    </td>
+                    <td data-label={t('admin.fed.col.home')}>
                       <div>{nameOf(vault.homeId)}</div>
                       <div className="adm-cell-sub">
                         {homeHere ? t('admin.fed.thisServer') : t(STATE[stateOf(vault.homeId)])}
                       </div>
                     </td>
-                    <td>
+                    <td data-label={t('admin.fed.col.replicas')}>
                       {vault.replicas.length === 0
                         ? t('admin.fed.none')
                         : vault.replicas.map((id, index) => (
-                            <span className="tag mute" key={id}>
-                              {index + 1} {nameOf(id)}
-                            </span>
+                            <Fragment key={id}>
+                              <span className="tag mute">
+                                {index + 1} {nameOf(id)}
+                              </span>
+                              {vault.unaccepted?.[id] ? (
+                                <div className="adm-cell-sub">{t(`admin.fed.offer.${vault.unaccepted[id]}`)}</div>
+                              ) : null}
+                            </Fragment>
                           ))}
+                      {(vault.withdrawing ?? [])
+                        .filter((w) => !w.kept)
+                        .map((w) => (
+                          <div className="adm-cell-sub" key={w.peerId}>
+                            {t('admin.fed.withdraw.waiting', { peer: nameOf(w.peerId) })}
+                          </div>
+                        ))}
                     </td>
-                    <td className="mono">{vault.sizeBytes === null ? '—' : bytes(vault.sizeBytes)}</td>
-                    <td>
+                    <td data-label={t('admin.fed.col.size')} className="mono">{vault.sizeBytes === null ? '—' : bytes(vault.sizeBytes)}</td>
+                    <td data-label={t('admin.fed.col.requests')}>
                       {held(vault).map((promotion) =>
                         isSplit(vault, promotion) ? (
                           <div key={promotion.newHomeId}>
@@ -503,6 +622,9 @@ export function FederationView({
                             <div className="adm-cell-sub">
                               {t('admin.fed.demotion.sub')} · {relative(promotion.at, now)}
                             </div>
+                            {homeHere ? (
+                              <div className="adm-cell-sub">{t('admin.fed.demotion.explain', { peer: nameOf(promotion.newHomeId) })}</div>
+                            ) : null}
                           </div>
                         ),
                       )}
@@ -616,7 +738,7 @@ export function FederationView({
             <h3 id="h-promote">
               {t('admin.fed.promote.title', {
                 self: self.name,
-                vault: vaultName(promoted.id),
+                vault: nameOfVault(promoted.id),
               })}
             </h3>
             <p>
@@ -819,7 +941,7 @@ export function FederationView({
                 <div>
                   {t(entry.ok ? 'admin.fed.consistency.match' : 'admin.fed.consistency.differ', {
                     peer: nameOf(entry.peerId),
-                    vaults: entry.vaults.map(vaultName).join(', '),
+                    vaults: entry.vaults.map(nameOfVault).join(', '),
                   })}
                 </div>
               </li>
@@ -864,10 +986,48 @@ export function FederationView({
         }}
       >
         <p>
-          {t(unpairing?.state === 'revoked' ? 'admin.fed.unpair.revokedBody' : 'admin.fed.contested.unpair.body', {
-            peer: unpairing?.name ?? '',
-          })}
+          {t(
+            unpairing?.state === 'revoked'
+              ? 'admin.fed.unpair.revokedBody'
+              : unpairing?.state === 'contested'
+                ? 'admin.fed.contested.unpair.body'
+                : 'admin.fed.unpair.body',
+            { peer: unpairing?.name ?? '' },
+          )}
         </p>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        isOpen={wouldLose !== undefined}
+        onOpenChange={(open) => {
+          if (!open) onKeepPairing?.();
+        }}
+        title={t('admin.fed.unpair.lose.title', { peer: wouldLose?.peer.name ?? '' })}
+        confirmLabel={t('admin.fed.unpair.anyway')}
+        onConfirm={() => {
+          if (wouldLose) onUnpairAnyway?.(wouldLose.peer);
+        }}
+      >
+        {wouldLose ? (
+          <>
+            <p>
+              {/* A peer that turns this server away is up: waiting for it brings nothing. */}
+              {t(
+                stateOf(wouldLose.peer.serverId) === 'refused'
+                  ? 'admin.fed.unpair.lose.refused'
+                  : wouldLose.unreachable
+                    ? 'admin.fed.unpair.lose.unreachable'
+                    : 'admin.fed.unpair.lose.body',
+                { peer: wouldLose.peer.name },
+              )}
+            </p>
+            <ul>
+              {wouldLose.vaults.map((id) => (
+                <li key={id}>{nameOfVault(id)}</li>
+              ))}
+            </ul>
+          </>
+        ) : null}
       </ConfirmDialog>
     </>
   );
@@ -941,9 +1101,11 @@ export default function Federation() {
     onSuccess: refresh,
   });
   const unpair = useMutation({
-    mutationFn: (peer: Peer) => guard((grant) => admin.unpairPeer(peer.serverId, grant)),
-    onSuccess: refresh,
+    mutationFn: ({ peer, anyway }: { peer: Peer; anyway: boolean }) => guard((grant) => admin.unpairPeer(peer.serverId, grant, anyway)),
+    // A refused unpairing has still taken back what it could.
+    onSettled: refresh,
   });
+  const unpairLoss = unpairWouldLose(unpair.error);
   const addressChanges = useQuery({
     queryKey: ['admin', 'federation', 'address-changes'],
     queryFn: () => admin.addressChanges(),
@@ -1004,7 +1166,11 @@ export default function Federation() {
         onApproveAddresses={(change) => approveAddresses.mutate(change)}
         onRefuseAddresses={(change) => refuseAddresses.mutate(change)}
         onClearContest={(peer) => clearContest.mutate(peer)}
-        onUnpair={(peer) => unpair.mutate(peer)}
+        onUnpair={(peer) => unpair.mutate({ peer, anyway: false })}
+        wouldLose={unpairLoss && unpair.variables ? { ...unpairLoss, peer: unpair.variables.peer } : undefined}
+        onUnpairAnyway={(peer) => unpair.mutate({ peer, anyway: true })}
+        onKeepPairing={() => unpair.reset()}
+        unpaired={unpair.data && unpair.variables ? { name: unpair.variables.peer.name, report: unpair.data } : undefined}
         shareable={shareable.data}
         onSetCopies={(owner, replicas) => copies.mutate({ owner, replicas })}
         busy={
@@ -1039,7 +1205,7 @@ export default function Federation() {
           approveAddresses.error ??
           refuseAddresses.error ??
           clearContest.error ??
-          unpair.error ??
+          (unpairLoss ? undefined : unpair.error) ??
           copies.error
         }
       />

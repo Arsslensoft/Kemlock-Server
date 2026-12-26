@@ -19,16 +19,20 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use kemlock_api_fed::{Duplex, FedState, serve_session};
 use kemlock_api_kem::testing::{DpopSigner, ProofClaims};
+use kemlock_app::admin::{AdminUserRepo, Allowed};
 use kemlock_app::b64url;
 use kemlock_app::dedup::TagStore;
 use kemlock_app::federation_view::BoxFut;
 use kemlock_app::policies::PolicyRepo;
 use kemlock_app::ports::{DeviceRepo, Event, EventLog, ItemStore, UserRepo};
 use kemlock_app::privacy::AccountEraser;
+use kemlock_app::register::WRAPPED_ROOT_KEY_LEN;
+use kemlock_app::sends::SendRepo;
 use kemlock_app::spaces::{SpaceChanges, SpaceFacts, SpaceRepo};
 use kemlock_app::sso::MembershipFacts;
 use kemlock_crypto::sig1;
 use kemlock_domain::policies::SpacePolicies;
+use kemlock_domain::sends::{SendId, SendKind, SendRecord};
 use kemlock_domain::spaces::{
     Collection, CollectionGrant, CollectionId, CollectionPermission, CustomPermissions, Grantee,
     KeyCopy, Member, MemberState, Space, SpaceRole,
@@ -38,7 +42,7 @@ use kemlock_domain::{
     ServerId, SpaceId, TagSet, User, UserId, VersionVector,
 };
 use kemlock_federation::descriptor::VALIDITY_SECS;
-use kemlock_federation::extra::{Acknowledgement, MemberApply, MemberStore};
+use kemlock_federation::extra::{AccountStanding, Acknowledgement, MemberApply, MemberStore};
 use kemlock_federation::home::Policy;
 use kemlock_federation::hub::Confirmation;
 use kemlock_federation::job::RunOutcome;
@@ -2286,6 +2290,75 @@ async fn event_logs_flow_only_when_both_switches_are_on() {
 // ---- unpairing: the peer is asked to delete what it holds ----
 
 #[tokio::test]
+async fn unpairing_first_takes_back_what_only_the_other_server_holds() {
+    let fabric = Arc::new(Fabric::default());
+    let a = Node::new("takeback-a", &fabric).await;
+    let b = Node::new("takeback-b", &fabric).await;
+    pair(&a, &b).await;
+
+    let member = new_user("kim@example.org");
+    UserRepo::insert(a.store(), &member)
+        .await
+        .expect("an account");
+    let owner = Owner::User(member.id);
+    a.facade
+        .set_policy(owner, Policy::Federated, vec![b.id])
+        .await
+        .expect("the home federates the vault");
+    a.visit(&b).await;
+    b.facade.accept_offer(owner).await.expect("accepts");
+    a.visit(&b).await;
+    b.visit(&a).await;
+
+    // Saved and sent at B, which A has not heard of.
+    let saved = ItemId::random();
+    ItemStore::put(b.store(), draft(saved, owner, None, 1, 2_000))
+        .await
+        .expect("an item");
+    let made = time::OffsetDateTime::now_utc();
+    let send = SendRecord {
+        id: SendId::random(),
+        owner: member.id,
+        kind: SendKind::Text,
+        meta: vec![1; 40],
+        sealed_key: vec![2; 64],
+        payload: vec![3; 60],
+        file: None,
+        password: None,
+        max_access: None,
+        access_count: 0,
+        hide_email: false,
+        disabled: false,
+        expires_at: None,
+        deletion_at: made + time::Duration::days(7),
+        created_at: made,
+        revised_at: made,
+    };
+    SendRepo::add_send(b.store(), &send).await.expect("a Send");
+
+    // The item comes back. The Send can't, so nothing is deleted or unpaired.
+    let held_back = a.facade.unpair(b.id, false).await;
+    assert!(
+        matches!(
+            &held_back,
+            Err(FedError::WouldLose { vaults, unreachable: false }) if *vaults == [owner]
+        ),
+        "{held_back:?}"
+    );
+    assert_eq!(a.items(owner).await.len(), 1);
+    assert_eq!(b.items(owner).await.len(), 1);
+    assert_eq!(a.facade.peers().await.expect("peers").len(), 1);
+
+    SendRepo::remove_send(b.store(), send.id)
+        .await
+        .expect("removed");
+    let report = a.facade.unpair(b.id, false).await.expect("unpaired");
+    assert!(report.asked, "{:?}", report.detail);
+    assert_eq!(a.items(owner).await.len(), 1);
+    assert!(b.items(owner).await.is_empty());
+}
+
+#[tokio::test]
 async fn unpairing_asks_the_peer_to_delete_and_a_peer_that_is_down_keeps_what_it_has() {
     let fabric = Arc::new(Fabric::default());
     let a = Node::new("unpair-a", &fabric).await;
@@ -2326,9 +2399,19 @@ async fn unpairing_asks_the_peer_to_delete_and_a_peer_that_is_down_keeps_what_it
         );
     }
 
-    // C is down: it can't be asked, and keeps what it has. The unpairing happens all the same.
+    // C is down: nothing can be brought back from it first, so it takes a second ask. It can't
+    // be asked to delete either, and keeps what it has.
     fabric.set_down(c.id, true);
-    let report = a.facade.unpair(c.id).await.expect("unpaired");
+    let held_back = a.facade.unpair(c.id, false).await;
+    assert!(
+        matches!(
+            &held_back,
+            Err(FedError::WouldLose { vaults, unreachable: true }) if *vaults == [owner]
+        ),
+        "{held_back:?}"
+    );
+    assert_eq!(a.facade.peers().await.expect("peers").len(), 2);
+    let report = a.facade.unpair(c.id, true).await.expect("unpaired");
     assert!(!report.asked);
     assert!(report.detail.is_some());
     assert!(
@@ -2343,7 +2426,7 @@ async fn unpairing_asks_the_peer_to_delete_and_a_peer_that_is_down_keeps_what_it
     assert_eq!(vault.replicas, vec![b.id], "C is out of the replica order");
 
     // B is asked, and deletes what it holds of A's vault and the people in it.
-    let report = a.facade.unpair(b.id).await.expect("unpaired");
+    let report = a.facade.unpair(b.id, false).await.expect("unpaired");
     assert!(report.asked, "{:?}", report.detail);
     let said = report.peer_report.expect("what B says it deleted");
     assert_eq!((said.vaults, said.items, said.accounts), (1, 2, 1));
@@ -2918,4 +3001,387 @@ async fn replica_refuses_view_limited_kemlock_send_with_503_through_server_route
         .await
         .expect("response");
     assert_eq!(home_resp.status(), StatusCode::OK);
+}
+
+/// Sets a first password with the account's own keys, as the web vault does, and returns what the
+/// server answered to the last request.
+async fn first_password(phone: &Phone, token: &str, key: &sig1::SigningKey) -> StatusCode {
+    use kemlock_crypto::first_password::{self, FirstPassword};
+    use kemlock_crypto::opaque;
+    use kemlock_crypto::sig::SignerKey as _;
+
+    let master = [6u8; 32];
+    let (state, request) = opaque::client_registration_start(&master).expect("start");
+    let started = phone
+        .send(
+            "POST",
+            "/kem/v1/account/password/first/start",
+            Some(token),
+            &[],
+            Some(json!({"request": b64url::encode(&request)})),
+        )
+        .await;
+    if started.status != StatusCode::OK {
+        return started.status;
+    }
+    let started = started.json();
+    let part = |name: &str| b64url::decode(started[name].as_str().expect(name)).expect(name);
+    let (upload, _) =
+        opaque::client_registration_finish(state, &master, &part("response")).expect("finish");
+    let ticket = part("ticket");
+    let wrapped = [2u8; WRAPPED_ROOT_KEY_LEN];
+    let message = first_password::message(&FirstPassword {
+        ticket: &ticket,
+        upload: &upload,
+        wrapped_root_key: &wrapped,
+        salt: &[8; 16],
+        memory_kib: 65536,
+        iterations: 3,
+        parallelism: 4,
+        secret_key_version: 0,
+        auth_protocol_version: 1,
+    });
+    let signature = key
+        .sign_sig(sig1::context::FIRST_PASSWORD, &message)
+        .expect("signs");
+    let body = json!({
+        "upload": b64url::encode(&upload),
+        "kdf": {"memoryKib": 65536, "iterations": 3, "parallelism": 4, "salt": b64url::encode(&[8; 16])},
+        "wrappedRootKey": b64url::encode(&wrapped),
+        "ticket": b64url::encode(&ticket),
+        "keyProof": b64url::encode(&signature),
+    });
+    phone
+        .send(
+            "POST",
+            "/kem/v1/account/password/first",
+            Some(token),
+            &[],
+            Some(body),
+        )
+        .await
+        .status
+}
+
+/// An account kept because something was saved here is this server's: no server takes it over by
+/// sharing it again, and it gets a password here once an admin allows it.
+#[tokio::test]
+async fn a_kept_account_stays_kept_and_takes_a_password_once_an_admin_allows_it() {
+    let fabric = Arc::new(Fabric::default());
+    let a = Node::new("kept-a", &fabric).await;
+    let b = Node::new("kept-b", &fabric).await;
+    pair(&a, &b).await;
+
+    let key = sig1::SigningKey::generate();
+    let member = account_with_keys("kim@example.org", &key);
+    let owner = new_user("owner@example.org");
+    for user in [&owner, &member] {
+        UserRepo::insert(a.store(), user).await.expect("an account");
+    }
+    let device_key = Arc::new(DpopSigner::es256());
+    let device = Device {
+        id: DeviceId::random(),
+        user: member.id,
+        name: "A phone".to_owned(),
+        kind: DeviceKind::KemlockAndroid,
+        dpop_jkt: Some(device_key.thumbprint()),
+        created_at: OffsetDateTime::now_utc(),
+        last_seen_at: OffsetDateTime::now_utc(),
+    };
+    DeviceRepo::upsert(a.store(), &device)
+        .await
+        .expect("a device");
+    let (space, _) = make_space(&a, &[&owner, &member], false).await;
+    let vault = Owner::Space(space);
+    replicate_space(&a, &b, space).await;
+
+    // Saved in a vault of their own at B, which A never had.
+    let saved = ItemId::random();
+    ItemStore::put(
+        b.store(),
+        draft(saved, Owner::User(member.id), None, 1, 2_000),
+    )
+    .await
+    .expect("an item");
+
+    let share = async || {
+        a.facade
+            .set_policy(vault, Policy::Federated, vec![b.id])
+            .await
+            .expect("shared");
+        a.visit(&b).await;
+        b.facade.accept_offer(vault).await.expect("accepted");
+        a.visit(&b).await;
+        b.visit(&a).await;
+    };
+    let unshare = async || {
+        a.facade
+            .set_policy(vault, Policy::Local, Vec::new())
+            .await
+            .expect("no longer shared");
+        a.visit(&b).await;
+        assert!(
+            SpaceRepo::load(b.store(), space)
+                .await
+                .expect("a read")
+                .is_none(),
+            "B deleted the space"
+        );
+    };
+    let standing = async || {
+        MemberStore::account_standing(b.store(), member.id)
+            .await
+            .expect("a read")
+    };
+    let member_of_space = async || {
+        SpaceRepo::load(b.store(), space)
+            .await
+            .expect("a read")
+            .expect("the space")
+            .members
+            .iter()
+            .any(|m| m.user == member.id)
+    };
+
+    // No longer shared: the account is kept here. Shared again, it stays kept: A speaks for it
+    // no more, and the space comes without it.
+    unshare().await;
+    assert_eq!(standing().await, AccountStanding::Local);
+    share().await;
+    assert_eq!(standing().await, AccountStanding::Local);
+    assert!(!member_of_space().await);
+
+    // Their device still signs in, but gets no password until an admin of B allows it.
+    let phone = Phone::new(&b, &device_key);
+    let token = phone.sign_in(device.id).await;
+    let profile = async || {
+        phone
+            .send("GET", "/kem/v1/account/profile", Some(&token), &[], None)
+            .await
+            .json()
+    };
+    let waiting = profile().await;
+    assert_eq!(waiting["awaitsAdmin"], true);
+    assert_eq!(waiting["canSetFirstPassword"], false);
+    assert_eq!(
+        first_password(&phone, &token, &key).await,
+        StatusCode::FORBIDDEN
+    );
+    let passkey = phone
+        .send(
+            "POST",
+            "/kem/v1/account/passkeys/options",
+            Some(&token),
+            &[],
+            None,
+        )
+        .await;
+    assert_eq!(passkey.status, StatusCode::FORBIDDEN);
+
+    assert_eq!(
+        AdminUserRepo::allow_kept(b.store(), member.id).await,
+        Ok(Allowed::Done)
+    );
+    assert_eq!(profile().await["canSetFirstPassword"], true);
+    assert_eq!(
+        first_password(&phone, &token, &key).await,
+        StatusCode::NO_CONTENT
+    );
+    let held = UserRepo::by_id(b.store(), member.id)
+        .await
+        .expect("a read")
+        .expect("the account");
+    assert!(held.opaque_record.is_some(), "the password stays");
+    assert!(
+        ItemStore::get(b.store(), saved)
+            .await
+            .expect("a read")
+            .is_some()
+    );
+}
+
+/// A registration of `user` with the key `key`, made now.
+fn keyed_device(user: UserId, key: &DpopSigner) -> Device {
+    Device {
+        id: DeviceId::random(),
+        user,
+        name: "A device".to_owned(),
+        kind: DeviceKind::KemlockAndroid,
+        dpop_jkt: Some(key.thumbprint()),
+        created_at: OffsetDateTime::now_utc(),
+        last_seen_at: OffsetDateTime::now_utc(),
+    }
+}
+
+/// Homes `space` on `a`, copies it to `b`, has its member save something of their own at `b`, and
+/// stops and starts the copy again: `b` keeps the account, which the space now comes without.
+async fn keep_at_the_replica(a: &Node, b: &Node, space: SpaceId, member: UserId) {
+    let vault = Owner::Space(space);
+    replicate_space(a, b, space).await;
+    ItemStore::put(
+        b.store(),
+        draft(ItemId::random(), Owner::User(member), None, 1, 2_000),
+    )
+    .await
+    .expect("an item");
+    a.facade
+        .set_policy(vault, Policy::Local, Vec::new())
+        .await
+        .expect("no longer shared");
+    a.visit(b).await;
+    replicate_space(a, b, space).await;
+    assert_eq!(
+        MemberStore::account_standing(b.store(), member)
+            .await
+            .expect("a read"),
+        AccountStanding::Local,
+        "kept"
+    );
+}
+
+/// The server a kept account came from says nothing this one takes, but for one thing: a device
+/// it no longer lists is signed out here too, by the account record it sends.
+#[tokio::test]
+async fn an_account_record_from_the_server_a_kept_account_came_from_signs_devices_out() {
+    let fabric = Arc::new(Fabric::default());
+    let a = Node::new("gone-a", &fabric).await;
+    let b = Node::new("gone-b", &fabric).await;
+    pair(&a, &b).await;
+    let owner = new_user("owner@example.org");
+    let mut member = new_user("kim@example.org");
+    for user in [&owner, &member] {
+        UserRepo::insert(a.store(), user).await.expect("an account");
+    }
+    let [phone_key, tablet_key, laptop_key, new_key] =
+        [(); 4].map(|()| Arc::new(DpopSigner::es256()));
+    let phone = keyed_device(member.id, &phone_key);
+    let tablet = keyed_device(member.id, &tablet_key);
+    for device in [&phone, &tablet] {
+        DeviceRepo::upsert(a.store(), device)
+            .await
+            .expect("a device");
+    }
+    let (space, _) = make_space(&a, &[&owner, &member], false).await;
+    keep_at_the_replica(&a, &b, space, member.id).await;
+    // Registered at B itself while it waits: A never listed it.
+    let laptop = keyed_device(member.id, &laptop_key);
+    DeviceRepo::register(b.store(), &laptop)
+        .await
+        .expect("registered");
+    let user = member.id;
+    let at_b = async || {
+        let mut ids: Vec<DeviceId> = DeviceRepo::list(b.store(), user)
+            .await
+            .expect("devices")
+            .iter()
+            .map(|d| d.id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    let sorted = |mut ids: Vec<DeviceId>| {
+        ids.sort();
+        ids
+    };
+    assert_eq!(at_b().await, sorted(vec![phone.id, tablet.id, laptop.id]));
+
+    // At A the tablet is signed out, a device is added and the name changes.
+    DeviceRepo::remove_signed_out(a.store(), tablet.id)
+        .await
+        .expect("signed out");
+    let added = keyed_device(member.id, &new_key);
+    DeviceRepo::upsert(a.store(), &added)
+        .await
+        .expect("a device");
+    member.name = Some("Said by A".to_owned());
+    member.updated_at = OffsetDateTime::now_utc();
+    UserRepo::update(a.store(), &member).await.expect("renamed");
+    a.visit(&b).await;
+    b.visit(&a).await;
+
+    assert_eq!(at_b().await, sorted(vec![phone.id, laptop.id]));
+    assert!(refuses_device(&Phone::new(&b, &tablet_key), tablet.id).await);
+    Phone::new(&b, &phone_key).sign_in(phone.id).await;
+    let held = UserRepo::by_id(b.store(), member.id)
+        .await
+        .expect("a read")
+        .expect("the account");
+    assert_ne!(held.name, member.name, "nothing else is taken");
+
+    // Once an admin allowed the account, A has no say in it at all.
+    assert_eq!(
+        AdminUserRepo::allow_kept(b.store(), member.id).await,
+        Ok(Allowed::Done)
+    );
+    DeviceRepo::remove_signed_out(a.store(), phone.id)
+        .await
+        .expect("signed out");
+    a.visit(&b).await;
+    b.visit(&a).await;
+    assert_eq!(at_b().await, sorted(vec![phone.id, laptop.id]));
+}
+
+/// Given back, an account takes what its server said while it was kept, without that server
+/// changing anything again.
+#[tokio::test]
+async fn a_given_back_account_takes_what_its_server_said_while_it_was_kept() {
+    let fabric = Arc::new(Fabric::default());
+    let a = Node::new("back-a", &fabric).await;
+    let b = Node::new("back-b", &fabric).await;
+    pair(&a, &b).await;
+    let owner = new_user("owner@example.org");
+    let mut member = new_user("kim@example.org");
+    for user in [&owner, &member] {
+        UserRepo::insert(a.store(), user).await.expect("an account");
+    }
+    let phone_key = Arc::new(DpopSigner::es256());
+    let phone = keyed_device(member.id, &phone_key);
+    DeviceRepo::upsert(a.store(), &phone)
+        .await
+        .expect("a device");
+    let (space, _) = make_space(&a, &[&owner, &member], false).await;
+    keep_at_the_replica(&a, &b, space, member.id).await;
+
+    let tablet_key = Arc::new(DpopSigner::es256());
+    let tablet = keyed_device(member.id, &tablet_key);
+    DeviceRepo::upsert(a.store(), &tablet)
+        .await
+        .expect("a device");
+    member.name = Some("Said by A".to_owned());
+    member.updated_at = OffsetDateTime::now_utc();
+    UserRepo::update(a.store(), &member).await.expect("renamed");
+    a.visit(&b).await;
+    b.visit(&a).await;
+    // An admin of B signs the account out, which marks it changed after what A said.
+    let later = OffsetDateTime::now_utc() + time::Duration::hours(1);
+    UserRepo::set_security_stamp(b.store(), member.id, Uuid::new_v4(), later)
+        .await
+        .expect("signed out");
+
+    assert_eq!(
+        AdminUserRepo::give_back_kept(b.store(), member.id).await,
+        Ok(true)
+    );
+    b.visit(&a).await;
+
+    let held = UserRepo::by_id(b.store(), member.id)
+        .await
+        .expect("a read")
+        .expect("the account");
+    assert_eq!(held.name, member.name);
+    assert!(
+        DeviceRepo::get(b.store(), tablet.id)
+            .await
+            .expect("a read")
+            .is_some()
+    );
+    let in_space = SpaceRepo::load(b.store(), space)
+        .await
+        .expect("a read")
+        .expect("the space")
+        .members
+        .iter()
+        .any(|m| m.user == member.id);
+    assert!(in_space, "back in the space");
+    Phone::new(&b, &tablet_key).sign_in(tablet.id).await;
 }

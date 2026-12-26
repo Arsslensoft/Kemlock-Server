@@ -439,7 +439,7 @@ export function SsoView({
         )}
       </section>
 
-      <div className="actions">{buttons}</div>
+      <div className="actions end">{buttons}</div>
     </>
   );
 }

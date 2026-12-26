@@ -155,6 +155,18 @@ export interface AdminUser {
    * admin cancels the deletion.
    */
   erasurePending: boolean;
+  /**
+   * Set for an account this server kept after another server stopped sharing it, until an admin
+   * allows it: that server's address, empty where it is no longer known.
+   */
+  keptFrom?: string | null;
+  /** That server is paired and the account has no password here: it can look after it again. */
+  canReturn?: boolean;
+  /**
+   * A kept account that has a password here or a device that can still sign in, so allowing it
+   * leaves a way in.
+   */
+  canAllow?: boolean;
 }
 
 /**
@@ -503,8 +515,10 @@ export interface UpdateRequestRequest {
 
 // ---- Federation ---------------------------------------------------------------------------
 
-export type PeerState = 'online' | 'degraded' | 'offline' | 'catching-up' | 'revoked' | 'contested';
+export type PeerState = 'online' | 'degraded' | 'offline' | 'catching-up' | 'revoked' | 'contested' | 'refused';
 export type PeerOperator = 'own' | 'other';
+/** Why a server still holds a copy of a vault that is no longer copied to it. */
+export type KeptCopy = 'home' | 'own-account' | 'unsynced' | 'sends' | 'other' | 'too-large' | 'paused' | 'failed';
 
 /** A server's identity as the console shows it. `identityKey` is the `sig1` public key, base64url. */
 export interface ServerView {
@@ -515,6 +529,8 @@ export interface ServerView {
   country: string | null;
   operator: PeerOperator;
   operatorName: string | null;
+  /** The server has no operator name of its own. */
+  unnamed?: boolean;
   identityKey: string;
 }
 
@@ -582,6 +598,17 @@ export interface FedVault {
   heldPromotions?: Array<{ newHomeId: string; epoch: number; at: number; split?: boolean }>;
   /** Nobody could sign in to the account on this server, were it the vault's home. */
   noWayIn?: boolean;
+  /**
+   * Servers this one stopped copying the vault to that still hold it. `kept` says why, when the
+   * server answered that it keeps it.
+   */
+  withdrawing?: Array<{ peerId: string; kept: KeptCopy | null }>;
+  /** Servers that stopped copying the vault to this one, which kept it. */
+  stoppedBy?: Array<{ peerId: string; kept: KeptCopy | null }>;
+  /** The home no longer shares the vault with this server, which keeps what it holds. */
+  homeStoppedSharing?: boolean;
+  /** At the home: the replicas that hold no copy, and what their admins said of the offer. */
+  unaccepted?: Record<string, 'pending' | 'declined'>;
 }
 
 export interface ConsistencyEntry {
@@ -596,6 +623,17 @@ export interface FederationOverview {
   peers: Peer[];
   vaults: FedVault[];
   consistency: ConsistencyEntry[];
+  /** Pairings that ended since the server started (absent from older servers). */
+  ended?: Array<{ peerId: string; name: string; byPeer: boolean; at: number }>;
+}
+
+/** What unpairing did: whether the other server could be asked, and what it says it deleted. */
+export interface UnpairReport {
+  asked: boolean;
+  /** The server was asked and has not answered yet: it may still be deleting. */
+  noAnswer?: boolean;
+  peerDeleted: { vaults: number; items: number; accounts: number } | null;
+  detail: string | null;
 }
 
 export interface PromoteRequest {
@@ -611,6 +649,8 @@ export interface PairingCode {
 export interface ShareableVault {
   id: string;
   name: string | null;
+  /** The owner's address, or one of a space's owners'. */
+  ownerEmail?: string | null;
   kind: 'personal' | 'space';
   members: number | null;
   sizeBytes: number;
@@ -906,6 +946,11 @@ export function createAdminApi(api: AdminTransport) {
     /** `POST /admin/v1/users/{id}/disable` and `/enable` */
     setDisabled: (id: string, disabled: boolean, token?: string) =>
       act('POST', `/users/${id}/${disabled ? 'disable' : 'enable'}`, undefined, token),
+    /** `POST /admin/v1/users/{id}/allow`: a kept account may now set a password here. */
+    allowUser: (id: string, token?: string) => act('POST', `/users/${id}/allow`, undefined, token),
+    /** `POST /admin/v1/users/{id}/give-back`: the server it was kept from looks after it again. */
+    giveBackUser: (id: string, token?: string) =>
+      act('POST', `/users/${id}/give-back`, undefined, token),
     /** `POST /admin/v1/users/{id}/reset-two-step` */
     resetTwoStep: (id: string, token?: string) =>
       act('POST', `/users/${id}/reset-two-step`, undefined, token),
@@ -1077,9 +1122,13 @@ export function createAdminApi(api: AdminTransport) {
      */
     clearContest: (peerId: string, grant?: string) =>
       act('DELETE', `/federation/peers/${encodeURIComponent(peerId)}/contest`, undefined, grant),
-    /** `POST /admin/v1/federation/peers/{id}/unpair`: stops copying and asks the peer to delete. Needs a step-up token. */
-    unpairPeer: (peerId: string, grant?: string) =>
-      act('POST', `/federation/peers/${encodeURIComponent(peerId)}/unpair`, undefined, grant),
+    /**
+     * `POST /admin/v1/federation/peers/{id}/unpair`: takes back what the peer holds, asks it to
+     * delete and stops copying. Refused when something can't be taken back (`unpairWouldLose`),
+     * unless `anyway`. Needs a step-up token.
+     */
+    unpairPeer: (peerId: string, grant?: string, anyway = false) =>
+      post<UnpairReport>(`/federation/peers/${encodeURIComponent(peerId)}/unpair${anyway ? '?anyway=true' : ''}`, undefined, grant),
     /** `GET /admin/v1/federation/rotations`: peer key rotations held for the admin to accept or refuse. */
     rotations: () =>
       get<Array<Omit<KeyRotation, 'peerId'> & { peer: string }>>('/federation/rotations').then((all) =>
@@ -1264,4 +1313,20 @@ export type AdminApi = ReturnType<typeof createAdminApi>;
  */
 export function isCopyFromAnotherServer(error: unknown): boolean {
   return isApiError(error, 'account-copy-from-another-server') && error.status === 409;
+}
+
+/** What an unpairing was refused for: the vaults of which the other server may hold what has not arrived. */
+export interface UnpairLoss {
+  vaults: string[];
+  /** The other server didn't answer, so nothing could be looked for. */
+  unreachable: boolean;
+}
+
+export function unpairWouldLose(error: unknown): UnpairLoss | null {
+  if (!isApiError(error, 'unpair-would-lose-changes')) return null;
+  const vaults = error.problem?.['vaults'];
+  return {
+    vaults: Array.isArray(vaults) ? vaults.filter((v): v is string => typeof v === 'string') : [],
+    unreachable: error.problem?.['unreachable'] === true,
+  };
 }

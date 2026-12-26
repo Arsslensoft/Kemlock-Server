@@ -14,16 +14,19 @@ use crate::descriptor::{Descriptor, KEM_ROTATION_SECS, SignedDescriptor, kem_key
 use crate::error::{FedError, Result};
 use crate::eventsync::PeerEvent;
 use crate::extra::{Acknowledgement, Leases, StoredOffer};
-use crate::forget::{CANT_FORCE, PeerReport};
+use crate::forget::{CANT_FORCE, Forgot, PeerReport};
 use crate::health::{HealthStatus, PeerHealth};
 use crate::home::{self, MAX_REPLICAS, Policy, PromotionRecord, VaultFederation};
-use crate::hub::Pairings;
+use crate::hub::{Confirmation, Pairings};
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
-use crate::job::{Connector, LEASE_SECS, PeerRunner, PeerStatus, RunOutcome, lease_name};
+use crate::job::{
+    Connector, LEASE_SECS, PeerRunner, PeerStatus, RunOutcome, VISIT_DEADLINE, lease_name,
+};
 use crate::keyrecs::{
     HeldRotationView, IdentityRotator, PendingAddresses, revocation_record, rotation_record,
 };
 use crate::net::Http;
+use crate::notes::{Ended, Kept};
 use crate::pairing::Fingerprint;
 use crate::ports::{HomeStatus, LogSwitches, Peer, PeerState, StoredHomeRecord};
 use crate::replicate::{FedStore, Replica};
@@ -31,8 +34,11 @@ use crate::session::unix_now;
 use crate::suite::Suite;
 use kemlock_app::federation_view::BoxFut;
 use kemlock_domain::{Owner, ServerId};
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+use tokio::sync::{oneshot, watch};
 
 /// Who holds the lease while the console compares hash trees by hand.
 const CONSOLE_HOLDER: &str = "admin-console";
@@ -129,6 +135,14 @@ pub struct VaultView {
     /// For an account's vault this server holds and may become the home of: nobody could sign in
     /// to the account here ([`FedAdminRepo::no_way_in`](crate::extra::FedAdminRepo::no_way_in)).
     pub no_way_in: bool,
+    /// The servers this one stopped copying the vault to that have not removed it yet, each with
+    /// why, when it answered that it keeps it.
+    pub withdrawing: Vec<(ServerId, Option<Kept>)>,
+    /// The servers that stopped copying the vault to this one, which kept it, and why.
+    pub stopped_by: Vec<(ServerId, Kept)>,
+    /// The home answered that it doesn't share the vault with this server, which keeps what it
+    /// holds ([`Replica::home_stopped_sharing`]).
+    pub home_stopped_sharing: bool,
 }
 
 /// What unpairing a peer did.
@@ -136,6 +150,8 @@ pub struct VaultView {
 pub struct UnpairReport {
     /// The peer was asked to delete, and answered.
     pub asked: bool,
+    /// The notice was sent and no answer came: the peer may still be deleting.
+    pub no_answer: bool,
     /// What the peer says it deleted: its word, nothing more.
     pub peer_report: Option<PeerReport>,
     /// Why the peer couldn't be asked, if it couldn't (it was down, or had revoked us).
@@ -325,8 +341,100 @@ fn reason(error: &FedError) -> String {
     }
 }
 
+/// How long `anyway` waits for the peer before unpairing without its answer.
+const ANYWAY_WAIT: Duration = Duration::from_secs(10);
+/// How long an unpairing waits for the peer to answer that it deleted what it held.
+const NOTICE_WAIT: Duration = Duration::from_secs(60);
+
+/// Why a peer that didn't answer in time wasn't heard.
+const NO_ANSWER_IN_TIME: &str = "it did not answer in time";
+
+/// What is known of an unpairing that runs.
+struct Running {
+    /// The admin accepted the loss: nothing stops this one.
+    anyway: bool,
+    /// Stops it while it is still with the peer.
+    stop: Option<oneshot::Sender<()>>,
+    /// Closed once it is over.
+    over: watch::Receiver<()>,
+    /// Set once the peer was sent the notice.
+    sent: Arc<AtomicBool>,
+}
+
+type Unpairing = Mutex<HashMap<ServerId, Running>>;
+
+/// The one unpairing of a peer that runs: given back when dropped.
+struct Turn<'a> {
+    held: &'a Unpairing,
+    peer: ServerId,
+    stopped: oneshot::Receiver<()>,
+    sent: Arc<AtomicBool>,
+    _over: watch::Sender<()>,
+}
+
+/// Why a turn wasn't given.
+enum Busy {
+    Refused,
+    /// The one that ran was told to stop: the turn is free once `over` closes.
+    Stopping {
+        over: watch::Receiver<()>,
+        sent: Arc<AtomicBool>,
+    },
+}
+
+impl<'a> Turn<'a> {
+    /// The turn for `peer`. An unpairing `anyway` stops one that isn't; nothing else stops
+    /// another.
+    fn take(held: &'a Unpairing, peer: ServerId, anyway: bool) -> std::result::Result<Self, Busy> {
+        let mut running = held.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(other) = running.get_mut(&peer) {
+            if !anyway || other.anyway {
+                return Err(Busy::Refused);
+            }
+            if let Some(stop) = other.stop.take() {
+                // It may be past stopping: then it ends on its own.
+                let _ = stop.send(());
+            }
+            return Err(Busy::Stopping {
+                over: other.over.clone(),
+                sent: other.sent.clone(),
+            });
+        }
+        let (stop, stopped) = oneshot::channel();
+        let (over_tx, over) = watch::channel(());
+        let sent = Arc::new(AtomicBool::new(false));
+        running.insert(
+            peer,
+            Running {
+                anyway,
+                stop: Some(stop),
+                over,
+                sent: sent.clone(),
+            },
+        );
+        Ok(Turn {
+            held,
+            peer,
+            stopped,
+            sent,
+            _over: over_tx,
+        })
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.peer);
+    }
+}
+
 /// The federation admin facade.
 pub struct Federation<S, C> {
+    /// The peers being unpaired now.
+    unpairing: Arc<Unpairing>,
     replica: Arc<Replica<S>>,
     runner: Arc<PeerRunner<S, C>>,
     pairings: Arc<Pairings<S>>,
@@ -369,6 +477,7 @@ impl<S, C> std::fmt::Debug for Federation<S, C> {
 impl<S, C> Clone for Federation<S, C> {
     fn clone(&self) -> Self {
         Federation {
+            unpairing: self.unpairing.clone(),
             replica: self.replica.clone(),
             runner: self.runner.clone(),
             pairings: self.pairings.clone(),
@@ -386,6 +495,7 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
         pairings: Arc<Pairings<S>>,
     ) -> Federation<S, C> {
         Federation {
+            unpairing: Arc::default(),
             replica,
             runner,
             pairings,
@@ -428,6 +538,21 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
 
     pub fn pairings(&self) -> &Arc<Pairings<S>> {
         &self.pairings
+    }
+
+    /// Ends a pairing the admin confirmed: the peer is stored, and what is remembered of an earlier
+    /// pairing with it is forgotten. A server that is paired over its own row would otherwise be
+    /// called offline until the pause its earlier failures made is over, up to ten minutes, and
+    /// not be told again what it was told before it unpaired.
+    pub async fn confirm_pairing(
+        &self,
+        peer: ServerId,
+        confirmation: Confirmation,
+        now: u64,
+    ) -> Result<Peer> {
+        let paired = self.pairings.confirm(peer, confirmation, now).await?;
+        self.runner.forget(peer);
+        Ok(paired)
     }
 
     fn me(&self) -> ServerId {
@@ -492,15 +617,36 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
         Ok(())
     }
 
-    /// Unpairs a peer: stops copying at once, asks it to delete what it holds of our vaults, and
-    /// forgets it. The ask is a signed notice over a session and is best effort: a peer that is
-    /// down, or that doesn't answer, is unpaired all the same. A peer run by someone else can't be
-    /// forced to delete, which [`UnpairReport::notice`] says.
+    /// Unpairs a peer: stops copying, asks it to delete what it holds of our vaults, and forgets
+    /// it. The ask is a signed notice over a session. A peer run by someone else can't be forced
+    /// to delete, which [`UnpairReport::notice`] says.
+    ///
+    /// The peer may hold the only copy of something: what people saved there while the two
+    /// couldn't reach each other. So a paired peer's copies are taken back first, and when that
+    /// can't be done for a vault (or the peer doesn't answer) nothing happens: the error names
+    /// the vaults. `anyway` unpairs all the same, takes nothing back, and waits only briefly for
+    /// the peer. Only one unpairing of a peer runs at a time, but `anyway` stops one that isn't
+    /// and takes its place.
     ///
     /// Our vaults that had the peer as a replica lose it from their replica order (a vault with no
     /// replica left is Local again). A vault the peer is the home of stays: its admin can promote
     /// this server.
-    pub async fn unpair(&self, peer: ServerId) -> Result<UnpairReport> {
+    pub async fn unpair(&self, peer: ServerId, anyway: bool) -> Result<UnpairReport> {
+        // Whether an unpairing this one stopped had sent the notice already.
+        let mut sent_before = false;
+        let mut turn = loop {
+            match Turn::take(&self.unpairing, peer, anyway) {
+                Ok(turn) => break turn,
+                Err(Busy::Refused) => {
+                    return Err(FedError::Refused("this server is already being unpaired"));
+                }
+                Err(Busy::Stopping { mut over, sent }) => {
+                    // Nothing is ever sent on it: it closes when that one is over.
+                    let _ = over.changed().await;
+                    sent_before |= sent.load(Ordering::SeqCst);
+                }
+            }
+        };
         let stored = self
             .replica
             .store()
@@ -509,27 +655,114 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
             .ok_or(FedError::UnknownPeer)?;
         let mut report = UnpairReport {
             asked: false,
+            no_answer: false,
             peer_report: None,
             detail: None,
             notice: CANT_FORCE,
         };
         if stored.state == PeerState::Paired {
-            match self.ask_to_forget(&stored).await {
+            let sent = turn.sent.clone();
+            // The peer answered the notice with a refusal: the one failure that is an answer.
+            let refused = AtomicBool::new(false);
+            let asking = async {
+                if anyway {
+                    // The admin accepts the loss: nothing is taken back, and a server that is
+                    // slow or hostile holds this up only briefly.
+                    let asking = self.ask_to_forget(&stored, &[], &sent, &refused);
+                    match tokio::time::timeout(ANYWAY_WAIT, asking).await {
+                        Ok(asked) => asked,
+                        Err(_) => Err(FedError::Remote(NO_ANSWER_IN_TIME.to_owned())),
+                    }
+                } else {
+                    let held = self.replica.held_by(peer).await?;
+                    match self.ask_to_forget(&stored, &held, &sent, &refused).await {
+                        // Once the notice left, everything was taken back.
+                        Err(e)
+                            if !matches!(e, FedError::WouldLose { .. })
+                                && !held.is_empty()
+                                && !sent.load(Ordering::SeqCst) =>
+                        {
+                            tracing::info!(%peer, error = %e, "not unpaired: the peer couldn't be reached");
+                            Err(FedError::WouldLose {
+                                vaults: held,
+                                unreachable: true,
+                            })
+                        }
+                        asked => asked,
+                    }
+                }
+            };
+            let asked = tokio::select! {
+                asked = asking => asked,
+                Ok(()) = &mut turn.stopped => {
+                    return Err(FedError::Refused(
+                        "stopped: this server is being unpaired anyway",
+                    ));
+                }
+            };
+            match asked {
                 Ok(peer_report) => {
                     report.asked = true;
                     report.peer_report = Some(peer_report);
                 }
-                Err(e) => report.detail = Some(e.to_string()),
+                Err(e @ FedError::WouldLose { .. }) => return Err(e),
+                Err(e) => {
+                    // Once the notice left, a timeout or a connection that dropped says nothing
+                    // about whether the peer is deleting. Nor does a refusal of the second
+                    // notice, where the run this one stopped had sent the first.
+                    report.no_answer = sent_before
+                        || (sent.load(Ordering::SeqCst) && !refused.load(Ordering::SeqCst));
+                    report.detail = Some(e.to_string());
+                }
             }
         }
         self.remove_peer(peer).await?;
+        self.replica.drop_partials(Some(peer)).await;
         Ok(report)
     }
 
-    async fn ask_to_forget(&self, peer: &Peer) -> Result<PeerReport> {
+    /// Takes `held` back from `peer`, then asks it to delete what it holds because of us.
+    async fn ask_to_forget(
+        &self,
+        peer: &Peer,
+        held: &[Owner],
+        sent: &AtomicBool,
+        refused: &AtomicBool,
+    ) -> Result<PeerReport> {
         let connector = self.runner.connector();
         let mut channel = connector.connect(peer).await?;
-        let asked = self.replica.ask_to_forget(&mut channel, peer.id).await;
+        // An admin is waiting for the answer. A file that doesn't fit goes on from here at the
+        // next try.
+        let until = Instant::now() + VISIT_DEADLINE / 4;
+        let taking = self
+            .replica
+            .take_back_all(&mut channel, peer.id, held, until);
+        let left = match tokio::time::timeout(VISIT_DEADLINE / 2, taking).await {
+            Ok(left) => left,
+            // A session cut off in the middle of a call can't carry the notice: a new one does.
+            Err(_) => {
+                channel = connector.connect(peer).await?;
+                held.to_vec()
+            }
+        };
+        let asked = if !left.is_empty() {
+            Err(FedError::WouldLose {
+                vaults: left,
+                unreachable: false,
+            })
+        } else {
+            let asking = self.replica.ask_to_forget(&mut channel, peer.id);
+            sent.store(true, Ordering::SeqCst);
+            match tokio::time::timeout(NOTICE_WAIT, asking).await {
+                Ok(Ok(Forgot::Deleted(report))) => Ok(report),
+                Ok(Ok(Forgot::Refused(why))) => {
+                    refused.store(true, Ordering::SeqCst);
+                    Err(FedError::Remote(why))
+                }
+                Ok(Err(e)) => Err(e),
+                Err(_) => Err(FedError::Remote(NO_ANSWER_IN_TIME.to_owned())),
+            }
+        };
         if let Err(e) = connector.close(channel).await {
             tracing::debug!(error = %e, "a session did not close cleanly after an unpairing");
         }
@@ -601,15 +834,38 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
     /// Forgets a peer and what was kept of it; our vaults lose it from their replica order.
     pub async fn remove_peer(&self, peer: ServerId) -> Result<bool> {
         self.replica.keep_former_key(peer).await?;
+        self.replica.note_ended(peer, false, unix_now()).await?;
         let removed = self.replica.store().remove_peer(peer).await?;
         self.runner.forget(peer);
         Ok(removed)
+    }
+
+    /// The pairings that ended since this server started, of servers not paired again.
+    pub async fn ended(&self) -> Result<Vec<(ServerId, Ended)>> {
+        let paired: HashSet<ServerId> = self
+            .replica
+            .store()
+            .list_peers()
+            .await?
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        let mut ended = self.replica.ended_pairings();
+        ended.retain(|(peer, _)| !paired.contains(peer));
+        ended.sort_by_key(|(peer, ended)| (ended.at, *peer));
+        Ok(ended)
     }
 
     /// The vaults federation knows of here: every one with a federation row.
     pub async fn vaults(&self) -> Result<Vec<VaultView>> {
         let me = self.me();
         let mut out = Vec::new();
+        let mut queued: HashMap<Owner, Vec<ServerId>> = HashMap::new();
+        for peer in self.replica.store().list_peers().await? {
+            for entry in self.replica.store().pending_erasures(peer.id).await? {
+                queued.entry(entry.vault).or_default().push(peer.id);
+            }
+        }
         for settings in self.replica.store().list_vaults().await? {
             let info = self.replica.store().vault_info(settings.owner).await?;
             let waiting = self.waiting_of(&settings).await?;
@@ -623,8 +879,19 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
                 }
                 _ => false,
             };
+            let owner = settings.owner;
+            let withdrawing = queued
+                .remove(&owner)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|peer| !settings.holds(*peer))
+                .map(|peer| (peer, self.replica.kept_by(peer, owner)))
+                .collect();
             out.push(VaultView {
                 is_home: settings.home == me,
+                withdrawing,
+                stopped_by: self.replica.stopped_copying(owner),
+                home_stopped_sharing: self.replica.home_stopped_sharing(settings.home, owner),
                 settings,
                 info,
                 waiting,
@@ -645,11 +912,24 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
     async fn waiting_of(&self, settings: &VaultFederation) -> Result<Waiting> {
         let me = self.me();
         let mut worst = Waiting::default();
-        if settings.policy != Policy::Federated || !settings.holds(me) {
+        if settings.policy != Policy::Federated
+            || !settings.holds(me)
+            || self
+                .replica
+                .home_stopped_sharing(settings.home, settings.owner)
+        {
             return Ok(worst);
         }
         for server in settings.order() {
-            if server == me {
+            // Nothing waits for a server the pairing with has ended: it gets no more of it.
+            if server == me
+                || self
+                    .replica
+                    .store()
+                    .get_peer(server)
+                    .await?
+                    .is_none_or(|p| p.state != PeerState::Paired)
+            {
                 continue;
             }
             let waiting = self.waiting_for(server, settings.owner).await?;
@@ -679,7 +959,11 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
         let mut activity = PeerActivity::default();
         let mut they_send_logs = false;
         for vault in store.list_vaults().await? {
-            if vault.policy != Policy::Federated || !vault.holds(me) || !vault.holds(peer.id) {
+            if vault.policy != Policy::Federated
+                || !vault.holds(me)
+                || !vault.holds(peer.id)
+                || self.replica.home_stopped_sharing(vault.home, vault.owner)
+            {
                 continue;
             }
             let waiting = self.waiting_for(peer.id, vault.owner).await?;
@@ -821,6 +1105,13 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
         for peer in vault.replicas.iter() {
             self.runner.mark_dirty(*peer);
         }
+        // Those left out are told at once, to remove their copies.
+        for peer in existing.iter().flat_map(|v| v.replicas.iter()) {
+            if !vault.replicas.contains(peer) {
+                self.runner.forget_vault(*peer, owner);
+                self.runner.mark_dirty(*peer);
+            }
+        }
         Ok(vault)
     }
 
@@ -925,7 +1216,7 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
     /// decided it wasn't. The caller has checked the admin with a step-up token.
     pub async fn clear_contest(&self, peer: ServerId) -> Result<()> {
         self.replica.clear_contest(peer).await?;
-        self.runner.mark_dirty(peer);
+        self.runner.try_soon(peer);
         Ok(())
     }
 
@@ -964,7 +1255,7 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
     /// addresses from now on. The caller has checked the admin with a step-up token.
     pub async fn approve_address_change(&self, peer: ServerId, seen: &[String]) -> Result<()> {
         self.replica.approve_address_change(peer, seen).await?;
-        self.runner.mark_dirty(peer);
+        self.runner.try_soon(peer);
         Ok(())
     }
 
@@ -1233,6 +1524,14 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
                 names.push(name);
             }
         }
+        // The lists also name what a server does beyond the protocol (`x-...`) and which server
+        // signatures it reads (`sig1`, `sig2`): those are no suites. The places below still count
+        // from each list as it is, so a suite's place is unchanged: they come after the suites.
+        names.retain(|name| {
+            !name.starts_with("x-")
+                && name != crate::suite::SIG1_CAPABILITY
+                && name != crate::suite::SIG2_CAPABILITY
+        });
         let place = |list: &[String], name: &str| {
             list.iter()
                 .position(|n| n == name)

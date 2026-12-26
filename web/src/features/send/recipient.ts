@@ -55,6 +55,8 @@ export type RecipientResult =
   /** No such Send, one that is closed, expired or used up, or a link whose key does not open it. */
   | { state: 'unavailable' }
   | { state: 'rate-limited'; seconds: number | undefined }
+  /** Only the sender's home server may open it (it counts the views), and that one can't be reached. */
+  | { state: 'home-away' }
   | { state: 'failed' };
 
 export interface OpenedSend {
@@ -98,6 +100,7 @@ export async function openSend(
       if (error.slug === 'send-wrong-password') return { state: 'password', wrong: true };
       if (error.status === 404) return { state: 'unavailable' };
       if (error.status === 429) return { state: 'rate-limited', seconds: error.retryAfter };
+      if (error.slug === 'send-home-unavailable') return { state: 'home-away' };
     }
     return { state: 'failed' };
   }

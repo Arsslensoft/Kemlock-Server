@@ -227,7 +227,9 @@ export function recordDeleted(
  * - a live item whose envelope opened (or that this browser wrote), at a higher revision than
  *   listed, no more than `MAX_JUMP` above it;
  * - a signed sibling: a copy at the listed revision of a live entry that says something else and
- *   carries a verified write signature;
+ *   carries a verified write signature. Not with `keepListed`, which a space's list is made with:
+ *   the listed copy stays listed beside the one served, until someone merges the two and writes the
+ *   next revision (kemlock-core);
  * - a tombstone this browser wrote, one with a verified signature, or a higher one for an entry
  *   already deleted. An unsigned tombstone the server served for a live item is never signed in:
  *   it may be the server hiding the item;
@@ -252,6 +254,7 @@ export function mergeEntries(
   skip: ReadonlySet<string>,
   now?: number,
   unopened = false,
+  keepListed = false,
 ): ManifestEntry[] {
   const remembered = (id: string): boolean => {
     const seen = deleted[id];
@@ -304,7 +307,8 @@ export function mergeEntries(
       // Made again from revision 1: it takes the place of the tombstone the server dropped.
       byId.set(id, entry);
     } else if (item.revision === listed.revision && !listed.deleted && (item.signed || isBlank(listed))) {
-      byId.set(id, entry);
+      // A space's second copy at the listed revision is left beside the listed one.
+      if (!keepListed || item.own || item.deleted || isBlank(listed) || item.hash === listed.hash) byId.set(id, entry);
     }
   }
   return [...byId.values()].filter(

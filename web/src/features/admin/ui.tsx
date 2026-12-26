@@ -1,15 +1,14 @@
 // Controls and frames the admin screens share. Plain controlled inputs (the screens keep their
 // forms in state and check them with Zod before saving), styled by the same classes as src/ui/fields.
-import { isApiError } from '@/api/errors';
 import { type ChangeEvent, type ReactNode, useId } from 'react';
 import { Checkbox, Radio, RadioGroup, Switch } from 'react-aria-components';
 import '@/styles/admin.css';
 import { type MessageId, useT } from '@/i18n';
-import { describeError } from '@/lib/errors';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
 import { PasswordInput } from '@/ui/PasswordInput';
+import { describeAdminError } from './errors';
 
 export function PageHead({
   title,
@@ -40,27 +39,12 @@ export function Loading() {
   );
 }
 
-/** What the server says in `detail` when it refuses a change as things stand (`wrong-state`). */
-const REFUSALS: [string, MessageId][] = [
-  ['your own', 'admin.refused.ownAccount'],
-  ['the last admin', 'admin.refused.lastAdmin'],
-  ['only owner of a space', 'admin.refused.soleOwner'],
-  ['an account with that email exists', 'admin.refused.accountExists'],
-  ['already invited', 'admin.refused.invited'],
-  ['already accepted', 'admin.refused.accepted'],
-];
-
-/** A failed call, worded by `describeError`, or by the server's own reason for a refusal. */
+/** A failed call, worded by the server's own reason for a refusal, or as everywhere else. */
 export function ErrorNotice({ error }: { error: unknown }) {
   const t = useT();
   // Backing out of the re-authentication dialog is not a failure to report.
   if (error instanceof Error && error.name === 'ReauthCancelled') return null;
-  const refusal = isApiError(error, 'wrong-state') ? REFUSALS.find(([words]) => error.detail?.includes(words)) : undefined;
-  const described = isApiError(error, 'push-relay-no-address')
-    ? { id: 'admin.settings.relayNoAddress' as const, values: undefined }
-    : refusal
-      ? { id: refusal[1], values: undefined }
-      : describeError(error);
+  const described = describeAdminError(error);
   return (
     <Notice tone="error" live>
       <p>{t(described.id, described.values)}</p>
@@ -176,7 +160,7 @@ export function TextBox({
         </span>
       ) : null}
       {error ? (
-        <span className="field-error" id={`${id}-e`}>
+        <span className="field-error" id={`${id}-e`} role="alert">
           {t(error, errorValues)}
         </span>
       ) : null}

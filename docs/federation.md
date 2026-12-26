@@ -95,7 +95,7 @@ Published at `GET /fed/v1/descriptor` and `GET /.well-known/kemlock-federation` 
 | 3 | KEM key | `kx1` public key, 1600 bytes. Replaced every 30 days |
 | 4 | suites | array of at most 16 texts of at most 64 bytes, most preferred first |
 | 5 | addresses | array of at most 8 texts of at most 256 bytes, base URLs |
-| 6 | operator | text of at most 128 bytes, shown in the peer's console |
+| 6 | operator | text of at most 128 bytes, shown in the peer's console: `KEMLOCK_OPERATOR_NAME`, or `Kemlock Server` for a server with none, which the console shows as not named |
 | 7 | not before | Unix seconds |
 | 8 | not after | Unix seconds |
 
@@ -451,7 +451,9 @@ a server that later leaves the capability out of its own descriptor does not tur
 protection off for the others.) It
 is what devices sync. The others are **siblings**, kept until a write
 supersedes them; the next Klavidor app to sync merges them with its field-level merge and writes a
-version whose lineage names every one. The rule depends only on the set of versions, so servers
+version whose lineage names every one. A space's item is no different: its members are served the
+siblings, and a client accepts a head beside them only as `docs/crypto.md` says ("A second copy in a
+space"). The rule depends only on the set of versions, so servers
 that hold the same set choose the same head whatever order the versions arrived in.
 
 Every change is applied once: a change already in the log, held or replaced, is a duplicate, so a
@@ -539,6 +541,14 @@ keeps exactly the servers the peer knows. Two replicas that promote themselves a
 record for the next epoch; the first one a peer takes wins and the other fails the previous-home
 check, which is why an admin does it, with a step-up token.
 
+**A space's chain follows with a `fence`.** The new home takes no record of a space's signed chain
+until an Owner's client confirms the move with a `fence` naming this record (docs/crypto.md,
+"`fence`"), one for each epoch the chain is behind, when the Owner asks it to. `/config` gives a
+device the current record as `promotion` and, for a space, the key that verifies it as
+`promotionKey` and the records before it as `earlierPromotions`, oldest first, each with the server
+it made the home and that server's key. A key a rotation replaced after the record was signed is
+still given, and a revoked one never (docs/crypto.md, "`fence`", "Which key is given").
+
 **Promoting because the old home was broken into.** A promotion moves the vault, not the accounts:
 the old home stays paired, stays a replica, and stays the server that speaks for the accounts that
 began there, so it can still change their keys and devices on the servers that hold copies, through
@@ -559,6 +569,11 @@ or past it (`the promotion is for an epoch we already passed`). A peer that answ
 `the promotion skips an epoch` is given the earlier ones in order, each of which it applies or holds
 as any other, and then the latest again. A promotion a peer holds or refuses is announced again at
 the next visit.
+
+A server added to a space, or added to it again, is told of no promotion made before. Its own later
+promotion can offer the Owners a `fence` only when every earlier move was already confirmed: confirm
+a move before the set of servers changes. Where one wasn't, move the home back to a server that was
+there for it and confirm it there.
 
 **A promotion nobody asked for is held, at every server.** What a server does with a promotion
 another server announces is the admin setting `federation_promotion` (environment
@@ -891,7 +906,8 @@ device can make the proof: such an account is left with the devices that are sig
 follows the new one for an account that began on it: the name, the wrapped root key and the keys (it
 drops its own password record when those changed, since that password no longer opens them) and the
 devices. It never takes an address, a role or a security stamp from the new home and never adds a
-device to an admin's account. A device the new home adds cannot sign in there by its key, not even
+device to an admin's account. A device the new home does not list is removed there, also one that
+signed in there again after the home moved and that the new home has not heard of. A device the new home adds cannot sign in there by its key, not even
 once that server is the home again: only a device that registered at that server itself, with the
 key it had there, can, and none while the account has a single sign-on link. A sign-in counts as
 such a registration only while the server speaks for the account (it is no copy, and the home of the
@@ -1001,13 +1017,49 @@ sent it and to itself, and that it is at most 5 minutes old. It then deletes wha
 that peer, and forgets the peer: the vaults the peer is the home of (a space with everything in it;
 for a personal vault the account copy, its items, devices and sessions), the account copies that
 came from the peer, the attachment files of those vaults, the offers the peer made and the event log
-entries it sent. A vault or an account that lives on the receiver is never touched. It answers
+entries it sent. A vault or an account that lives on the receiver is never touched, and neither is a
+copied account that holds anything in a personal vault no server copies here: the peer never had
+it, so that account stays and becomes the receiver's own, as does one that a space of another
+server still has (see "An account that is kept"). It answers
 `Forgotten` with the counts. The unpairing server removes the peer from the replica order of its
 vaults (a vault left with no replica is Local again), forgets it, and the answer of the route says
 whether the peer was asked and what it said it deleted. **The peer can't be forced to:** a peer that
 is down, that refuses or that is run by someone else keeps what it has, and the answer's `notice`,
 which the console shows before and after, says so. Removing a peer without asking
 it (`DELETE /admin/v1/federation/peers/{id}`) forgets it the same way, in one transaction.
+
+**Taking back first.** The peer may hold the only copy of something, when people went on saving
+there while the two could not reach each other. So before it sends `Forget`, the unpairing server
+takes back every vault homed here that the peer holds, shared or being removed, as it does when it
+stops copying one, and lists the peer's Sends of each personal vault: the peer leaves out what it
+copied from the asker, so a Send listed that is not held here was made there and can't be taken.
+When anything is left, a file does not come in time, or the peer can't be reached, the route answers
+409 `unpair-would-lose-changes` with `vaults` and `unreachable`, and nothing is unpaired. With
+`?anyway=true` nothing is taken back: the admin has accepted the loss, and the peer is given 10
+seconds to answer the notice, so one that is slow or hostile can't block the unpairing. When the
+notice was sent and no answer came, because the time ran out or the connection dropped, the response
+says `noAnswer`: the peer may still be deleting. Only the peer's own refusal counts as an answer,
+and none takes back a notice an unpairing stopped by `anyway` had already sent: the answer then says
+`noAnswer` whatever the second notice gets. In a normal unpairing whose files were all taken back,
+the same is answered in place of 409, since nothing here is at risk. A change saved on the peer
+between the take-back and the notice is not seen, and neither is one its admin has cancelled from
+"Waiting to be sent".
+
+The route has 5 minutes, not the 30 seconds of other requests, and the work goes on when the request
+is cut off. Only one unpairing of a peer runs at a time, but `anyway` stops one that is not and
+takes its place. The audit log records that it was asked for before anything is sent, then whether
+it was done or refused, each time saying whether `anyway` was asked for.
+
+A revoked or contested peer is not asked, since its key can't be trusted. A paired one is, from the
+peers list as from its security page.
+
+**What each console shows afterwards.** The server that was asked says who ended the pairing, and
+both can still name the other until they restart (a note in memory, `ended` in the overview).
+Vaults the ended peer is the home of, or a replica of, show it as not paired, and nothing counts as
+waiting for it. A server that was not told (it was down, or the peer was revoked) finds its sessions
+closed without a reply to its hello. It shows that peer as refusing it (`status.refused`), not as
+offline. A server whose clock is far off or that has too many sessions open closes the same way, so
+the console says "may have".
 
 **Identity key rotation and revocation.** A new identity key is accepted only through a rotation
 signed by the old key (or by pairing again), and a stolen key is revoked with a record that goes to
@@ -1138,6 +1190,105 @@ acknowledgement) is harmless. Both servers log it, and each writes an event
 (`federation.erasure_forwarded` at the home, `federation.vault_erased` at the replica) that names
 the vault and the peer and holds no name or email.
 
+### A home that stops copying
+
+A home that takes a server off a vault's list, or makes the vault Local, queues an entry for that
+server in the same write, in the same queue as erasures; naming the server again drops the entry.
+What tells the two apart is that the home still holds the vault's settings. The job then sends an
+`Offer` (type 9) with the home's epoch and an empty list of replicas, over the same authenticated
+session: not being named is what says it, and a server that is left out has no business knowing which
+servers stay. No message or signed format is new, and the trust is that
+of `Erase`: the vault's home deletes the copy it asked the server to hold.
+
+The copy may be the only place a change is, when people went on saving there while the two could not
+reach each other. So the home first takes what the server holds: it pulls, compares the hash trees
+and fetches what differs, and fetches the attachments. It takes no file over its own file size limit
+(and none over 512 MiB), and at most 2 GiB of files an hour from one server, so a server that was
+taken off can't fill its disk. A file the server lists and doesn't hold (one uploaded at a third
+server and never opened there) is nothing to take. It sends the offer only when all of it arrived, and only if the server has not been named again meanwhile. This work comes after
+the shared vaults' items in a visit, and every copy being removed shares one time limit. A file
+that does not fit goes on where it stopped at the next visit (what arrived is held in memory, so a
+restart starts that file over). A visit starts after the vault it tried last, so one large vault
+doesn't keep the others waiting. The console says why a copy still waits. The server checks too, and keeps the whole copy while it holds a version the home
+has not taken (by the home's own pulls, which is why the home pulls again before it asks, also after
+a restart), or a Send that was made there. A Send made on a replica is never taken: it goes when its
+owner deletes it there. Both consoles say which of the two holds the copy up. A version whose queue
+was cancelled ("Waiting to be sent") is never sent, so the server keeps the copy while it has one
+the home lacks, until the queue is resumed.
+
+The server acts only for the vault's home as it holds it, and only for its current epoch or a later
+one. It drops the offer of that peer, so an offer not yet accepted can't be accepted any more, and
+deletes an accepted copy as an unpairing does: a space whole, a personal vault with the copied
+account, and the copied accounts of that home that were only there for this vault. An account that
+holds anything in a personal vault of its own that no server copies here (an item, a file or a Send)
+is never one of those: the space goes and the account stays. Sends copied with the vault go too,
+also when the account stays for a space. The vault's home and epoch are read
+again under the lock that deletes, so a promotion that got in between stops it. Nothing is
+remembered as erased, so the vault can be offered again. It answers `OfferStatus` with `declined`,
+which completes the entry. Anything else keeps the entry, to be sent again at each visit; a server
+of an older version refuses the offer, and is asked again after it is updated.
+
+A server that calls itself the vault's home (its admin promoted it, perhaps while the two could not
+reach each other) deletes nothing and answers "this server is the vault's home now". Both consoles
+then say that two servers call themselves its home, until the pairing ends or one of them gives the
+vault up. A personal vault whose account lives on that server is never deleted either: that answer
+is final, and the entry is dropped. What the consoles say of kept copies is in memory: after a
+restart it is back after the next visit, within 5 minutes, and goes when the home copies the vault
+to the server again.
+
+**An account that is kept.** A copied account that stays when the server it came from stops sharing
+(a withdrawal or an unpairing, on either side) goes on following that server while that server still
+shares its personal vault or a space it is a member of. Else it follows the home of its own
+federated personal vault, which this server's admin accepted or made. Where there is none this
+server keeps it. A shared space never makes its home speak for an account: anyone who homes a space
+can list a person in it, with keys and devices of its own choosing. A server that unpairs applies
+the same rule to the accounts still marked as that server's, and a server that takes over a space
+applies it to members marked as copies of a server it is no longer paired with.
+
+A kept account belongs to this server: nobody else speaks for it, and its devices go on signing in
+by their keys. The admin agreed to a copy, not to an account, so it gets no password, passkey or
+single sign-on until an admin of this server allows it (Users, "Allow an account here", which asks
+for a fresh sign-in and is audited). Until then its profile says `awaitsAdmin` and those calls
+answer 403 `account-not-allowed`. Allowing removes the account's passkeys, single sign-on links,
+Recovery Kit, emergency contacts and sign-in requests (waiting or approved): whoever held it as a
+copy could have left them, and the person adds their own again. The devices already listed keep
+working, and the dialog says how many there are. An account with no password here and no device that
+can still sign in is not allowed (409 `account-no-way-in`): allowing it would take away the only
+ways in there were, and a first password needs a signed-in session. Give it back or delete it.
+
+While it still waits, the server it was kept from may go on signing its devices out, so a device
+lost there stops signing in here too: by the signed-out lists of its spaces, and, where it homes a
+shared space that has the person as a member, by the account record it sends. That record is refused
+as a whole, but a device it no longer lists (the same id and registration time, and the same key
+where the device here has one) is signed out, unless the device registered at this server itself.
+Records of two spaces have no order between them, so a device that the newest record of any of those
+spaces still lists stays. Nothing else the server says is taken: no new device, key, password or
+role. Where that server is paired again and the account has no password here, an admin may instead
+let it look after the account again (Users, "Let <host> look after it again", step-up and audit,
+`POST /admin/v1/users/{id}/give-back`): the account is a copy of that server once more. What that
+server said in the meantime applies from the next visit, without a change there: this server drops
+the records it holds of the vaults that server homes, and reads and applies them again.
+
+It stays kept. If the server it came from shares a space with that person again, the space treats
+them as any account that lives here and was not in it: they are left out (the log says so). An offer
+of the personal vault of an account this server speaks for, kept or allowed, can't be accepted
+(`account-kept-here`), whoever makes it, and one already waiting is dropped when the account is
+kept. To take another server's copy of it, delete the account here (after saving what it holds) and
+accept that person's own vault from their server.
+
+**A home that no longer shares without saying so.** A pairing that was ended and made again leaves
+the other server with copies the home does not share with it any more, and was never asked to
+delete. When a vault's home answers in a session that it does not share the vault with the server
+holding it (`unknown vault`, or that the server is not in the vault's set), that server says
+so on that vault (`homeStoppedSharing`), counts no lag or waiting changes for it, and deletes and
+changes nothing: that answer is not a withdrawal. It goes when the home shares the vault again. It
+is kept in memory, so after a restart it is back after the next visit.
+
+An entry waits for a vault that still exists. When the vault leaves this server without having been
+deleted here (its home took the copy back, or the pairing with its home ended), the entries go with
+it: without the vault's settings they would be read as erasures. A restore from a backup drops them
+too, and logs how many.
+
 ## Pairing over HTTP
 
 The three pairing messages travel between the two servers as plain HTTP bodies, authenticated by
@@ -1170,8 +1321,17 @@ first time after the peer was away) and copy files; end the session. A visit sto
 between vaults and the next one starts with a vault it didn't reach. A peer is visited when it has never been, when it nudged us, when this
 server has a change it hasn't told it of, every 5 minutes, and after a failed run with a delay of
 15 seconds doubling to 5 minutes. A change of a vault whose last work stopped short waits for the 5
-minutes; while an offer waits for the peer's admin, the visits come every minute, since only a visit
-tells that it was accepted.
+minutes; while an offer waits for the peer's admin, the visits come every minute. They end sooner when the
+peer accepts: its first request about the vault makes it due.
+
+**Changes that move no vector.** A device, a member, a right, a key or a sign-out is a home record,
+not an item. After a request that may have changed one (any successful write to the APIs but those
+of items), the home makes the records of its federated vaults at the next tick, at most one pass
+every 5 seconds, and a record is made only where its content changed. A record a peer has not been
+nudged about makes the peer due, and the `Nudge` is the same one as for items. A replica pulls after
+any `Nudge` from a vault's home, whatever the vector says. So a device that signed in at the home can
+sign in at a replica within seconds. A change made without a request (a command-line tool, a
+scheduled job) waits for the 5-minute visit.
 
 The descriptor is signed afresh a week after it was issued (so peers always read a window with at
 least 30 days left) and the KEM key is replaced at 30 days, both while the server runs; the old KEM
@@ -1182,10 +1342,21 @@ key stays until the last descriptor that names it has expired.
 `GET /kem/v1/config?vault=user:<uuid>` (repeatable, `space:<uuid>` too) answers, for each federated
 vault this server holds, the epoch, the servers in failover order (the home first; each with its
 base URL, its identity key and its role) and the signed promotion record of the current epoch.
-`GET /kem/v1/sync` lists, beside the items, the versions held beside an item's head (`siblings`); a
-device merges them with the head, writes the result as the next revision and calls
-`POST /kem/v1/items/{id}/siblings/resolve`, which names the siblings in the new head's lineage and
-drops them (it is refused once the head has been sent to a peer).
+`GET /kem/v1/sync` lists, beside the items, the versions held beside an item's head (`siblings`), for
+the account's own vault and each space it is confirmed in, on its last page; a space's versions carry
+the item's `collectionId`, as its items do. The list has a limit, as an app reads no answer over
+8 MiB: the account's own vault's sets come first, then each space's, by item, up to 2 MiB of
+ciphertext, and never past what keeps the answer under 8 MiB beside the page's items. A set larger
+than 2 MiB goes alone, once no other is listed. A set is listed whole or not at all, since a resolve
+that names no version drops those below the head, and one of more than 64 versions is never listed,
+as no app reads it. A set left out only leaves its head held by a client that needs it: it comes with
+a later answer, once those before it are resolved. The merge is itself a change, so the next sync from the
+cursor read before it lists them. A device merges them with the head, writes the result as
+the next revision and calls `POST /kem/v1/items/{id}/siblings/resolve`, naming the versions it merged
+(`{"merged": [{"revision", "hash"}]}`, as docs/crypto.md says). The server drops those, names them in
+the new head's lineage and leaves any other beside it; with no body it drops those of a revision
+below the head's. It refuses once the head has been sent to a peer. For a space's item the caller
+needs edit on its collection, checked again as they are dropped.
 
 ## What the console reads beyond the rows
 
@@ -1249,9 +1420,9 @@ the wire format: nothing is sent to the peer for it beyond an ordinary request.
   peer, the server fetches the peer's signed descriptor (`GET /fed/v1/descriptor`, the public route)
   from the peer's addresses in order and checks it against the key pinned at pairing. An answer
   from another server, an expired descriptor or no answer is a failed probe. A probe has a timeout of
-  10 seconds. After a failed probe the delay doubles for each further failure, to a ceiling of ten
-  minutes, and every delay is spread by up to 20 percent either way, so servers that started
-  together don't probe in step. A session that opens during a visit counts as an answer, and one that
+  10 seconds. The delay stays the same until the peer is `offline`, about three minutes after it
+  went, then doubles for each further failure, to a ceiling of ten minutes. Every delay is spread by
+  up to 20 percent either way, so servers that started together don't probe in step. A session that opens during a visit counts as an answer, and one that
   can't open as a failed probe, so the status stays right where the probes are off.
 - **Status.** `unknown` until the first probe or visit; then `online` (the last probe answered in
   under 3 seconds), `degraded` (it answered slower, or fewer than three probes in a row failed) or
@@ -1262,7 +1433,9 @@ the wire format: nothing is sent to the peer for it beyond an ordinary request.
 - **Placement.** `GET /kem/v1/placement` gives each server of a vault `status` (this server is
   always `online`), `lastSeen`, `latencyMs` and, while it is offline, `offlineSince`. The web
   vault's failover banner appears on its own when a vault's home is `offline`, and the storage page
-  shows each status. A `degraded` home is not an outage: no banner. A peer that answers with an identity key other than the pinned one is `key-mismatch`: not an outage, no banner, and the changes waiting for it cannot be dropped.
+  shows each status. Each server also carries `waiting`: its admin has not accepted the vault, or
+  declined it, so it holds no copy (the home knows this from the offers it made; the storage page and
+  the admin's Federation page say so rather than "online"). A `degraded` home is not an outage: no banner. A peer that answers with an identity key other than the pinned one is `key-mismatch`: not an outage, no banner, and the changes waiting for it cannot be dropped.
 - **Admin API.** Each peer of `/admin/v1/federation/peers` carries `health` (the status),
   `latencyMs`, `probeError`, `failingSince` and a `lastSeen` that is the later of its last session
   and its last answered probe. The admin federation screen shows it beside each peer.

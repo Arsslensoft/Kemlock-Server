@@ -10,6 +10,32 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-26
+
+A fix release: update from 0.5.1 in place, after a backup, as before any update. When you run paired
+servers, update them all: a server that is still on 0.5.1 doesn't know the messages that end a pairing
+or delete a copy. The server updates its database by itself as it starts.
+
+### Changed
+
+- **Technical names are in one place.** The names of the algorithms are gone from the sign-in, lock and
+  setup pages, the lists and the messages. They are listed under "Technical details", closed at first,
+  on the Security and About pages.
+- **A refusal says why.** Where the server knew the reason, pages said "Something went wrong". They now
+  give the reason, and say a failure once, not twice.
+- **Revoking a paired server's access names the vaults** it is about, not their ids.
+- **Pairing says only what is known.** The dialog no longer guesses a country or an organization. Two
+  servers whose admins gave no name are treated as two organizations, so both admins confirm what
+  that means before they pair.
+- The Security page's columns are balanced, Single sign-on and Server settings keep Save beside what it
+  saves, and hints are whole sentences.
+- "Item not found" says when a shared space that isn't checked yet may hold the item. An address under
+  /vault that is no item opens the list.
+- Trash, tooltips, select boxes and the Federation tables fit a phone and a 1280 pixel wide screen.
+- "Where your vault is stored" asks the server each time it opens.
+- The sidebar gives no counts while the vault opens. It said 0 of everything until then.
+- "Allow the web vault" says that turning it off shuts admins out as well, and how to open it again.
+
 ### Fixed
 
 - **A right password is no longer refused after a busy minute.** When the server answered "too many
@@ -19,6 +45,110 @@ merged changes by their commit titles. This file keeps the summary that people r
   items it already has, behind its own lock, so a lost one means changing the important passwords
   too. An app connected from that page now shows up in it without a reload.
 - **An open web vault reads the next change within 20 seconds**, even if an earlier read never ended.
+- **Stopping to copy a vault no longer deletes what only the copy holds.** If people saved at the
+  other server while the two could not reach each other, those changes and files come home first,
+  and only then is the copy deleted. A copy with Sends that were made there is kept until they are
+  deleted, and both consoles say so.
+- **Stopping the copy of a vault deletes it on the other server.** That server is told, at once or
+  when it is back, and deletes its copy; an offer not yet accepted can no longer be. If it had made
+  itself the vault's home meanwhile, both consoles say that two servers call themselves the home.
+- **Ending a pairing is told to the other side.** Unpair, which asks the other server to delete, is
+  offered for every paired server, and the console says what it answered. The other console says who
+  ended the pairing. One that could not be told shows that it is turned away, not "offline", and a
+  server that is no longer paired is no longer shown as "Online" with changes waiting.
+- **New devices, rights, members and sign-outs reach the other servers within seconds**, as items
+  do. They waited for the next visit, up to 5 minutes: a device that had just signed in could not
+  sign in at the other server if the first one went down.
+- A vault just accepted on the other server gets its items at once, not up to a minute later.
+- **What arrives from another server shows at once** in the web vaults, extensions and phones that are
+  connected to this one, as what is saved here does. They saw it at their next look, up to 30
+  seconds later.
+- A server that stops is shown as offline after about 3 minutes, not up to 5.
+- **The tables of the Federation page line up.** On a phone a row's name, its details and its
+  buttons started at three different places, and on a wide screen addresses and e-mails broke in the
+  middle of a word. An address or an owner is no longer written twice.
+- A sign-in request names the other device's network as 203.0.113.x, not as 203.0.113.0/24.
+- **The web vault no longer saves a second contact for a PGP key, or the same code twice.** The apps
+  keep one of each, so the other one disappeared at the next sync. It now names the one you have.
+- **`KEMLOCK_OPERATOR_NAME` names you to paired servers.** It was ignored there, so every server said
+  "Run by you" and the warnings about another organization never appeared. A server with no name now
+  shows as not named.
+- **A server that has not accepted a vault is no longer shown as holding it.** It says "Not accepted
+  there yet" or "Declined there" on the Federation page and on "Where your vault is stored", not
+  "Replica" and "Online".
+- **The Overview names what waits on the Federation page**: vaults to accept, requests to become a
+  vault's home, and vaults with two homes. It said "Nothing needs a look".
+- The Federation page no longer says Send links never leave this server: the Send links of a personal
+  vault go where the vault is copied.
+- **Spaces are shown by name, not by an id.** "Where your vault is stored" uses each space's own name.
+  The console, which can't read it, says "Space of" and an owner's address, and no longer says a space
+  it does not hold has 0 members.
+- A server's name keeps its port: two servers on one host were both "localhost".
+- On a replica, a change only the home can make (such as a grant) says so and names the home, not
+  "Something went wrong".
+- When servers are paired, the mail that invites someone to a space says which account signs in: the
+  one on this server. To an account whose home is another server, with no password here, it says so.
+- The console says what "Hand over home" does.
+- The buttons of the console's tables stay on screen on a phone and on a laptop, and the storage
+  page's states line up on the right.
+- "Cipher suites" of a paired server lists cipher suites only, not `sig1`, `sig2` and `x-kemlock-...`.
+- **Choosing fewer servers for a vault says which copy is deleted**, also when other servers keep
+  one. Send links that were copied to a server stop opening there when it stops receiving the vault.
+- After a restore from a backup, the server drops the requests to delete copies that the backup still
+  had waiting. Stop copying a vault again if that is still wanted. Erasures of deleted accounts stay.
+- **Unpair no longer deletes what only the other server holds.** It first brings back what people
+  saved there. When something can't be brought back, or the other server can't be reached, it names
+  the vaults and unpairs only if you choose "Unpair anyway".
+- **Accounts with things of their own stay when a space's copy goes.** A member who had saved items
+  or made Sends on the server that held the copy lost them, after unpairing or when the space stopped
+  being copied.
+- Removing large copies no longer holds up the sync of other vaults, and a large file goes on where
+  it stopped. A server added again while its copy was being brought back keeps it.
+- **An account kept after a copy is removed can be used here.** It stayed marked as a copy, so no
+  first password could be set and the last lost device locked it for good. It now belongs to this
+  server, shows as "Kept from" that server under Users, and gets a password or a passkey once an
+  admin allows it. Allowing it removes the passkeys, single sign-on links, Recovery Kit and
+  emergency contacts it had; the person adds them again. Until then, a device the other server signs
+  out stops signing in here too, and an admin can let that server look after the account again once
+  it is paired. An account that nobody could sign in to afterwards, with no device left that can
+  still sign in, is not allowed, and the console says why. Signing such an account out, or disabling it,
+  warns about that first.
+- **A shared space can no longer take over a copied account.** When a copy was removed, the server
+  of any space that listed the person could replace their keys and devices. Only the server of their
+  own vault can. A kept account is not taken back by a server that shares a space again, and an
+  offer of its vault made earlier can't be accepted.
+- **A share that lands as a first password is set no longer removes the password.**
+- **Unpairing from this server releases the accounts it had copied**, which stayed marked as copies
+  of a server that was gone.
+- **"Unpair anyway" says when the other server was asked and has not answered yet**, and it now works
+  while a normal unpairing of that server is still running. The audit log records the request before
+  anything is sent. A normal unpairing says the same when the connection drops or runs out of time
+  after the other server was asked.
+- The advice about files too large to take back says which ones a higher size limit helps with.
+- A refused change to a space's rules is explained in a plain sentence.
+- **A copy its home no longer shares is said so.** After a pairing was ended and made again, the
+  other server showed changes waiting and a growing lag for ever. It now says the home no longer
+  copies the vault there and keeps what it holds, and counts nothing as waiting.
+- **A server that is paired again is reached at once.** After failed visits it waited up to ten minutes,
+  and the Federation page showed it as offline meanwhile.
+- **Unpair is no longer cut off after 30 seconds**, and "Unpair anyway" no longer waits for a slow
+  server. The audit log says which one was used and whether it was done.
+- **A file the other server only listed no longer blocks removing its copy.** Bringing files back
+  also keeps to this server's file size limit and to 2 GiB an hour from one server, and the
+  Federation page says why a copy still waits.
+- **A space that moved to another server can be changed again.** After a promotion nothing about a
+  space's members, rights or keys could change: every attempt said "Something went wrong". The web
+  vault now shows an owner where the space moved, with one button that confirms it, and tells
+  everyone else that an owner has to open it.
+- **Two people editing one item on two paired servers no longer hides it.** When both saved at the
+  same moment, clients said that what the server held did not match what the devices had signed, and
+  showed neither version. Spaces now get both versions, as your own vault does, and the web vault
+  shows the one the servers agreed on. The other stays on the server until an app merges the two.
+  A sync carries only as many of these as the apps can read; the rest follow once they are merged.
+- **No more tampering warning for spaces a browser hasn't checked yet.** In a new browser, the items
+  of a space that was not checked there yet could show as changes with no signature, with a warning
+  about someone tampering. They now stay closed with one plain line that says to check those spaces,
+  and they open once that is done.
 
 ## [0.5.1] - 2026-12-25
 
@@ -929,7 +1059,8 @@ The first release.
   - Contributing guide, DCO, code of conduct, governance, maintainers, support page, issue forms,
     a pull request template and code owners.
 
-[Unreleased]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/Arsslensoft/Klavidor-Server/compare/v0.4.0...v0.4.1

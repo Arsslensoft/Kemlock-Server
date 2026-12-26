@@ -12,6 +12,7 @@ import { day, dateTime, relative } from './format';
 import { type LabelsOf, KeyBadge } from './keys';
 import { type AdminNav, useAdminNav } from './nav';
 import { useReauth } from './reauth';
+import { vaultName } from './vaultName';
 import { ChoiceGroup, ErrorNotice, Fact, LoadFailed, Loading, PageHead, Toggle } from './ui';
 
 export const SUITES = {
@@ -404,6 +405,14 @@ export interface PeerSecurityViewProps extends Omit<SelfSectionProps, 'self'> {
 
 export function PeerSecurityView(props: PeerSecurityViewProps) {
   const t = useT();
+  // Three names say which vaults are meant; the rest are counted.
+  const namedOf = (all: string[]) => {
+    const first = all.slice(0, 3).join(', ');
+    return {
+      count: all.length,
+      names: all.length > 3 ? t('admin.peer.namesMore', { names: first, more: all.length - 3 }) : first,
+    };
+  };
   const { peer, self, onNavigate, error } = props;
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   return (
@@ -464,7 +473,7 @@ export function PeerSecurityView(props: PeerSecurityViewProps) {
       >
         <p>{t('admin.peer.revokeBody')}</p>
         {props.namedIn === undefined ? <p>{t('admin.peer.revokeUnknown')}</p> : null}
-        {props.namedIn?.length ? <p>{t('admin.peer.revokeNamed', { names: props.namedIn.join(', ') })}</p> : null}
+        {props.namedIn?.length ? <p>{t('admin.peer.revokeNamed', namedOf(props.namedIn))}</p> : null}
       </ConfirmDialog>
     </>
   );
@@ -484,6 +493,7 @@ export async function saveDescriptor(response: Response, name: string): Promise<
 }
 
 export default function PeerSecurityPage() {
+  const t = useT();
   const queryClient = useQueryClient();
   const navigate = useAdminNav();
   const { guard, dialog } = useReauth(admin);
@@ -503,7 +513,7 @@ export default function PeerSecurityPage() {
   // Revoking leaves each vault's server list as it is: the admin is told which still name the peer.
   const namedIn = federation.data?.vaults
     .filter((v) => v.federated && peerId !== undefined && (v.homeId === peerId || v.replicas.includes(peerId)))
-    .map((v) => v.name ?? v.id);
+    .map((v) => vaultName(v, t));
   const refreshSelf = () => queryClient.invalidateQueries({ queryKey: ['admin', 'self-security'] });
   const rotateKem = useMutation({ mutationFn: () => guard((grant) => admin.rotateKem(grant)), onSuccess: refreshSelf });
   const rotateIdentity = useMutation({

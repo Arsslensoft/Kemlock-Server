@@ -5,6 +5,7 @@
 mod common;
 
 use common::{draft, memory, user};
+use kemlock_app::federation_view::{MergedVersion, Resolution};
 use kemlock_app::ports::{Clock, ItemStore, Notifier, StoreError, UserRepo};
 use kemlock_app::spaces::{
     AcceptInvitation, BundleFingerprints, COLLECTION_HOLDS_ITEMS, ChangePasswordRepo,
@@ -23,6 +24,8 @@ use kemlock_domain::{
     ChangeId, DeviceId, ItemFormat, ItemId, ItemKind, ItemWrite, Owner, Revision, Sealed, SpaceId,
     UserId, VersionVector,
 };
+use kemlock_federation::change::ChangeRecord;
+use kemlock_federation::ports::ReplicaStore;
 use kemlock_store_sql::SqlStore;
 use std::collections::BTreeSet;
 use time::OffsetDateTime;
@@ -1711,4 +1714,93 @@ async fn a_rotation_keeps_the_old_keys_for_an_account_in_a_space_and_waits_for_t
     Rotations::install(&store, install(&after, request(2)))
         .await
         .expect("the second rotation");
+}
+
+/// Another server's version of the space's item, as replication would bring it to `store`.
+async fn from_elsewhere(
+    store: &SqlStore,
+    space: SpaceId,
+    id: ItemId,
+    collection: CollectionId,
+    revision: u64,
+    fill: u8,
+) {
+    let there = memory().await;
+    let owner = Owner::Space(space);
+    let mut version = draft(id, owner, None, revision);
+    version.ciphertext = Some(vec![fill; 40]);
+    ItemStore::put(&there, version)
+        .await
+        .expect("written there");
+    let page = ReplicaStore::export_since(&there, owner, &VersionVector::new(), 10)
+        .await
+        .expect("export");
+    let entry = &page.entries[0];
+    let record = ChangeRecord::from_item(&entry.item, entry.lineage.clone());
+    ReplicaStore::apply(store, &record.in_collection(Some(collection)), b"signature")
+        .await
+        .expect("applied");
+}
+
+#[tokio::test]
+async fn resolving_a_space_item_keeps_a_version_the_merge_had_not_seen() {
+    let store = memory().await;
+    let sam = person(&store, 1, "sam@example.org").await;
+    let ana = person(&store, 2, "ana@example.org").await;
+    let zed = person(&store, 3, "zed@example.org").await;
+    let (space, everyone) = make_space(&store, sam.id).await;
+    join(&store, space, everyone, &sam, &ana).await;
+    let owner = Owner::Space(space);
+    let id = ItemId::random();
+    put_space_item(&store)
+        .execute(&actor(ana.id), everyone, write(space, id, None, 1, 1))
+        .await
+        .expect("Ana writes");
+    from_elsewhere(&store, space, id, everyone, 1, 0xB1).await;
+    let beside = || async {
+        ReplicaStore::siblings(&store, owner, id)
+            .await
+            .expect("siblings")
+    };
+    // What Ana merges: the one version beside the head when she read it.
+    let seen = beside().await.remove(0);
+    let named = MergedVersion {
+        revision: seen.revision,
+        hash: kemlock_crypto::hash::sha256(seen.ciphertext.as_deref().expect("live")),
+    };
+    put_space_item(&store)
+        .execute(&actor(ana.id), everyone, write(space, id, Some(1), 2, 1))
+        .await
+        .expect("the merge is written");
+    // Another arrives before she says which she merged.
+    from_elsewhere(&store, space, id, everyone, 1, 0xC1).await;
+    assert_eq!(beside().await.len(), 2);
+
+    let resolution = |actor, merged| Resolution { actor, merged };
+    // The store asks again, under the lock: someone who may not write it drops nothing.
+    assert_eq!(
+        ReplicaStore::resolve_siblings(&store, owner, id, &resolution(zed.id, None)).await,
+        Err(StoreError::Space(SpaceError::NotAMember))
+    );
+    assert_eq!(beside().await.len(), 2);
+
+    let by_name = resolution(ana.id, Some(vec![named]));
+    assert_eq!(
+        ReplicaStore::resolve_siblings(&store, owner, id, &by_name).await,
+        Ok(1)
+    );
+    let left = beside().await;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].ciphertext, Some(vec![0xC1; 40]));
+
+    // With none named, only what is below the head's revision goes.
+    from_elsewhere(&store, space, id, everyone, 2, 0xD2).await;
+    assert_eq!(beside().await.len(), 2);
+    assert_eq!(
+        ReplicaStore::resolve_siblings(&store, owner, id, &resolution(ana.id, None)).await,
+        Ok(1)
+    );
+    let left = beside().await;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].revision, Revision(2));
 }

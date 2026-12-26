@@ -114,6 +114,16 @@ describe('a copy of a secure note', () => {
     expect(copySeed(note).data?.['name']).toBe('Wi-Fi');
   });
 
+  it('of a contact is the person without the key, which belongs to one contact', () => {
+    const max = {
+      ...SOURCE,
+      kind: 'contact',
+      data: { name: 'Max', email: 'max@example.co', public: 'AAAA', source: 'paste', checkedAt: 1, checkedFingerprint: 'AB' },
+    };
+    expect(copySeed(max).data).toEqual({ name: 'Max', email: 'max@example.co' });
+    expect(max.data.public).toBe('AAAA');
+  });
+
   it('is the only kind whose files the form lists', () => {
     const login = { ...SOURCE, data: { name: 'x', attachments: [{ id: 'a', name: 'y', kemlockFile: 'f' }] } };
     expect(copySeed(login).data).not.toHaveProperty('attachments');

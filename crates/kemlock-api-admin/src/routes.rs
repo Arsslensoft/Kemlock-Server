@@ -451,6 +451,37 @@ where
         Ok(StatusCode::NO_CONTENT)
     }
 
+    /// `POST /admin/v1/users/{id}/allow`: an account kept from another server may now set a
+    /// password, a passkey or single sign-on here.
+    async fn user_allow(
+        State(env): State<Self>,
+        writer: Writer,
+        Path(id): Path<String>,
+    ) -> Result<StatusCode, ApiError> {
+        let user = UserId(uuid(&id)?);
+        env.users()
+            .allow(&writer.actor, Some(writer.ip), user)
+            .await?;
+        // Its open apps and pages read their profile again
+        env.api.hub.wake(Owner::User(user));
+        Ok(StatusCode::NO_CONTENT)
+    }
+
+    /// `POST /admin/v1/users/{id}/give-back`: the server an account was kept from looks after it
+    /// again, while no admin allowed it here.
+    async fn user_give_back(
+        State(env): State<Self>,
+        writer: Writer,
+        Path(id): Path<String>,
+    ) -> Result<StatusCode, ApiError> {
+        let user = UserId(uuid(&id)?);
+        env.users()
+            .give_back(&writer.actor, Some(writer.ip), user)
+            .await?;
+        env.api.hub.wake(Owner::User(user));
+        Ok(StatusCode::NO_CONTENT)
+    }
+
     /// `POST /admin/v1/users/{id}/cancel-erasure`: the account's owner deleted it and its grace
     /// period is running; this takes it off the schedule. Nothing else cancels it: signing in is
     /// refused while it is pending.
@@ -1331,6 +1362,8 @@ where
         .route("/admin/v1/users/{id}/sign-out", post(h!(user_sign_out)))
         .route("/admin/v1/users/{id}/disable", post(h!(user_disable)))
         .route("/admin/v1/users/{id}/enable", post(h!(user_enable)))
+        .route("/admin/v1/users/{id}/allow", post(h!(user_allow)))
+        .route("/admin/v1/users/{id}/give-back", post(h!(user_give_back)))
         .route(
             "/admin/v1/users/{id}/cancel-erasure",
             post(h!(user_cancel_erasure)),

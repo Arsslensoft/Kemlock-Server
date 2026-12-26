@@ -11,7 +11,7 @@
 use super::audit::Audit;
 use super::error::AdminError;
 use super::ports::{
-    AdminEventRepo, AdminUserRepo, Invite, InviteRepo, Mailer, Notice, UserPage, UserQuery,
+    AdminEventRepo, AdminUserRepo, Allowed, Invite, InviteRepo, Mailer, Notice, UserPage, UserQuery,
 };
 use crate::authenticate::Actor;
 use crate::b64url;
@@ -237,6 +237,63 @@ where
                 "admin.user.reset_two_step",
                 Some(user.to_string()),
                 "reset an account's two-step login",
+            )
+            .await;
+        Ok(())
+    }
+
+    /// Allows an account this server kept after another server stopped sharing it to set a
+    /// password, a passkey or single sign-on here.
+    pub async fn allow(
+        &self,
+        actor: &Actor,
+        ip: Option<IpAddr>,
+        user: UserId,
+    ) -> Result<(), AdminError> {
+        self.target(user).await?;
+        match self.repos.allow_kept(user).await? {
+            Allowed::Done => {}
+            Allowed::NotKept => {
+                return Err(AdminError::State(
+                    "this account is not waiting to be allowed",
+                ));
+            }
+            Allowed::NoWayIn => return Err(AdminError::NoWayIn),
+        }
+        self.audit()
+            .record(
+                actor,
+                ip,
+                "admin.user.allow",
+                Some(user.to_string()),
+                "allowed an account kept from another server, without the passkeys, single \
+                 sign-on links, recovery kit and emergency contacts it had",
+            )
+            .await;
+        Ok(())
+    }
+
+    /// Hands an account kept from another server back to it, which may look after it again as it
+    /// did: it is a copy once more.
+    pub async fn give_back(
+        &self,
+        actor: &Actor,
+        ip: Option<IpAddr>,
+        user: UserId,
+    ) -> Result<(), AdminError> {
+        self.target(user).await?;
+        if !self.repos.give_back_kept(user).await? {
+            return Err(AdminError::State(
+                "this account can't be given back to the server it was kept from",
+            ));
+        }
+        self.audit()
+            .record(
+                actor,
+                ip,
+                "admin.user.give_back",
+                Some(user.to_string()),
+                "let the server an account was kept from look after it again",
             )
             .await;
         Ok(())

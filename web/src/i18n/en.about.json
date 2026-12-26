@@ -18,5 +18,20 @@
   "about.loading": "Reading what this server says about itself",
   "about.link": "About",
   "about.nav": "About this server",
-  "about.back": "Back"
+  "about.back": "Back",
+  "tech.title": "Technical details",
+  "tech.vault": "Vault and items",
+  "tech.vault.value": "AES-256-GCM. Every item, file and Send has a key of its own.",
+  "tech.exchange": "Key exchange",
+  "tech.exchange.value": "ML-KEM-1024 with X25519, ready for quantum computers. It passes keys between people and devices: spaces, emergency access and the approval of a new device.",
+  "tech.signatures": "Signatures",
+  "tech.signatures.value": "ML-DSA with Ed25519, and both must check out. Accounts made here use ML-DSA-65.",
+  "tech.password": "From master password to key",
+  "tech.password.value": "Argon2id: 64 MB of memory, 3 passes, 4 lanes.",
+  "tech.signIn": "Sign-in",
+  "tech.signIn.value": "OPAQUE (RFC 9807), so the server never receives the password. Passkeys use WebAuthn, and its PRF extension to open the vault.",
+  "tech.device": "Proof of this browser",
+  "tech.device.value": "While you are signed in, each request is signed with an ECDSA P-256 key that can't be copied out of this browser (DPoP, RFC 9449).",
+  "tech.leaks": "Password leak check",
+  "tech.leaks.value": "Only when you turn it on, Have I Been Pwned gets the first 5 characters of each password's SHA-1 hash."
 }

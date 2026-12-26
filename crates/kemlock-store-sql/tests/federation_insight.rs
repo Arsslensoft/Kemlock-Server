@@ -143,3 +143,46 @@ async fn the_vault_list_reads_on_external_databases() {
         }
     }
 }
+
+/// A space's name is ciphertext, so the console names it by an owner's address.
+#[tokio::test]
+async fn a_space_is_listed_with_an_owners_address() {
+    use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
+    use kemlock_domain::SpaceId;
+    use kemlock_domain::spaces::{CustomPermissions, Member, MemberState, Space, SpaceRole};
+
+    let store = memory().await;
+    let owner = user("zoe@example.org");
+    let member = user("ada@example.org");
+    UserRepo::insert(&store, &owner).await.expect("owner");
+    UserRepo::insert(&store, &member).await.expect("member");
+    let space = SpaceId::random();
+    let mut changes = SpaceChanges::new(space);
+    changes.space = Some(Space {
+        id: space,
+        name: vec![1; 40],
+        key_version: 1,
+        keys_pending_since: None,
+        created_at: MADE_AT,
+        updated_at: MADE_AT,
+    });
+    for (user, role) in [(owner.id, SpaceRole::Owner), (member.id, SpaceRole::Member)] {
+        let mut row = Member::invited(
+            space,
+            user,
+            role,
+            CustomPermissions::NONE,
+            owner.id,
+            MADE_AT,
+        );
+        row.state = MemberState::Confirmed;
+        changes.members.push(row);
+    }
+    SpaceRepo::create(&store, changes).await.expect("a space");
+
+    let vault = Owner::Space(space);
+    let one = store.vault_info(vault).await.expect("one").expect("known");
+    assert_eq!(one.owner_email.as_deref(), Some("zoe@example.org"));
+    let listed = store.local_vaults().await.expect("the vaults");
+    assert_eq!(listed.iter().find(|v| v.vault == vault), Some(&one));
+}

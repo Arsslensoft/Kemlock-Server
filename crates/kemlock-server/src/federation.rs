@@ -24,9 +24,10 @@ use kemlock_api_kem::extract::Authed;
 use kemlock_api_kem::{Api, JwsTokenSigner, Problem};
 use kemlock_app::admin::StepUp;
 use kemlock_app::federation_view::{
-    BoxFut, CancelOutcome, FederationView, PeerHealthView, PeerStatus, ResumeOutcome, ServerEntry,
-    ServerRole, SharedView, SiblingSet, VaultServers, WaitingChanges,
+    BoxFut, CancelOutcome, EarlierRecord, FederationView, PeerHealthView, PeerStatus, Resolution,
+    ResumeOutcome, ServerEntry, ServerRole, SharedView, SiblingSet, VaultServers, WaitingChanges,
 };
+use kemlock_app::notices::SignInHint;
 use kemlock_app::ports::{Event, EventLog, ServerInfo, StoreError, Zeroizing};
 use kemlock_crypto::seal::ServerSeal;
 use kemlock_domain::sends::SendId;
@@ -34,6 +35,7 @@ use kemlock_domain::{DeviceId, ItemId, Owner, ServerId, UserId};
 use kemlock_federation::blobs::{BlobFetcher, BlobFiles, StoreFiles};
 use kemlock_federation::home::Policy;
 use kemlock_federation::job::PeerBlobFetcher;
+use kemlock_federation::message::OfferState;
 use kemlock_federation::net::Http;
 use kemlock_federation::outbox::Withholding;
 use kemlock_federation::ports::{PeerRepo, PeerState, ReplicaStore, VaultRepo};
@@ -43,16 +45,34 @@ use kemlock_federation::{
     Pairings, PeerRunner, Replica, ServerProfile, WsConnector, unix_now,
 };
 use kemlock_store_sql::SqlStore;
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-/// The operator name in every server's descriptor. It keeps the product's old name: the name is
-/// signed in the descriptor and two servers compare it to tell whether they have the same operator,
-/// so a new value would split a pairing with a server that has the old one.
-pub const DEFAULT_OPERATOR: &str = "Kemlock Server";
+/// The operator name in the descriptor of a server with no `KEMLOCK_OPERATOR_NAME`. It keeps the
+/// product's old name: the name is signed in the descriptor and two servers compare it to tell
+/// whether they have the same operator, so a new value would split a pairing with a server that has
+/// the old one. The console reads it as "not named".
+pub const DEFAULT_OPERATOR: &str = kemlock_federation::descriptor::UNNAMED_OPERATOR;
+/// The most bytes of an operator name a descriptor carries (docs/federation.md).
+const MAX_OPERATOR_BYTES: usize = 128;
+
+/// The operator name this server's descriptor carries: `KEMLOCK_OPERATOR_NAME`, cut to what a
+/// descriptor holds, or [`DEFAULT_OPERATOR`].
+fn operator_name(env: &dyn Fn(&str) -> Option<String>) -> String {
+    let set = env("KEMLOCK_OPERATOR_NAME").unwrap_or_default();
+    let mut end = set.trim().len().min(MAX_OPERATOR_BYTES);
+    while !set.trim().is_char_boundary(end) {
+        end -= 1;
+    }
+    match set.trim()[..end].trim_end() {
+        "" => DEFAULT_OPERATOR.to_owned(),
+        name => name.to_owned(),
+    }
+}
 /// How often the running server checks whether its descriptor is due for a refresh.
 const REFRESH_CHECK: Duration = Duration::from_secs(60 * 60);
 /// How often the identity files and their database copies are compared: short, so a key the
@@ -142,7 +162,7 @@ pub(crate) async fn share_identity(
 ) -> Result<(), RunError> {
     let params = IdentityParams {
         address: config.domain.clone(),
-        operator: DEFAULT_OPERATOR.to_owned(),
+        operator: operator_name(&|name| std::env::var(name).ok()),
         suites: default_suites(),
     };
     shared_keys::shared(store, &config.data_folder, FILE_NAME, || {
@@ -268,14 +288,33 @@ pub fn production(
     Ok((connector, Arc::new(HttpLink(http))))
 }
 
+/// What the engine asks the rest of this server, and tells it.
+pub struct Server<L, A> {
+    /// The largest file this server takes, as it stands now.
+    pub largest_file: L,
+    /// Told of a vault when changes to it arrived from a peer.
+    pub on_arrival: A,
+}
+
+impl<L, A> std::fmt::Debug for Server<L, A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Server").finish_non_exhaustive()
+    }
+}
+
 /// Loads or makes the federation identity and builds everything federation needs. `make` builds
 /// the connector and the pairing link from the replica; `gate` decides who may use the admin
-/// routes; `files` is this server's file storage, which the engine serves and fills.
+/// routes; `files` is this server's file storage, which the engine serves and fills; `server` is
+/// the rest of this server.
 pub fn wire<C, F>(
     config: &Config,
     server_key: &[u8; 32],
     store: &SqlStore,
     files: Arc<dyn BlobFiles>,
+    server: Server<
+        impl Fn() -> u64 + Send + Sync + 'static,
+        impl Fn(Owner) + Send + Sync + 'static,
+    >,
     gate: Arc<dyn AdminGate>,
     make: F,
 ) -> Result<Federated, RunError>
@@ -285,7 +324,7 @@ where
 {
     let params = IdentityParams {
         address: config.domain.clone(),
-        operator: DEFAULT_OPERATOR.to_owned(),
+        operator: operator_name(&|name| std::env::var(name).ok()),
         suites: default_suites(),
     };
     let identity = load_or_create(
@@ -296,7 +335,12 @@ where
         unix_now(),
     )
     .map_err(|e| RunError::Config(format!("the federation identity: {e}")))?;
-    let replica = Arc::new(Replica::new(store.clone(), Arc::new(identity)).with_blob_files(files));
+    let replica = Arc::new(
+        Replica::new(store.clone(), Arc::new(identity))
+            .with_blob_files(files)
+            .with_largest_file(server.largest_file)
+            .with_on_arrival(server.on_arrival),
+    );
     let (connector, link) = make(&replica)?;
     let runner = Arc::new(
         PeerRunner::new(replica.clone(), connector, holder_name())
@@ -327,10 +371,12 @@ where
         runner: runner.clone(),
     });
     let for_gate = runner.clone();
+    let for_writes = runner.clone();
     let home_gate = HomeGate::new(
         replica.clone(),
         Arc::new(move |peer| for_gate.mark_dirty(peer)),
-    );
+    )
+    .on_write(Arc::new(move || for_writes.note_write()));
     Ok(Federated {
         router,
         view,
@@ -375,14 +421,36 @@ where
 // ---- what the Klavidor API reads ----
 
 /// What the view reads of the replication job, without naming the connector it was built with.
+/// The peers that answered the offer of `vault` without accepting it, at their last visit.
+fn without_a_copy(
+    peers: HashMap<ServerId, kemlock_federation::job::PeerStatus>,
+    vault: Owner,
+) -> Vec<ServerId> {
+    peers
+        .into_iter()
+        .filter(|(_, status)| {
+            status.vaults.iter().any(|seen| {
+                seen.vault == vault
+                    && matches!(seen.offer, Some(OfferState::Pending | OfferState::Declined))
+            })
+        })
+        .map(|(peer, _)| peer)
+        .collect()
+}
+
 trait RunnerOps: Send + Sync {
     fn health(&self, peer: ServerId) -> PeerHealthView;
     fn reconcile_soon(&self, peer: ServerId, vault: Owner);
+    fn not_accepted(&self, vault: Owner) -> Vec<ServerId>;
 }
 
 impl<C: Connector + 'static> RunnerOps for PeerRunner<SqlStore, C> {
     fn reconcile_soon(&self, peer: ServerId, vault: Owner) {
         PeerRunner::reconcile_soon(self, peer, vault);
+    }
+
+    fn not_accepted(&self, vault: Owner) -> Vec<ServerId> {
+        without_a_copy(self.status(), vault)
     }
 
     fn health(&self, peer: ServerId) -> PeerHealthView {
@@ -468,6 +536,82 @@ impl FederationView for View {
         })
     }
 
+    fn sign_in_hint(&self, user: UserId) -> BoxFut<'_, Result<SignInHint, StoreError>> {
+        Box::pin(async move {
+            let store = self.replica.store();
+            let peers = PeerRepo::list_peers(store).await?;
+            if !peers.iter().any(|peer| peer.state == PeerState::Paired) {
+                return Ok(SignInHint::Usual);
+            }
+            // The home of the account's own vault, where this server holds it; else the server a
+            // copy came from.
+            let home = match VaultRepo::get_vault(store, Owner::User(user)).await? {
+                Some(vault) if vault.policy == Policy::Federated => Some(vault.home),
+                _ => MemberStore::account_home(store, user).await?,
+            };
+            Ok(match home {
+                Some(home) if home != self.replica.server_id() => SignInHint::HomeElsewhere(
+                    peers
+                        .iter()
+                        .find(|peer| peer.id == home)
+                        .and_then(|peer| peer.addresses.first().cloned()),
+                ),
+                _ => SignInHint::ThisServer,
+            })
+        })
+    }
+
+    fn not_accepted(&self, vault: Owner) -> BoxFut<'_, Result<Vec<ServerId>, StoreError>> {
+        Box::pin(async move { Ok(self.runner.not_accepted(vault)) })
+    }
+
+    fn earlier_promotions(
+        &self,
+        vault: Owner,
+    ) -> BoxFut<'_, Result<Vec<EarlierRecord>, StoreError>> {
+        Box::pin(async move {
+            let mut earlier = Vec::new();
+            for record in VaultRepo::earlier_promotions(self.replica.store(), vault).await? {
+                let (new_home, identity_key) = self
+                    .replica
+                    .promotion_signer(vault, &record)
+                    .await
+                    .map_err(|e| StoreError::Backend(e.to_string()))?;
+                earlier.push(EarlierRecord {
+                    record,
+                    new_home,
+                    identity_key,
+                });
+            }
+            Ok(earlier)
+        })
+    }
+
+    fn promotion_key<'a>(
+        &'a self,
+        vault: Owner,
+        record: &'a [u8],
+    ) -> BoxFut<'a, Result<Option<Vec<u8>>, StoreError>> {
+        Box::pin(async move {
+            let (_, key) = self
+                .replica
+                .promotion_signer(vault, record)
+                .await
+                .map_err(|e| StoreError::Backend(e.to_string()))?;
+            Ok(key)
+        })
+    }
+
+    fn siblings_of<'a>(
+        &'a self,
+        owners: &'a [Owner],
+    ) -> BoxFut<'a, Result<Vec<SiblingSet>, StoreError>> {
+        Box::pin(async move {
+            let versions = FedAdminRepo::siblings_of_owners(self.replica.store(), owners).await?;
+            Ok(SiblingSet::group(versions))
+        })
+    }
+
     fn siblings(&self, owner: Owner) -> BoxFut<'_, Result<Vec<SiblingSet>, StoreError>> {
         Box::pin(async move {
             let store = self.replica.store();
@@ -482,10 +626,15 @@ impl FederationView for View {
         })
     }
 
-    fn resolve_siblings(&self, owner: Owner, item: ItemId) -> BoxFut<'_, Result<u64, StoreError>> {
-        Box::pin(
-            async move { ReplicaStore::resolve_siblings(self.replica.store(), owner, item).await },
-        )
+    fn resolve_siblings(
+        &self,
+        owner: Owner,
+        item: ItemId,
+        resolution: Resolution,
+    ) -> BoxFut<'_, Result<u64, StoreError>> {
+        Box::pin(async move {
+            ReplicaStore::resolve_siblings(self.replica.store(), owner, item, &resolution).await
+        })
     }
 
     fn is_replica_account(&self, user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
@@ -791,6 +940,123 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_descriptor_carries_the_configured_operator_name() {
+        let named = |value: &str| {
+            let value = value.to_owned();
+            operator_name(&move |name| (name == "KEMLOCK_OPERATOR_NAME").then(|| value.clone()))
+        };
+        assert_eq!(named(" Example GmbH "), "Example GmbH");
+        assert_eq!(named("  "), DEFAULT_OPERATOR);
+        assert_eq!(operator_name(&|_| None), DEFAULT_OPERATOR);
+        // 128 bytes at most, never half a letter.
+        assert_eq!(named(&"é".repeat(100)), "é".repeat(64));
+    }
+
+    #[test]
+    fn a_peer_has_no_copy_while_its_offer_is_waiting_or_declined() {
+        let vault = Owner::User(UserId::random());
+        use kemlock_federation::job::VaultStatus;
+        let answered = |of: Owner, offer: Option<OfferState>| kemlock_federation::job::PeerStatus {
+            vaults: vec![VaultStatus {
+                vault: of,
+                at: 1,
+                offer,
+                pulled: Default::default(),
+                home_applied: 0,
+                home_quarantined: 0,
+                behind: false,
+                files_fetched: 0,
+                files_deferred: 0,
+                sends_copied: 0,
+                events_pulled: 0,
+                tags_pulled: 0,
+                unverified: 0,
+                in_step: None,
+                note: None,
+                active: true,
+            }],
+            ..Default::default()
+        };
+        let [waits, declined, accepted, silent, other] = [(); 5].map(|()| ServerId::random());
+        let mut found = without_a_copy(
+            HashMap::from([
+                (waits, answered(vault, Some(OfferState::Pending))),
+                (declined, answered(vault, Some(OfferState::Declined))),
+                (accepted, answered(vault, Some(OfferState::Accepted))),
+                (silent, answered(vault, None)),
+                (
+                    other,
+                    answered(Owner::User(UserId::random()), Some(OfferState::Pending)),
+                ),
+            ]),
+            vault,
+        );
+        found.sort();
+        let mut expected = vec![waits, declined];
+        expected.sort();
+        assert_eq!(found, expected);
+    }
+
+    struct NoRunner;
+
+    impl RunnerOps for NoRunner {
+        fn health(&self, _peer: ServerId) -> PeerHealthView {
+            PeerHealthView::unknown()
+        }
+        fn reconcile_soon(&self, _peer: ServerId, _vault: Owner) {}
+        fn not_accepted(&self, _vault: Owner) -> Vec<ServerId> {
+            Vec::new()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_sign_in_hint_names_the_server_an_account_lives_on() {
+        use kemlock_federation::Suite;
+        use kemlock_federation::home::VaultFederation;
+        use kemlock_federation::testing::identity;
+        let now = unix_now();
+        let store = SqlStore::connect("sqlite::memory:").await.expect("a store");
+        let me = identity(1, now, &Suite::IMPLEMENTED);
+        let them = identity(2, now, &Suite::IMPLEMENTED);
+        let replica = Arc::new(Replica::new(store, Arc::new(me)));
+        let view = View {
+            replica: replica.clone(),
+            runner: Arc::new(NoRunner),
+        };
+        let (mine, theirs) = (replica.server_id(), them.server);
+        let (here, away) = (UserId::random(), UserId::random());
+        for (user, home, other) in [(here, mine, theirs), (away, theirs, mine)] {
+            VaultRepo::put_vault(
+                replica.store(),
+                &VaultFederation::federated(Owner::User(user), home, vec![other]),
+            )
+            .await
+            .expect("settings");
+        }
+
+        // A server with no paired peer has nothing to say.
+        assert_eq!(view.sign_in_hint(away).await, Ok(SignInHint::Usual));
+        replica
+            .pin_peer(&them.descriptor, now)
+            .await
+            .expect("paired");
+        let address = PeerRepo::get_peer(replica.store(), theirs)
+            .await
+            .expect("read")
+            .and_then(|peer| peer.addresses.first().cloned());
+
+        assert_eq!(
+            view.sign_in_hint(away).await,
+            Ok(SignInHint::HomeElsewhere(address))
+        );
+        assert_eq!(view.sign_in_hint(here).await, Ok(SignInHint::ThisServer));
+        assert_eq!(
+            view.sign_in_hint(UserId::random()).await,
+            Ok(SignInHint::ThisServer)
+        );
+    }
 
     #[test]
     fn a_refused_access_token_stays_marked_as_one() {

@@ -147,11 +147,13 @@ describe('SettingsView', () => {
       value: 'queue',
     });
     view({ settings: [chained] });
-    const select = within(screen.getByLabelText('Member changes from outside Klavidor apps on a chained space'));
+    const select = within(screen.getByLabelText('Member changes made outside Klavidor apps'));
     expect(select.getAllByRole('option').map((option) => option.textContent)).toEqual([
       'Keep for an Owner or Admin to sign',
       'Refuse them',
     ]);
+    // What it means is said under the field, not in the label.
+    expect(screen.getByText(/waits for an Owner or Admin to sign it, or is refused\./)).toBeInTheDocument();
   });
 
   it('keeps secrets out of the page', () => {
@@ -271,7 +273,7 @@ describe('SettingsView', () => {
   it('shows the unit beside a size limit and says 0 means no limit in its description', () => {
     const kib = setting({ key: 'user_attachment_limit_kib', group: 'files', kind: 'int', min: 0, max: 1048576, value: '0' });
     view({ settings: [kib] });
-    expect(screen.getByText('KiB')).toBeInTheDocument();
+    expect(screen.getByText('KB')).toBeInTheDocument();
     expect(screen.getByLabelText('Attachments per person')).toHaveAccessibleDescription(/0 means no limit/);
   });
 
@@ -349,6 +351,13 @@ describe('the hint under each switch', () => {
     expect(
       signups.getByText('Admins can invite people from Users & spaces, even while sign-up is off.'),
     ).toBeInTheDocument();
+  });
+
+  it('warns that turning the web vault off shuts admins out, and says how to undo it', () => {
+    view({ settings: [setting({ key: 'allow_web_vault', group: 'security', kind: 'bool', value: 'true' })] });
+    expect(screen.getByRole('switch', { name: 'Allow the web vault' })).toHaveAccessibleDescription(
+      /admins included.*KEMLOCK_ALLOW_WEB_VAULT=true/,
+    );
   });
 
   it('is the description of its switch, not part of its name', () => {

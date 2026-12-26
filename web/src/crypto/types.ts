@@ -383,6 +383,12 @@ export interface ChainCollectionGrant {
   permission: string;
 }
 
+/** A server a space's home may have moved to: its id and its federation identity key, base64url. */
+export interface ChainHomeServer {
+  server: string;
+  identityKey: string;
+}
+
 /**
  * One change to a chained space that the worker makes as signed records (docs/crypto.md, "Space
  * chain", "Kinds"): it builds them from the verified state it holds, signs them with the unlocked
@@ -423,6 +429,12 @@ export type ChainChange =
   | { action: 'group-members'; group: string; add: string[]; remove: string[] }
   | { action: 'group-delete'; group: string }
   | { action: 'policies'; policies: ChainPoliciesChange }
+  /**
+   * The space's home moved and an Owner confirms it ("`fence`"): `promotion` is the signed
+   * record of one move and `servers` those it may name as the new home, each with its identity
+   * key. The worker signs only what it can verify.
+   */
+  | { action: 'fence'; promotion: string; servers: ChainHomeServer[] }
   /** Shares the keys this account holds with the members awaiting them. */
   | { action: 'seal' };
 

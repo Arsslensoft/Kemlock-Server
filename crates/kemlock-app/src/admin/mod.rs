@@ -61,7 +61,7 @@ pub use overview::{Overview, OverviewCounts};
 pub use passkey_step_up::{PasskeyStepUp, PasskeyStepUpChallenge, PasskeyStepper, StepUpKeys};
 pub use ports::{
     AccountFacts, AdminContact, AdminEvent, AdminEventRepo, AdminSpaceRepo, AdminSpaceRow,
-    AdminUserRepo, AdminUserRow, ComplianceCounts, ComplianceRepo, ComplianceRequest,
+    AdminUserRepo, AdminUserRow, Allowed, ComplianceCounts, ComplianceRepo, ComplianceRequest,
     CustomFieldRepo, EventCursor, EventFilter, EventPage, EventRecord, Invite, InviteRepo,
     MailError, Mailer, NoMail, Notice, RequestKind, RequestStatus, SettingsRepo, SpaceOwner,
     SpacePage, UserCounts, UserPage, UserQuery,

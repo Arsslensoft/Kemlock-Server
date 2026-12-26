@@ -8,7 +8,8 @@ import { copyText } from '@/lib/clipboard';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
 import { admin } from './client';
-import { bytes, dateTime, day, shortId } from './format';
+import { bytes, dateTime, day } from './format';
+import { vaultName } from './vaultName';
 import type { KeyLabels } from './fingerprint';
 import { type LabelsOf, useKeyLabels } from './keys';
 import { type AdminNav, useAdminNav } from './nav';
@@ -174,7 +175,10 @@ export function KeyMismatchView({
                 <li key={vault.id}>
                   <div>
                     <div>
-                      {t('admin.mismatch.pausedVault', { vault: vault.ownerEmail ?? shortId(vault.id), name })}
+                      {t('admin.mismatch.pausedVault', {
+                        vault: vaultName({ ...vault, kind: vault.id.startsWith('space:') ? 'space' : 'personal' }, t),
+                        name,
+                      })}
                     </div>
                     <div className="hint">
                       {t('admin.mismatch.pausedWaiting', {

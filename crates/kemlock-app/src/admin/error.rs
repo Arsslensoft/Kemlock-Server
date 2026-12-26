@@ -35,6 +35,9 @@ pub enum AdminError {
     /// The push relay was turned on with no relay address: it would do nothing.
     #[error("set a push relay address first")]
     NoRelayAddress,
+    /// Allowing the kept account would leave it with no way to sign in.
+    #[error("nobody could sign in to this account")]
+    NoWayIn,
     #[error(transparent)]
     App(AppError),
 }

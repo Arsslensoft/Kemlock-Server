@@ -79,6 +79,8 @@
 }
 .defs dd {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--muted);
 }
 
@@ -277,8 +279,14 @@
   border: 1px solid var(--border);
 }
 .servers .grow {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
+  overflow-wrap: anywhere;
+}
+.servers .state {
+  text-align: right;
 }
 .order {
   width: 28px;

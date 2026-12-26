@@ -1553,6 +1553,32 @@
         ],
         "type": "object"
       },
+      "EarlierPromotionDto": {
+        "description": "A promotion before the one a space's vault holds now.",
+        "properties": {
+          "identityKey": {
+            "description": "That server's identity key, base64url; left out when this server no longer holds one that\nverifies the record.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "promotion": {
+            "description": "The signed promotion record, base64url.",
+            "type": "string"
+          },
+          "serverId": {
+            "description": "The server it made the home.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "promotion",
+          "serverId"
+        ],
+        "type": "object"
+      },
       "EditCollectionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -3434,6 +3460,26 @@
           }
         ]
       },
+      "MergedVersionDto": {
+        "additionalProperties": false,
+        "description": "One version of an item, as a client that merged it names it.",
+        "properties": {
+          "hash": {
+            "description": "SHA-256 of the version's ciphertext, base64url; 32 zero bytes for a tombstone.",
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "hash"
+        ],
+        "type": "object"
+      },
       "MethodsResponse": {
         "properties": {
           "methods": {
@@ -4536,6 +4582,10 @@
             "description": "`online`, `degraded`, `offline` or `unknown` (not probed yet), from this server's probes of\nthe peer. This server itself is always `online`.",
             "type": "string"
           },
+          "waiting": {
+            "description": "The replica's admin has not accepted the vault: it holds no copy. Known at the home.",
+            "type": "boolean"
+          },
           "withheld": {
             "description": "A cancel is in force: this vault's waiting changes are being withheld from this server, and\n`POST .../pending/{id}/resume` offers them again.",
             "type": "boolean"
@@ -4547,7 +4597,8 @@
           "role",
           "status",
           "withheld",
-          "inUse"
+          "inUse",
+          "waiting"
         ],
         "type": "object"
       },
@@ -5039,6 +5090,10 @@
             "format": "int32",
             "minimum": 0,
             "type": "integer"
+          },
+          "awaitsAdmin": {
+            "description": "This server kept the account after another one stopped sharing it, and no admin has\nallowed it yet: it gets no password, passkey or single sign-on until one does. Left out\notherwise.",
+            "type": "boolean"
           },
           "canSetFirstPassword": {
             "description": "The account has none and may be given its first: this server took it over from another one\n(`POST /account/password/first/start`).",
@@ -5765,6 +5820,23 @@
         "required": [
           "resealed"
         ],
+        "type": "object"
+      },
+      "ResolveRequest": {
+        "additionalProperties": false,
+        "description": "The optional body of a resolve.",
+        "properties": {
+          "merged": {
+            "description": "The versions held beside the head that the device merged: only these are dropped. Left\nout, those of a revision below the head's are.",
+            "items": {
+              "$ref": "#/components/schemas/MergedVersionDto"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "ResolveResponse": {
@@ -6907,7 +6979,7 @@
             "type": "boolean"
           },
           "siblings": {
-            "description": "Items that two servers wrote apart: the versions held beside the item `items` lists (the\nhead). Merge them with the item and write the result, then post to\n`/items/{id}/siblings/resolve`. Always present; empty on a server with no federation.",
+            "description": "Items that two servers wrote apart: the versions held beside the item `items` lists (the\nhead). Merge them with the item and write the result, then post to\n`/items/{id}/siblings/resolve`. Always present; listed on the last page (`more` false) and\nempty on the ones before and on a server with no federation. Not every set need be there:\nthe account's own vault's come first, then each space's, by item, up to 2 MiB of ciphertext\n(a larger set goes alone) and what keeps the answer under 8 MiB. A set is whole or absent,\nand one of more than 64 versions is never listed. One left out comes with a later answer.",
             "items": {
               "$ref": "#/components/schemas/SiblingSetDto"
             },
@@ -7290,6 +7362,13 @@
       "VaultServersDto": {
         "description": "A federated vault's servers in failover order.",
         "properties": {
+          "earlierPromotions": {
+            "description": "For a space that moved more than once: the records before `promotion`, oldest first,\nwhich its chain's `fence`s name. Left out when there are none.",
+            "items": {
+              "$ref": "#/components/schemas/EarlierPromotionDto"
+            },
+            "type": "array"
+          },
           "epoch": {
             "description": "The vault's home epoch, from 1.",
             "format": "int64",
@@ -7298,6 +7377,13 @@
           },
           "promotion": {
             "description": "The signed promotion record that made this epoch, base64url; `null` at epoch 1.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "promotionKey": {
+            "description": "For a space: the identity key that verifies `promotion`, base64url. It is the home's, or\none the home has rotated away from since it signed. Left out when this server holds none.",
             "type": [
               "string",
               "null"
@@ -17353,6 +17439,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ResolveRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "description": "The versions the device merged; without a body, the siblings below the head's revision go"
+        },
         "responses": {
           "200": {
             "content": {
@@ -17363,6 +17466,16 @@
               }
             },
             "description": "The siblings the item's head replaced"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "A body that isn't the one described"
           },
           "401": {
             "content": {
@@ -17388,6 +17501,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "An item of a space whose collection this member may not edit"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -17396,7 +17519,7 @@
                 }
               }
             },
-            "description": "Not an item of this account, or this server has no federation"
+            "description": "Not an item this account syncs, or this server has no federation"
           },
           "409": {
             "content": {

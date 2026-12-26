@@ -20,6 +20,9 @@ use kemlock_domain::ServerId;
 
 /// The descriptor format version.
 pub const VERSION: u64 = 1;
+/// What a server whose admin named no operator signs as its own. It keeps the product's old name: a
+/// new value would make two unnamed servers of one organisation look like two organisations.
+pub const UNNAMED_OPERATOR: &str = "Kemlock Server";
 /// The `sig1` context of a descriptor's signature.
 pub const CONTEXT: &str = "federation-descriptor";
 /// How often the KEM key is replaced.
@@ -28,6 +31,13 @@ pub const KEM_ROTATION_SECS: u64 = 30 * 86_400;
 pub const VALIDITY_SECS: u64 = 37 * 86_400;
 /// How far a clock may differ from ours.
 pub const SKEW_SECS: u64 = 300;
+
+/// Whether a server that signs `theirs` as its operator has to be taken for another
+/// organisation's by one that signs `ours`: under another name, or under none, because two
+/// servers nobody named sign the same and that says nothing about whose they are.
+pub fn other_organisation(ours: &str, theirs: &str) -> bool {
+    ours != theirs || theirs == UNNAMED_OPERATOR
+}
 
 const MAX_SUITES: usize = 16;
 const MAX_SUITE_LEN: usize = 64;
@@ -213,6 +223,14 @@ pub fn suite_names(suites: &[Suite]) -> Vec<String> {
 mod tests {
     use super::*;
     use kemlock_crypto::{sig1, sig2};
+
+    #[test]
+    fn a_server_nobody_named_is_not_taken_for_ones_own() {
+        assert!(!other_organisation("Example GmbH", "Example GmbH"));
+        assert!(other_organisation("Example GmbH", "Example Ltd"));
+        assert!(other_organisation("Example GmbH", UNNAMED_OPERATOR));
+        assert!(other_organisation(UNNAMED_OPERATOR, UNNAMED_OPERATOR));
+    }
 
     fn sample(now: u64) -> (Descriptor, sig1::SigningKey) {
         let signing = sig1::SigningKey::from_bytes(&[1; 64]);

@@ -242,8 +242,19 @@ pub struct ChainUsage {
     pub by_member_day: u64,
 }
 
-/// What federation says about this server and a space, when the space is federated.
+/// A promotion before the current one, for a chain that hasn't named it in a `fence` yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EarlierPromotion {
+    /// The federation epoch it made.
+    pub epoch: u32,
+    /// The server it made the home.
+    pub home: [u8; 16],
+    /// `SHA-256` of the signed promotion record.
+    pub promotion: [u8; 32],
+}
+
+/// What federation says about this server and a space, when the space is federated.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HomeGate {
     /// Whether this server is the space's home. Only the home accepts records.
     pub is_home: bool,
@@ -253,6 +264,8 @@ pub struct HomeGate {
     pub server: [u8; 16],
     /// `SHA-256` of the signed promotion record that made the current epoch, if any.
     pub promotion: Option<[u8; 32]>,
+    /// The promotions before that one which this server kept.
+    pub earlier: Vec<EarlierPromotion>,
 }
 
 /// The chain's storage.

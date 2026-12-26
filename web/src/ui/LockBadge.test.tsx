@@ -24,7 +24,7 @@ describe('LockBadge', () => {
   it('says what the list pages say when they ask for their own text', () => {
     renderWithIntl(<LockBadge body="lists.enc.body" />);
     expect(screen.getByRole('button', { name: 'End-to-end encrypted' })).toHaveAccessibleDescription(
-      /Every item is encrypted on your devices first, with ML-KEM-1024 and X25519, then AES-256-GCM. The server keeps ciphertext only and can't open any of it./,
+      /Every item is encrypted on your devices first. The server only holds encrypted data it can't read./,
     );
   });
 

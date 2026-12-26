@@ -641,6 +641,20 @@ describe('a space’s manifest', () => {
     expect(run.keeper.getWarning()).toBe(NO_WARNING);
   });
 
+  it('keeps a space’s listed copy listed beside a second one, which nobody has merged', async () => {
+    const run = setup({ spaceSigner: async () => utf8(MEMBER) });
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 4, 'orig')] }, MEMBER));
+    run.keeper.served(item(A, 4, 'sibling', SPACE), true, 'signed');
+    run.keeper.markComplete();
+    await run.keeper.verify(true);
+    await run.keeper.wrote([item(B, 1, undefined, SPACE)]);
+    await run.keeper.flush();
+    expect(putBody(run.api).manifest?.entries).toEqual(
+      expect.arrayContaining([await listed(A, 4, 'orig'), expect.objectContaining({ id: B, revision: 1 })]),
+    );
+    expect(run.keeper.getWarning()).toBe(NO_WARNING);
+  });
+
   it('flags an item it lists that the server did not serve, as a space member is sent every envelope', async () => {
     const run = setup({ spaceSigner: async () => utf8(MEMBER) });
     run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 2, 'one')] }, MEMBER));

@@ -226,6 +226,7 @@ export default function Security() {
         }
         ownFingerprint={fingerprint.data}
         firstPassword={firstPassword.card}
+        awaitsAdmin={profile.data?.awaitsAdmin}
         proofNeeded={proofNeeded}
         passwordProof={passwordProof}
         keyOnly={keyOnly}

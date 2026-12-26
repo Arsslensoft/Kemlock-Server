@@ -6,7 +6,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { createSecurityKeyStepApi } from '@/api/passkeys';
 import { api, queryClient, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
-import { type MessageId, useRich, useT } from '@/i18n';
+import { type MessageId, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
 import { thisDevice } from '@/lib/device';
 import { type SetupAdminValues, setupAdminSchema } from '@/lib/schemas';
@@ -108,21 +108,12 @@ export function SetupAdminForm({
 
 function KeysNotice() {
   const t = useT();
-  const rich = useRich();
   return (
     <section className="notice" aria-labelledby="h-keys">
       <Icon name="shield" />
       <div className="stack">
         <h2 id="h-keys">{t('setup.admin.keys.title')}</h2>
         <p>{t('setup.admin.keys.body')}</p>
-        <details open>
-          <summary>{t('setup.admin.keys.summary')}</summary>
-          <ul className="stack">
-            <li>{rich('setup.admin.keys.user')}</li>
-            <li>{rich('setup.admin.keys.exchange')}</li>
-            <li>{rich('setup.admin.keys.signing')}</li>
-          </ul>
-        </details>
       </div>
     </section>
   );

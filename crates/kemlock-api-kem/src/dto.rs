@@ -2,7 +2,7 @@
 //! bodies refuse unknown fields.
 
 use crate::problem::Problem;
-use kemlock_app::federation_view::{SiblingSet, VaultServers};
+use kemlock_app::federation_view::{EarlierRecord, MergedVersion, SiblingSet, VaultServers};
 use kemlock_app::{AppError, DeviceInfo, JoinPolicy, ServerBasics, b64url};
 use kemlock_domain::spaces::CollectionId;
 use kemlock_domain::{
@@ -67,6 +67,30 @@ pub struct ServerEntryDto {
     pub role: String,
 }
 
+/// A promotion before the one a space's vault holds now.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EarlierPromotionDto {
+    /// The signed promotion record, base64url.
+    pub promotion: String,
+    /// The server it made the home.
+    pub server_id: Uuid,
+    /// That server's identity key, base64url; left out when this server no longer holds one that
+    /// verifies the record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_key: Option<String>,
+}
+
+impl EarlierPromotionDto {
+    pub fn from_view(earlier: &EarlierRecord) -> Self {
+        EarlierPromotionDto {
+            promotion: b64url::encode(&earlier.record),
+            server_id: earlier.new_home.0,
+            identity_key: earlier.identity_key.as_deref().map(b64url::encode),
+        }
+    }
+}
+
 /// A federated vault's servers in failover order.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -79,6 +103,14 @@ pub struct VaultServersDto {
     pub servers: Vec<ServerEntryDto>,
     /// The signed promotion record that made this epoch, base64url; `null` at epoch 1.
     pub promotion: Option<String>,
+    /// For a space: the identity key that verifies `promotion`, base64url. It is the home's, or
+    /// one the home has rotated away from since it signed. Left out when this server holds none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub promotion_key: Option<String>,
+    /// For a space that moved more than once: the records before `promotion`, oldest first,
+    /// which its chain's `fence`s name. Left out when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub earlier_promotions: Vec<EarlierPromotionDto>,
 }
 
 impl VaultServersDto {
@@ -97,6 +129,8 @@ impl VaultServersDto {
                 })
                 .collect(),
             promotion: servers.promotion.as_deref().map(b64url::encode),
+            promotion_key: None,
+            earlier_promotions: Vec::new(),
         }
     }
 }
@@ -983,7 +1017,11 @@ pub struct SyncResponse {
     pub more: bool,
     /// Items that two servers wrote apart: the versions held beside the item `items` lists (the
     /// head). Merge them with the item and write the result, then post to
-    /// `/items/{id}/siblings/resolve`. Always present; empty on a server with no federation.
+    /// `/items/{id}/siblings/resolve`. Always present; listed on the last page (`more` false) and
+    /// empty on the ones before and on a server with no federation. Not every set need be there:
+    /// the account's own vault's come first, then each space's, by item, up to 2 MiB of ciphertext
+    /// (a larger set goes alone) and what keeps the answer under 8 MiB. A set is whole or absent,
+    /// and one of more than 64 versions is never listed. One left out comes with a later answer.
     pub siblings: Vec<SiblingSetDto>,
 }
 
@@ -1002,6 +1040,55 @@ impl SiblingSetDto {
             item_id: set.item,
             versions: set.siblings.iter().map(ItemDto::from_item).collect(),
         }
+    }
+
+    /// Names the collection of a space's item on each version, as its head's envelope does.
+    #[must_use]
+    pub fn in_collection(mut self, collection: Option<CollectionId>) -> Self {
+        self.versions = self
+            .versions
+            .into_iter()
+            .map(|version| version.in_collection(collection))
+            .collect();
+        self
+    }
+}
+
+/// One version of an item, as a client that merged it names it.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MergedVersionDto {
+    pub revision: u64,
+    /// SHA-256 of the version's ciphertext, base64url; 32 zero bytes for a tombstone.
+    pub hash: String,
+}
+
+/// The optional body of a resolve.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResolveRequest {
+    /// The versions held beside the head that the device merged: only these are dropped. Left
+    /// out, those of a revision below the head's are.
+    pub merged: Option<Vec<MergedVersionDto>>,
+}
+
+impl ResolveRequest {
+    pub fn merged(self) -> Result<Option<Vec<MergedVersion>>, Problem> {
+        let Some(named) = self.merged else {
+            return Ok(None);
+        };
+        named
+            .into_iter()
+            .map(|version| {
+                let hash = <[u8; 32]>::try_from(decode("hash", &version.hash)?)
+                    .map_err(|_| Problem::bad_request("hash must be 32 bytes"))?;
+                Ok(MergedVersion {
+                    revision: Revision(version.revision),
+                    hash,
+                })
+            })
+            .collect::<Result<_, _>>()
+            .map(Some)
     }
 }
 

@@ -55,6 +55,8 @@ pub(crate) struct PlacementServerDto {
     latency_ms: Option<u64>,
     /// The apps of this vault are on it right now.
     in_use: bool,
+    /// The replica's admin has not accepted the vault: it holds no copy. Known at the home.
+    waiting: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -140,6 +142,7 @@ impl PlacementDto {
                             latency_ms: server.health.latency_ms,
                             withheld: server.withheld,
                             in_use: server.in_use,
+                            waiting: server.waiting,
                         })
                         .collect(),
                     pending: vault.pending.map(|p| PlacementPendingDto {

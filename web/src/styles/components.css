@@ -644,6 +644,11 @@
   color: var(--text);
   font-weight: 600;
 }
+/* A long address breaks inside the notice rather than widen a phone's page. */
+.notice .stack {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .notice a:not(.btn) {
   color: var(--accent-text);
 }
@@ -1457,6 +1462,10 @@ html[style*='scrollbar-gutter']:has(.overlay) {
   .tbl.folds td {
     padding: 0;
     border: 0;
+  }
+  /* A cell that loses its column's title with the head says it itself. */
+  .tbl.folds td[data-label]::before {
+    content: attr(data-label) ' ';
   }
   .tbl.folds td:first-child,
   .tbl.folds td:last-child {

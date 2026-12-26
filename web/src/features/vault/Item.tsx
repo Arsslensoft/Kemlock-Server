@@ -28,6 +28,7 @@ import { downloadFile } from './details/fileDownload';
 import { otpParamsOf } from './details/otp';
 import { itemFiles, useAdminFields, useCanWrite, useHidesSecrets, useVault, useVaultActions, useVaultItem } from './hooks';
 import { siteInfoOf } from './itemLinks';
+import { ItemMissing } from './ItemMissing';
 import { itemNote, tagsOf } from './members';
 import { ItemMenu, type ItemAction } from './ItemMenu';
 import { LinkedItems } from './LinkedItems';
@@ -95,15 +96,7 @@ export default function Item() {
     );
   }
   if (!item) {
-    return (
-      <div className="empty">
-        <h1 className="page-title">{t('item.missing.title')}</h1>
-        <p>{t('item.missing.body')}</p>
-        <Link to="/vault" className={buttonClass({ variant: 'primary' })}>
-          {t('nav.all')}
-        </Link>
-      </div>
-    );
+    return <ItemMissing />;
   }
 
   const name = itemName(item);

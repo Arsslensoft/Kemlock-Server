@@ -7,10 +7,12 @@ import type { SyncResult } from '@/api/client';
 import { ApiError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import { signedItem } from '@/api/signedWrites';
+import { NO_WARNING, type SpaceSigner, createManifestKeeper } from '@/manifest/keeper';
+import { memoryRecordStore } from '@/manifest/records';
 import { createWriteChecker } from '@/manifest/writes';
 import { decodeB64, encodeB64, utf8 } from '@/lib/b64url';
 import { TOMBSTONE_HASH, ciphertextHash } from '@/manifest/format';
-import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
+import { crypto, fakeBundleOf, resetFakeCrypto } from '@/test/fake-crypto';
 import { type SignedFloor, memoryFloorStore, parseFloor } from '@/spaces/anchors';
 import { type VaultDeps, VaultStore, forgetFloor, pinFloor, syncVault } from './vault';
 
@@ -279,6 +281,18 @@ describe('syncing with write signatures', () => {
     expect((await floors.load(ACCOUNT, OWN))[B]).toEqual({ revision: 1, hash, deleted: false });
   });
 
+  it('goes on refusing a live copy at the revision of a deletion it saw', async () => {
+    const floors = memoryFloorStore();
+    const run = setup(floors);
+    await run.sync(await signedItem(crypto, tombstone(B, 2)));
+    const back = await signedItem(crypto, await sealed(B, 2));
+    for (let read = 0; read < 2; read += 1) {
+      await run.sync(back);
+      expect(run.store.items.has(B)).toBe(false);
+      expect((await floors.load(ACCOUNT, OWN))[B]?.deleted).toBe(true);
+    }
+  });
+
   it('takes what a restored server serves as the base, however far behind the floor', async () => {
     const floors = memoryFloorStore();
     await setup(floors).sync(await signedItem(crypto, await sealed(A, 5)));
@@ -351,6 +365,98 @@ describe('syncing with write signatures', () => {
     await syncVault(deps, store);
     expect(store.items.get(A)?.revision).toBe(1);
     expect(served).toHaveBeenCalledWith(expect.anything(), true, undefined);
+  });
+});
+
+describe('items of a space this browser has not checked yet', () => {
+  const SPACE_ID = '33333333-3333-4333-8333-333333333333';
+  const SPACE_OWNER = `space:${SPACE_ID}`;
+
+  async function written(id: string): Promise<ItemDto> {
+    const collectionId = '44444444-4444-4444-8444-444444444444';
+    const s = await crypto.sealSpaceItem!({
+      spaceId: SPACE_ID,
+      collectionId,
+      id,
+      kind: 'login',
+      revision: 1,
+      json: JSON.stringify({ id, name: id }),
+    });
+    return signedItem(crypto, {
+      id,
+      owner: SPACE_OWNER,
+      collectionId,
+      kind: 'login',
+      format: 'kem1',
+      revision: 1,
+      keyVersion: s.keyVersion,
+      ciphertext: encodeB64(s.ciphertext),
+      itemKey: encodeB64(s.itemKey),
+      deleted: false,
+    });
+  }
+
+  /** The vault wired to the keeper and the write checker as the page wires them. */
+  function fresh(signer: SpaceSigner) {
+    const run = setup(memoryFloorStore());
+    const api = { get: vi.fn(async () => null), put: vi.fn() };
+    const keeper = createManifestKeeper({
+      api,
+      crypto,
+      records: memoryRecordStore(),
+      accountId: () => ACCOUNT,
+      spaceSigner: signer,
+      schedule: () => () => undefined,
+    });
+    run.deps.writes = createWriteChecker({ crypto, accountId: () => ACCOUNT, spaceSigner: signer });
+    run.deps.served = (dto, opened, verdict) => keeper.served(dto, opened, verdict);
+    run.deps.rejected = (dto, verdict) => keeper.rejected(dto, verdict);
+    run.deps.taken = (dto) => keeper.taken(dto);
+    const check = async (...next: ItemDto[]) => {
+      await run.sync(...next);
+      keeper.markComplete();
+      await keeper.verify(true);
+      return keeper.getWarning();
+    };
+    return { ...run, api, check };
+  }
+
+  it('keeps them closed with a calm word and no alarm, and takes them in once checked', async () => {
+    let checked = false;
+    const run = fresh(
+      Object.assign(async () => (checked ? fakeBundleOf(ACCOUNT, 1) : null), { unchecked: () => !checked }),
+    );
+    const warning = await run.check(await written(A), await written(B));
+    expect(warning.items).toEqual([]);
+    expect(warning.unchecked?.map((item) => item.id).sort()).toEqual([A, B]);
+    expect(run.store.items.size).toBe(0);
+    expect([...run.store.held.keys()].sort()).toEqual([A, B]);
+    expect(run.api.put).not.toHaveBeenCalled();
+
+    checked = true;
+    expect(await run.check()).toBe(NO_WARNING);
+    expect([...run.store.items.keys()].sort()).toEqual([A, B]);
+    expect(run.store.held.size).toBe(0);
+  });
+
+  it('warns as before where the space is checked and the writer is unknown', async () => {
+    const run = fresh(Object.assign(async () => null, { unchecked: () => false }));
+    const warning = await run.check(await written(A));
+    expect(warning.unchecked).toBeUndefined();
+    expect(warning.items).toMatchObject([{ id: A, verdict: 'unsigned' }]);
+    expect(run.store.items.size).toBe(0);
+  });
+
+  it('warns of an unsigned revision, and of a broken signature, in an unchecked space too', async () => {
+    const run = fresh(Object.assign(async () => null, { unchecked: () => true }));
+    const { writer: _w, writerKeyVersion: _v, writeSignature: _s, ...unsigned } = await written(A);
+    const half = { ...(await written(B)), writeSignature: undefined };
+    const warning = await run.check(unsigned, half);
+    expect(warning.unchecked).toBeUndefined();
+    expect(warning.items.map((item) => [item.id, item.verdict]).sort()).toEqual([
+      [A, 'unsigned'],
+      [B, 'forged'],
+    ]);
   });
 });
 
@@ -906,6 +1012,148 @@ describe('what a space serves a browser that never saw it', () => {
     expect(run.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: A }), 'sibling');
     await run.sync(listed);
     expect(run.store.items.get(A)?.data?.name).toBe('listed');
+  });
+
+  /** A signed space, and `serve` for one answer: its head, and the versions held beside it. */
+  async function twoServers() {
+    const run = space('signed');
+    const listedCopy = await inSpace(A, 2, 'listed');
+    const other = await inSpace(A, 2, 'other');
+    run.listed.push({ id: A, revision: 2, hash: await hashOf(listedCopy), deleted: false });
+    /** By ciphertext, what the write checker says of a version that isn't simply signed. */
+    const verdicts = new Map<string, 'invalid' | 'former' | 'unsigned' | 'unknown'>();
+    run.deps.writes = {
+      beginSync: () => undefined,
+      verdict: async (dto) => verdicts.get(dto.ciphertext ?? '') ?? 'signed',
+    };
+    const serve = async (head: ItemDto | undefined, ...beside: ItemDto[]) => {
+      run.deps.api.sync = async () => ({
+        notModified: false,
+        page: {
+          items: head ? [head] : [],
+          cursor: 'c',
+          more: false,
+          siblings: beside.length > 0 ? [{ itemId: A, versions: beside }] : [],
+        },
+      });
+      await syncVault(run.deps, run.store);
+    };
+    const shown = () => run.store.items.get(A)?.data?.name;
+    return { ...run, listedCopy, other, verdicts, serve, shown };
+  }
+
+  it('takes the copy two servers put first when the listed one is served beside it', async () => {
+    const run = await twoServers();
+    await run.serve(run.other, run.listedCopy);
+    expect(run.shown()).toBe('other');
+    expect(run.store.held.has(A)).toBe(false);
+    expect(run.rejected).not.toHaveBeenCalled();
+    // Accepted once, it stays, whatever a later read leaves out.
+    run.store.items.delete(A);
+    await run.serve(run.other);
+    expect(run.shown()).toBe('other');
+  });
+
+  it.each([
+    ['the listed copy is not among the siblings', async () => [await inSpace(A, 2, 'third')]],
+    ['there is no sibling', async () => []],
+  ])('holds the other copy when %s', async (_why, beside) => {
+    const run = await twoServers();
+    await run.serve(run.other, ...(await beside()));
+    expect(run.shown()).toBeUndefined();
+    expect(run.store.held.get(A)?.verdict).toBe('sibling');
+  });
+
+  it.each(['invalid', 'former', 'unsigned', 'unknown'] as const)(
+    'holds the other copy when the listed one beside it is %s',
+    async (verdict) => {
+      const run = await twoServers();
+      run.verdicts.set(run.listedCopy.ciphertext ?? '', verdict);
+      await run.serve(run.other, run.listedCopy);
+      expect(run.shown()).toBeUndefined();
+      expect(run.store.held.get(A)?.verdict).toBe('sibling');
+    },
+  );
+
+  it.each(['invalid', 'former'] as const)('does not take a head that is %s for the listed copy beside it', async (verdict) => {
+    const run = await twoServers();
+    run.verdicts.set(run.other.ciphertext ?? '', verdict);
+    await run.serve(run.other, run.listedCopy);
+    expect(run.shown()).toBeUndefined();
+  });
+
+  it('holds the other copy when what is beside it is not the listed live copy', async () => {
+    const elsewhere = '55555555-5555-4555-8555-555555555555';
+    for (const change of [
+      { deleted: true },
+      { held: true },
+      { revision: 1 },
+      { collectionId: elsewhere },
+      { owner: OWN },
+      { id: B },
+    ]) {
+      const run = await twoServers();
+      await run.serve(run.other, { ...run.listedCopy, ...change });
+      expect(run.shown(), JSON.stringify(change)).toBeUndefined();
+    }
+  });
+
+  it('goes by the siblings of the answer at hand, not those of an earlier one', async () => {
+    const run = await twoServers();
+    await run.serve(undefined, run.listedCopy);
+    await run.serve(run.other);
+    expect(run.shown()).toBeUndefined();
+    // Nor does a held copy wait for a later answer that shows only it and nothing beside it.
+    await run.serve(undefined);
+    expect(run.shown()).toBeUndefined();
+    // The listed copy shown beside it lets it in.
+    await run.serve(undefined, run.listedCopy);
+    expect(run.shown()).toBe('other');
+  });
+
+  it('holds a copy until an answer serves the listed one, which an unchanged one does not', async () => {
+    // Siblings come on the last page of an answer that isn't 304, and a sibling that arrives
+    // without a new head moves no cursor: the next change of anything the account syncs ends it.
+    const run = await twoServers();
+    await run.serve(run.other);
+    run.deps.api.sync = async () => ({ notModified: true, cursor: 'c' });
+    await syncVault(run.deps, run.store);
+    expect(run.shown()).toBeUndefined();
+    const another = await inSpace(B, 1, 'another');
+    run.deps.api.sync = async () => ({
+      notModified: false,
+      page: { items: [another], cursor: 'd', more: false, siblings: [{ itemId: A, versions: [run.listedCopy] }] },
+    });
+    await syncVault(run.deps, run.store);
+    expect(run.shown()).toBe('other');
+  });
+
+  it('keeps what it shows when the server swaps head and sibling between two reads', async () => {
+    const run = await twoServers();
+    await run.serve(run.listedCopy, run.other);
+    expect(run.shown()).toBe('listed');
+    await run.serve(run.other, await inSpace(A, 2, 'third'));
+    expect(run.shown()).toBe('listed');
+    await run.serve(run.other, run.listedCopy);
+    expect(run.shown()).toBe('other');
+    await run.serve(run.listedCopy, run.other);
+    expect(run.shown()).toBe('listed');
+  });
+
+  it('does not let a copy that does not open take the place of the listed one', async () => {
+    const run = await twoServers();
+    await run.serve(run.listedCopy);
+    vi.spyOn(crypto, 'openSpaceItem').mockImplementationOnce(async () => {
+      throw new Error('the item does not open');
+    });
+    await run.serve(run.other, run.listedCopy);
+    expect(run.shown()).toBe('listed');
+    expect(run.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: A }), 'sibling');
+    // Nor is it remembered as accepted.
+    run.rejected.mockClear();
+    await run.serve(run.other);
+    expect(run.shown()).toBe('listed');
+    expect(run.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: A }), 'sibling');
   });
 
   it('takes nothing while a removed member is back, and all of it afterwards', async () => {

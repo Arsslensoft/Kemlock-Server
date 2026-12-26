@@ -10,6 +10,7 @@ import { Icon } from '@/ui/Icon';
 import { RowMenu } from '@/ui/RowMenu';
 import '@/styles/admin.css';
 import { admin } from './client';
+import { describeAdminError } from './errors';
 import {
   FIELD_KINDS,
   FIELD_TYPES,
@@ -40,6 +41,10 @@ function FieldForm({
   const t = useT();
   const [draft, setDraft] = useState<FieldDraft>(() => draftOf(field ?? undefined));
   const [tried, setTried] = useState(false);
+  // The name last sent. A refusal of it as taken is said at the name, until the name changes.
+  const [sent, setSent] = useState<string>();
+  const refusal = error ? describeAdminError(error) : undefined;
+  const taken = refusal?.id === 'admin.refused.fieldName';
   const checked = checkDraft(draft);
   // Errors show once Save was tried, then follow every key.
   const errors = tried && !checked.ok ? checked.errors : {};
@@ -52,7 +57,9 @@ function FieldForm({
       onSubmit={(event) => {
         event.preventDefault();
         setTried(true);
-        if (checked.ok) onSave(checked.input);
+        if (!checked.ok) return;
+        setSent(draft.name);
+        onSave(checked.input);
       }}
     >
       <Heading slot="title">
@@ -63,7 +70,7 @@ function FieldForm({
         hint={t('admin.fields.nameHint')}
         value={draft.name}
         onChange={(value) => set('name', value)}
-        error={errors.name}
+        error={errors.name ?? (taken && draft.name === sent ? 'admin.refused.fieldName' : undefined)}
         autoComplete="off"
         placeholder={t('ph.fieldName')}
       />
@@ -107,7 +114,7 @@ function FieldForm({
           ) : null}
         </fieldset>
       ) : null}
-      {error ? <ErrorNotice error={error} /> : null}
+      {error && !taken ? <ErrorNotice error={error} /> : null}
       <div className="actions">
         <Button isDisabled={pending} onPress={onCancel}>
           {t('action.cancel')}
@@ -169,7 +176,7 @@ export function FieldsView({ definitions, onSave, onDelete, onAllowOwn, onReset,
       <section className="card" aria-label={t('admin.fields')}>
         {/* It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1). */}
         <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.fields') })} tabIndex={0}>
-          <table className="tbl">
+          <table className="tbl adm-pinned">
             <thead>
               <tr>
                 <th scope="col">{t('admin.fields.col.field')}</th>

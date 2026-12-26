@@ -1,9 +1,9 @@
-import { screen, within } from '@testing-library/react';
+import { cleanup, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '@/test/render';
 import { ADMIN_OVERVIEW, NOW, SPACES, USERS, invite } from './fixtures';
-import { AttentionCard, attentionFrom } from './Overview';
+import { AttentionCard, attentionFrom, federationAttention } from './Overview';
 import { type UsersViewProps, UsersView, isEmail } from './Users';
 
 function view(props: Partial<UsersViewProps> = {}) {
@@ -82,6 +82,67 @@ describe('UsersView', () => {
     expect(within(dialog).getByRole('heading', { name: title })).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: item }));
     expect(onAction).toHaveBeenCalledWith(action, USERS[1]);
+  });
+
+  it('says which account was kept from another server and asks before allowing it', async () => {
+    const kept = { ...(USERS[1] as (typeof USERS)[number]), keptFrom: 'https://vault.example.org:8443' };
+    const { onAction } = view({ users: [kept] });
+    const row = screen.getByRole('row', { name: /Jordan Lee/ });
+    expect(within(row).getByText(/Kept from vault\.example\.org:8443/)).toBeInTheDocument();
+    const user = userEvent.setup();
+    await openMenu('Jordan Lee');
+    await user.click(screen.getByRole('menuitem', { name: 'Allow an account here' }));
+    expect(onAction).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/Its passkeys, single sign-on links, Recovery Kit and emergency contacts are removed\./)).toBeInTheDocument();
+    expect(within(dialog).getByText(/already listed on it keeps? working\./)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Allow an account here' }));
+    expect(onAction).toHaveBeenCalledWith('allow', kept);
+  });
+
+  it.each([
+    ['Sign out everywhere'],
+    ['Disable'],
+  ])('warns that %s can shut a kept account for good', async (entry) => {
+    const kept = { ...(USERS[1] as (typeof USERS)[number]), keptFrom: '', canAllow: true };
+    view({ users: [kept] });
+    const user = userEvent.setup();
+    await openMenu('Jordan Lee');
+    await user.click(screen.getByRole('menuitem', { name: entry }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/kept from another server.*nobody can sign in to it (again|even after)/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/They can sign in again|until you enable/)).not.toBeInTheDocument();
+  });
+
+  it('says why a kept account nobody could sign in to is not allowed', async () => {
+    const kept = { ...(USERS[1] as (typeof USERS)[number]), keptFrom: 'https://vault.example.org:8443', canAllow: false };
+    const { onAction } = view({ users: [kept] });
+    const user = userEvent.setup();
+    await openMenu('Jordan Lee');
+    await user.click(screen.getByRole('menuitem', { name: 'Allow an account here' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/Nobody could sign in to this account.*or delete the account\./)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/are removed/)).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Allow an account here' })).toBeDisabled();
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
+  it('gives a kept account back to its server only where that can be done', async () => {
+    const kept = { ...(USERS[1] as (typeof USERS)[number]), keptFrom: 'https://vault.example.org:8443', canReturn: false };
+    view({ users: [kept] });
+    await openMenu('Jordan Lee');
+    expect(screen.queryByRole('menuitem', { name: /look after it again/ })).not.toBeInTheDocument();
+    cleanup();
+    const back = { ...kept, canReturn: true };
+    const { onAction } = view({ users: [back] });
+    const user = userEvent.setup();
+    await openMenu('Jordan Lee');
+    await user.click(screen.getByRole('menuitem', { name: 'Let vault.example.org:8443 look after it again' }));
+    expect(onAction).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/again decides which devices can sign in.*including to what was saved here/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Let vault.example.org:8443 look after it again' }));
+    expect(onAction).toHaveBeenCalledWith('give-back', back);
   });
 
   it('offers no two-step reset to someone with none', async () => {
@@ -195,6 +256,34 @@ describe('UsersView', () => {
 });
 
 describe('the overview', () => {
+  it('counts what waits for the admin on the Federation page', () => {
+    const vault = { heldPromotions: [], withdrawing: [], stoppedBy: [] };
+    const overview = {
+      self: { serverId: 'me' },
+      vaults: [
+        { ...vault, request: { by: 'a', at: 1 } },
+        { ...vault, request: null, heldPromotions: [{ newHomeId: 'a', epoch: 2, at: 1 }] },
+        { ...vault, request: null, heldPromotions: [{ newHomeId: 'a', epoch: 2, at: 1, split: true }] },
+        { ...vault, request: null },
+      ],
+    } as unknown as Parameters<typeof federationAttention>[0];
+    expect(federationAttention(overview)).toEqual([
+      { kind: 'homes', count: 1 },
+      { kind: 'promotions', count: 1 },
+      { kind: 'offers', count: 1 },
+    ]);
+  });
+
+  it('counts two homes only for a vault this server is the home of', () => {
+    const vault = { heldPromotions: [], withdrawing: [], request: null };
+    const stopped = (homeId: string, kept: string) => ({ ...vault, homeId, stoppedBy: [{ peerId: 'a', kept }] });
+    const overview = {
+      self: { serverId: 'me' },
+      vaults: [stopped('me', 'home'), stopped('me', 'sends'), stopped('a', 'home'), stopped('a', 'own-account'), stopped('a', 'unsynced')],
+    } as unknown as Parameters<typeof federationAttention>[0];
+    expect(federationAttention(overview)).toEqual([{ kind: 'homes', count: 1 }]);
+  });
+
   it('turns the counts into what needs a look', () => {
     expect(attentionFrom(ADMIN_OVERVIEW)).toEqual([
       { kind: 'overdue', count: 1 },

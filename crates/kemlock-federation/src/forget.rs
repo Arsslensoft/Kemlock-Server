@@ -108,6 +108,14 @@ pub trait Forgetting: Send + Sync {
     }
 }
 
+/// A peer's answer to the notice of an unpairing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Forgot {
+    Deleted(PeerReport),
+    /// It would not, and says why.
+    Refused(String),
+}
+
 /// What the peer said it deleted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PeerReport {
@@ -154,6 +162,7 @@ impl<S: FedStore> Replica<S> {
         // What it wrote in the vaults that stay is still to be checked by servers added later.
         self.keep_former_key(peer).await?;
         // The peer unpaired us: it is not a peer any more.
+        self.note_ended(peer, true, now).await?;
         self.store.remove_peer(peer).await?;
         tracing::info!(%peer, vaults = gone.vaults, items = gone.items, "an unpaired peer's data was deleted");
         Ok(Response::Forgotten {
@@ -163,12 +172,13 @@ impl<S: FedStore> Replica<S> {
         })
     }
 
-    /// Sends a signed notice to `peer` over `channel` and returns what it says it deleted.
+    /// Sends a signed notice to `peer` over `channel` and returns what it answers. An error is
+    /// no answer at all.
     pub async fn ask_to_forget<C: Channel>(
         &self,
         channel: &mut C,
         peer: ServerId,
-    ) -> Result<PeerReport> {
+    ) -> Result<Forgot> {
         let notice = ForgetNotice {
             from: self.server_id(),
             to: peer,
@@ -181,12 +191,12 @@ impl<S: FedStore> Replica<S> {
                 vaults,
                 items,
                 accounts,
-            } => Ok(PeerReport {
+            } => Ok(Forgot::Deleted(PeerReport {
                 vaults,
                 items,
                 accounts,
-            }),
-            Response::Error { detail, .. } => Err(FedError::Remote(detail)),
+            })),
+            Response::Error { detail, .. } => Ok(Forgot::Refused(detail)),
             _ => Err(FedError::Malformed(
                 "an unexpected response to an unpairing",
             )),
@@ -261,10 +271,18 @@ mod tests {
             .ask_to_forget(&mut channel, b.server_id())
             .await
             .expect("asked");
-        assert_eq!(report, PeerReport::default());
+        assert_eq!(report, Forgot::Deleted(PeerReport::default()));
         // B no longer has A as a peer; it would refuse a second ask.
         assert_eq!(b.store.get_peer(a.server_id()).await.expect("get"), None);
-        assert!(a.ask_to_forget(&mut channel, b.server_id()).await.is_err());
+        // B can say which server ended it, and that the other side did.
+        let ended = b.ended_pairings();
+        assert_eq!(ended.len(), 1);
+        assert_eq!(ended[0].0, a.server_id());
+        assert!(ended[0].1.by_peer);
+        assert!(matches!(
+            a.ask_to_forget(&mut channel, b.server_id()).await,
+            Ok(Forgot::Refused(_))
+        ));
     }
 
     #[tokio::test]

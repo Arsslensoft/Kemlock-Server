@@ -11,8 +11,8 @@ use kemlock_domain::{Owner, ServerId};
 /// A vault homed on this server as the console lists it.
 ///
 /// A vault's name is ciphertext under a key only its members hold, so the server cannot give one:
-/// it gives what it knows. An account's vault is named by the owner's email address; a space has
-/// no email, so `owner_email` is `None` and the console falls back to the space's short id.
+/// it gives what it knows. An account's vault is named by the owner's email address, a space by the
+/// address of one of its owners. Without one the console falls back to the short id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VaultInfo {
     pub vault: Owner,

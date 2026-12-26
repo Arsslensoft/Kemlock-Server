@@ -8,12 +8,15 @@
 
 use crate::home::VaultFederation;
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
-use crate::members::{MemberAccount, SignedOutDevice};
+use crate::members::{MemberAccount, MemberDevice, SignedOutDevice};
 use crate::message::OfferState;
 use crate::ports::Peer;
 use kemlock_app::ports::StoreError;
 use kemlock_domain::manifest::SignedManifest;
-use kemlock_domain::{Attachment, AttachmentId, BlobId, DeviceId, ItemId, Owner, ServerId, UserId};
+use kemlock_domain::{
+    Attachment, AttachmentId, BlobId, DeviceId, Item, ItemId, Owner, ServerId, UserId,
+    VersionVector,
+};
 use std::collections::HashMap;
 use std::future::{Future, ready};
 
@@ -158,14 +161,19 @@ pub trait FedAdminRepo: Send + Sync {
         ready(Ok(None))
     }
 
+    /// Drops the offer of `vault`, whatever it says: the home took it back.
+    fn delete_offer(&self, _vault: Owner) -> impl Future<Output = R<()>> + Send {
+        ready(Ok(()))
+    }
+
     /// Writes the vault as `vault` and its offer as `accepted`, in one, and only while the stored
-    /// offer is still `read`. False when it isn't.
+    /// offer is still `read` and this server doesn't speak for the account whose vault it is.
     fn accept_stored_offer(
         &self,
         read: &StoredOffer,
         accepted: &StoredOffer,
         vault: &VaultFederation,
-    ) -> impl Future<Output = R<bool>> + Send
+    ) -> impl Future<Output = R<OfferWrite>> + Send
     where
         Self: crate::ports::VaultRepo,
     {
@@ -176,11 +184,11 @@ pub trait FedAdminRepo: Send + Sync {
                     .await?
                     .is_some_and(|held| held.supersedes(vault))
             {
-                return Ok(false);
+                return Ok(OfferWrite::Changed);
             }
             self.put_vault(vault).await?;
             self.put_offer(accepted).await?;
-            Ok(true)
+            Ok(OfferWrite::Written)
         }
     }
 
@@ -192,6 +200,12 @@ pub trait FedAdminRepo: Send + Sync {
     /// here and wasn't copied from another server.
     fn owns_vault(&self, _vault: Owner) -> impl Future<Output = R<bool>> + Send {
         ready(Ok(true))
+    }
+
+    /// Every version held beside the head of an item of any of these owners, by item, then origin
+    /// and sequence number.
+    fn siblings_of_owners(&self, _owners: &[Owner]) -> impl Future<Output = R<Vec<Item>>> + Send {
+        ready(Ok(Vec::new()))
     }
 
     /// The items of `owner` that have versions held beside their head.
@@ -253,6 +267,16 @@ pub enum MemberApply {
     Unchanged,
     /// An account of this server (not a copy) has the same id or email, so the copy was refused.
     Refused,
+}
+
+/// What [`FedAdminRepo::accept_stored_offer`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OfferWrite {
+    Written,
+    /// The offer or the vault is not what was read any more.
+    Changed,
+    /// This server speaks for the account, which it kept: no offer may take it.
+    SpokenForHere,
 }
 
 /// What this server knows of an account id: whether it is its own, a copy, or not here at all.
@@ -410,6 +434,20 @@ pub trait MemberStore: Send + Sync {
         ready(Ok(0))
     }
 
+    /// For an account kept from `origin` that no admin has allowed yet: signs out each device
+    /// held here that another server listed for it (one that never registered at this server) and
+    /// that `listed`, what `origin` lists for it now, no longer holds. A registration is still
+    /// listed under the same id and time, with the same key where the device here has one. It
+    /// only ever takes away. Returns how many devices went.
+    fn sign_out_unlisted_devices(
+        &self,
+        _origin: ServerId,
+        _user: UserId,
+        _listed: &[MemberDevice],
+    ) -> impl Future<Output = R<u64>> + Send {
+        ready(Ok(0))
+    }
+
     /// Whether the stored member records were applied again since this version first ran.
     fn member_records_replayed(&self) -> impl Future<Output = R<bool>> + Send {
         ready(Ok(false))
@@ -449,6 +487,18 @@ pub trait MemberStore: Send + Sync {
         _account: &MemberAccount,
     ) -> impl Future<Output = R<MemberApply>> + Send {
         ready(Ok(MemberApply::Unchanged))
+    }
+
+    /// The server that speaks for the account `user`, when it is a copy kept here. `None` for an
+    /// account that began here.
+    fn account_home(&self, _user: UserId) -> impl Future<Output = R<Option<ServerId>>> + Send {
+        ready(Ok(None))
+    }
+
+    /// The server the account `user` came from, where this server keeps it as its own because
+    /// that server stopped sharing it.
+    fn kept_from(&self, _user: UserId) -> impl Future<Output = R<Option<ServerId>>> + Send {
+        ready(Ok(None))
     }
 
     /// Whether `user` came here as a copy from another server, whoever speaks for it now: it
@@ -599,6 +649,12 @@ pub trait ErasureOutbox: Send + Sync {
     ) -> impl Future<Output = R<()>> + Send {
         ready(Ok(()))
     }
+
+    /// Drops a queued erasure that has nothing left to say, without recording that a peer was
+    /// told.
+    fn drop_erasure(&self, _peer: ServerId, _vault: Owner) -> impl Future<Output = R<()>> + Send {
+        ready(Ok(()))
+    }
 }
 
 /// What a replica deleted of a vault its home erased.
@@ -628,6 +684,38 @@ pub trait VaultErasure: Send + Sync {
     fn keep_erased(&self, _vault: Owner, _home: ServerId) -> impl Future<Output = R<()>> + Send {
         ready(Ok(()))
     }
+
+    /// `home` stopped copying `vault` here: deletes the copy as an unpairing does. Unlike
+    /// [`erase_vault`](Self::erase_vault) it deletes a space whole, takes along the account
+    /// copies of `home` that were here only for this vault, and remembers no account as erased,
+    /// so the vault can be copied here again. Nothing is deleted for the personal vault of an
+    /// account that lives here, while a version is held that `has` (what `home` is known to hold)
+    /// doesn't cover, or while a Send made here would go with it. One transaction, under the lock
+    /// that item writes take, and only while `home` still is the vault's home at `epoch`.
+    fn withdraw_vault(
+        &self,
+        _vault: Owner,
+        _home: ServerId,
+        _epoch: u64,
+        _has: &VersionVector,
+    ) -> impl Future<Output = R<Withdrawal>> + Send {
+        ready(Ok(Withdrawal::Erased(VaultErased::default())))
+    }
+}
+
+/// What a replica did when the home stopped copying a vault to it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Withdrawal {
+    /// The copy is deleted.
+    Erased(VaultErased),
+    /// Kept: the vault's account lives here.
+    OwnAccount,
+    /// Kept: it holds versions the home has not taken.
+    Untaken,
+    /// Kept: it holds Sends made here.
+    Sends,
+    /// Kept: the vault has another home or epoch by now, or is no longer federated here.
+    Moved,
 }
 
 /// Named leases, so a job runs on one replica of the server at a time. A holder that lives

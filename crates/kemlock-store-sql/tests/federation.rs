@@ -5,15 +5,19 @@
 mod common;
 
 use common::{draft, memory, put, user_owner};
-use kemlock_app::ports::StoreError;
-use kemlock_domain::{ChangeId, Hlc, ItemId, Owner, Revision, ServerId, VersionVector};
+use kemlock_app::federation_view::{Resolution, SiblingSet};
+use kemlock_app::ports::{ItemStore, StoreError};
+use kemlock_app::spaces::{EarlierPromotion, SpaceChainRepo};
+use kemlock_domain::{ChangeId, Hlc, ItemId, Owner, Revision, ServerId, SpaceId, VersionVector};
 use kemlock_federation::change::ChangeRecord;
-use kemlock_federation::home::{HomeRecord, VaultFederation};
+use kemlock_federation::extra::{FedAdminRepo, OfferWrite};
+use kemlock_federation::home::{HomeRecord, PromotionRecord, VaultFederation};
 use kemlock_federation::ports::{
     ApplyOutcome, HomeStatus, LogSwitches, Peer, PeerRepo, PeerState, ReplicaStore,
     StoredHomeRecord, VaultRepo,
 };
 use kemlock_federation::relay::{LearnedKey, OriginKeys};
+use kemlock_federation::signed::Signed;
 use kemlock_federation::wire::ChangeKey;
 use kemlock_store_sql::SqlStore;
 use time::Duration;
@@ -174,6 +178,20 @@ async fn vault_settings_cursors_and_home_records_round_trip() {
             .await
             .expect("again")
     );
+    // Two passes writing one index at once: one writes it, the others are told it is held.
+    let same = record(4, 1, HomeStatus::Quarantined);
+    let (first, second, third) = tokio::join!(
+        store.put_home_record(&same),
+        store.put_home_record(&same),
+        store.put_home_record(&same),
+    );
+    let written = [first, second, third].map(|r| r.expect("not an error"));
+    assert_eq!(written.iter().filter(|w| **w).count(), 1, "{written:?}");
+    store
+        .delete_home_records(vault, &[4])
+        .await
+        .expect("tidied");
+
     assert!(
         store
             .put_home_record(&record(2, 1, HomeStatus::Quarantined))
@@ -373,9 +391,17 @@ async fn replicated_versions_apply_once_conflict_into_siblings_and_resolve() {
     merged.updated_at += Duration::seconds(10);
     put(&b, merged).await;
     assert_eq!(
-        ReplicaStore::resolve_siblings(&b, owner, id)
-            .await
-            .expect("resolve"),
+        ReplicaStore::resolve_siblings(
+            &b,
+            owner,
+            id,
+            &Resolution {
+                actor: kemlock_domain::UserId::random(),
+                merged: None,
+            },
+        )
+        .await
+        .expect("resolve"),
         1
     );
     assert!(
@@ -964,18 +990,18 @@ async fn an_approval_is_written_only_while_what_was_read_still_waits() {
         epoch: 2,
         ..offer.clone()
     };
-    assert!(
-        !store
+    assert_eq!(
+        store
             .accept_stored_offer(&stale, &accepted, &settings)
-            .await
-            .expect("answered")
+            .await,
+        Ok(OfferWrite::Changed)
     );
     assert_eq!(store.get_vault(vault).await.expect("read"), None);
-    assert!(
+    assert_eq!(
         store
             .accept_stored_offer(&offer, &accepted, &settings)
-            .await
-            .expect("accepted")
+            .await,
+        Ok(OfferWrite::Written)
     );
     assert_eq!(store.get_vault(vault).await.expect("read"), Some(settings));
     assert_eq!(store.offer(vault).await.expect("read"), Some(accepted));
@@ -1202,4 +1228,111 @@ async fn settings_are_written_only_over_the_ones_that_were_read() {
     late.held_demotion = vec![vec![1, 2, 3]];
     assert_eq!(store.replace_vault(Some(&read), &late).await, Ok(false));
     assert_eq!(store.get_vault(vault).await, Ok(Some(promoted)));
+}
+
+/// What a space's chain that missed promotions is checked against: the current one, and each
+/// earlier one with the epoch it made and its new home.
+#[tokio::test]
+async fn a_moved_spaces_gate_lists_the_promotions_it_kept() {
+    let store = memory().await;
+    let space = SpaceId::random();
+    let vault = Owner::Space(space);
+    let me = ReplicaStore::server_id(&store);
+    let other = peer(1).id;
+    let envelope = |epoch: u64, new_home: ServerId, previous_home: ServerId| {
+        let record = PromotionRecord {
+            vault,
+            epoch,
+            new_home,
+            previous_home,
+            issued_at: 1_800_000_000,
+            replicas: vec![previous_home],
+        };
+        Signed {
+            body: record.to_body(),
+            // The gate reads records this server checked when it applied them.
+            signature: vec![0; kemlock_crypto::sig1::SIGNATURE_LEN],
+        }
+        .encode()
+    };
+    let (there, back) = (envelope(2, other, me), envelope(3, me, other));
+    let mut settings = VaultFederation::federated(vault, me, vec![other]);
+    store.put_vault(&settings).await.expect("put");
+    for (epoch, home, replica, promotion) in [(2, other, me, &there), (3, me, other, &back)] {
+        settings.epoch = epoch;
+        settings.home = home;
+        settings.replicas = vec![replica];
+        settings.promotion = Some(promotion.clone());
+        store.put_vault(&settings).await.expect("put");
+    }
+
+    let gate = store
+        .chain_home_gate(space)
+        .await
+        .expect("read")
+        .expect("federated");
+    assert!(gate.is_home);
+    assert_eq!(gate.epoch, 3);
+    assert_eq!(gate.promotion, Some(kemlock_crypto::hash::sha256(&back)));
+    assert_eq!(
+        gate.earlier,
+        vec![EarlierPromotion {
+            epoch: 2,
+            home: *other.as_bytes(),
+            promotion: kemlock_crypto::hash::sha256(&there),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn the_siblings_of_several_owners_come_as_one_set_for_each_item() {
+    let here = memory().await;
+    let (sam, ana, zed) = (user_owner(), user_owner(), user_owner());
+    // Two writes of one item on two servers leave one version beside the head here.
+    let mut beside = Vec::new();
+    for (owner, fill) in [(sam, 1), (ana, 2), (zed, 3)] {
+        let id = ItemId::random();
+        let mut mine = draft(id, owner, None, 1);
+        mine.ciphertext = Some(vec![fill; 40]);
+        ItemStore::put(&here, mine).await.expect("written here");
+        for other in [fill + 10, fill + 20] {
+            let elsewhere = memory().await;
+            let mut theirs = draft(id, owner, None, 1);
+            theirs.ciphertext = Some(vec![other; 40]);
+            ItemStore::put(&elsewhere, theirs)
+                .await
+                .expect("written there");
+            let page = ReplicaStore::export_since(&elsewhere, owner, &VersionVector::new(), 10)
+                .await
+                .expect("export");
+            let entry = &page.entries[0];
+            let record = ChangeRecord::from_item(&entry.item, entry.lineage.clone());
+            ReplicaStore::apply(&here, &record, b"signature")
+                .await
+                .expect("applied");
+        }
+        beside.push((owner, id));
+    }
+
+    let versions = FedAdminRepo::siblings_of_owners(&here, &[sam, ana])
+        .await
+        .expect("read");
+    let sets = SiblingSet::group(versions);
+    let mut found: Vec<(Owner, ItemId, usize)> = sets
+        .iter()
+        .map(|set| (set.siblings[0].owner, set.item, set.siblings.len()))
+        .collect();
+    found.sort_by_key(|(_, id, _)| *id);
+    let mut wanted = vec![(sam, beside[0].1, 2), (ana, beside[1].1, 2)];
+    wanted.sort_by_key(|(_, id, _)| *id);
+    assert_eq!(found, wanted);
+    for set in &sets {
+        assert!(set.siblings.iter().all(|version| version.id == set.item));
+    }
+    assert!(
+        FedAdminRepo::siblings_of_owners(&here, &[])
+            .await
+            .expect("read")
+            .is_empty()
+    );
 }

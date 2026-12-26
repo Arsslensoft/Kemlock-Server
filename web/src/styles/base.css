@@ -143,3 +143,30 @@ h1.page-title,
     touch-action: pan-x pan-y pinch-zoom;
   }
 }
+
+/* A native select box's own arrow sits against the right edge. This one keeps the margin the text
+   has on the left, in both themes. Two halves of a triangle: the page's CSP takes no inline image. */
+:root select:not([multiple]):not([size]) {
+  appearance: none;
+  padding-right: 34px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 17px) 50%,
+    calc(100% - 12px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+/* Forced colours drop background images: the system's arrow comes back there. */
+@media (forced-colors: active) {
+  :root select:not([multiple]):not([size]) {
+    appearance: auto;
+    padding-right: 12px;
+  }
+}
+
+/* A failure an open dialog is showing is not shown a second time on the page behind it. */
+body:has(.dialog .notice.error) .page > .notice.error {
+  visibility: hidden;
+}

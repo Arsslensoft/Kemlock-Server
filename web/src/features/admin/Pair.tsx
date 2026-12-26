@@ -17,7 +17,9 @@ import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { readEvery } from '../../app/readEvery';
 import { admin } from './client';
-import { clock, bytes, shortId } from './format';
+import { runBy } from './runBy';
+import { vaultName } from './vaultName';
+import { clock, bytes } from './format';
 import { pairFingerprint, shortFingerprint } from './fingerprint';
 import { type AdminNav, useAdminNav } from './nav';
 import { useReauth } from './reauth';
@@ -67,7 +69,12 @@ export const ALL_ACKS: PairingAck[] = ALL_ACKNOWLEDGEMENTS;
 /** Whether the confirm button may be pressed: words matched, and every acknowledgement given. */
 export function canConfirm(session: PairingSession, wordsMatch: boolean, acks: PairingAck[]): boolean {
   if (!wordsMatch) return false;
-  return session.peer.operator === 'own' || ALL_ACKS.every((ack) => acks.includes(ack));
+  return !needsAcks(session) || ALL_ACKS.every((ack) => acks.includes(ack));
+}
+
+/** Two servers nobody named sign the same operator, which doesn't make them one organization's. */
+function needsAcks(session: PairingSession): boolean {
+  return session.peer.operator === 'other' || Boolean(session.peer.unnamed);
 }
 
 const ACK_TEXT: Record<PairingAck, [MessageId, MessageId]> = {
@@ -75,6 +82,12 @@ const ACK_TEXT: Record<PairingAck, [MessageId, MessageId]> = {
   'no-delete': ['admin.pair.ack.noDelete', 'admin.pair.ack.noDeleteHint'],
   'cross-border': ['admin.pair.ack.border', 'admin.pair.ack.borderHint'],
 };
+
+/** The border line says only the countries that are known. */
+function borderHint(there: string | null, here: string | null): MessageId {
+  if (there) return here ? 'admin.pair.ack.borderHint' : 'admin.pair.ack.borderHintThere';
+  return here ? 'admin.pair.ack.borderHintHere' : 'admin.pair.ack.borderHintNone';
+}
 
 function Identity({ server, short, title }: { server: ServerView; short?: string | undefined; title: string }) {
   const t = useT();
@@ -87,9 +100,7 @@ function Identity({ server, short, title }: { server: ServerView; short?: string
         {server.country ? ` · ${server.country}` : ''}
       </div>
       <div className="hint">
-        {server.operator === 'own'
-          ? t('admin.fed.runByYou')
-          : t('admin.fed.runByOther', { name: server.operatorName ?? '' })}
+        {t(...runBy(server))}
       </div>
       {short ? <span className="fp">{short}</span> : null}
     </div>
@@ -332,22 +343,26 @@ export function PairView({
             </div>
           </section>
 
-          {session.peer.operator === 'other' ? (
+          {needsAcks(session) ? (
             <section className="card" aria-labelledby="h-s3">
               <div className="adm-head">
-                <h2 id="h-s3">{t('admin.pair.otherOrg', { name: session.peer.name })}</h2>
+                <h2 id="h-s3">{t(session.peer.operator === 'own' ? 'admin.pair.unknownOrg' : 'admin.pair.otherOrg', { name: session.peer.name })}</h2>
               </div>
               <div className="adm-pad">
-                <p>{t('admin.pair.confirmEach', { operator: session.peer.operatorName ?? '', name: session.peer.name })}</p>
+                <p>
+                  {/* A server with no operator name signs the product's, which is nobody's name. */}
+                  {session.peer.unnamed
+                    ? t(session.peer.operator === 'own' ? 'admin.pair.confirmUnknown' : 'admin.pair.confirmEachUnnamed', { name: session.peer.name })
+                    : t('admin.pair.confirmEach', { operator: session.peer.operatorName ?? '', name: session.peer.name })}
+                </p>
                 {ALL_ACKS.map((ack) => (
                   <CheckBox
                     key={ack}
                     label={t(ACK_TEXT[ack][0], { name: session.peer.name })}
-                    hint={t(ACK_TEXT[ack][1], {
-                      name: session.peer.name,
-                      there: session.peer.country ?? '?',
-                      here: session.self.country ?? '?',
-                    })}
+                    hint={t(
+                      ack === 'cross-border' ? borderHint(session.peer.country, session.self.country) : ACK_TEXT[ack][1],
+                      { name: session.peer.name, there: session.peer.country ?? '', here: session.self.country ?? '' },
+                    )}
                     checked={acks.includes(ack)}
                     onChange={(value) =>
                       setAcks((current) => (value ? [...current, ack] : current.filter((a) => a !== ack)))
@@ -370,7 +385,7 @@ export function PairView({
                 session.shareable.map((vault) => (
                   <CheckBox
                     key={vault.id}
-                    label={vault.name ?? shortId(vault.id)}
+                    label={vaultName(vault, t)}
                     hint={t('admin.pair.shareHint', {
                       kind: vault.kind === 'personal' ? t('admin.fed.personal') : t('admin.fed.space', { members: vault.members ?? 0 }),
                       size: vault.sizeBytes === null ? '—' : bytes(vault.sizeBytes),

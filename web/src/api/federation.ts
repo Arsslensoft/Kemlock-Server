@@ -23,6 +23,7 @@ import type {
   SelfSecurity,
   ServerView,
   ShareableVault,
+  KeptCopy,
 } from './admin';
 
 // ---- The server's shapes ------------------------------------------------------------------
@@ -76,6 +77,8 @@ export interface WirePeerStatus {
   lastError: string | null;
   /** Hex of the identity key a peer offered that was not the pinned one. */
   keyMismatch: string | null;
+  /** The peer answers and turns this server away (absent from older servers). */
+  refused?: boolean;
   vaults: WireVaultStatus[];
 }
 
@@ -157,6 +160,12 @@ export interface WireVault {
   heldPromotions?: Array<{ newHome: string; epoch: number; issuedAt: number; split?: boolean }>;
   /** Nobody could sign in to the account here, were this server its home (absent from older servers). */
   noWayIn?: boolean;
+  /** Servers this one stopped copying the vault to that still hold it (absent from older servers). */
+  withdrawing?: Array<{ peer: string; kept?: KeptCopy | null }>;
+  /** Servers that stopped copying the vault to this one, which kept it. */
+  stoppedBy?: Array<{ peer: string; kept?: KeptCopy | null }>;
+  /** The home answered that it doesn't share the vault with this server (absent from older ones). */
+  homeStoppedSharing?: boolean;
 }
 
 export interface WireOffer {
@@ -174,6 +183,8 @@ export interface WireOverview {
   pairings: WireAwaiting[];
   vaults: WireVault[];
   offers: WireOffer[];
+  /** Pairings that ended since the server started (absent from older servers). */
+  ended?: Array<{ peer: string; address: string; byPeer: boolean; at: number }>;
 }
 
 export interface WireHomeRecord {
@@ -314,6 +325,9 @@ export function hostName(address: string | undefined): string {
 
 // ---- Wire to view -------------------------------------------------------------------------
 
+/** What a server with no `KEMLOCK_OPERATOR_NAME` signs as its operator. */
+const UNNAMED_OPERATOR = 'Kemlock Server';
+
 /** A server as the screens show it. Only this server knows its own database and country. */
 function serverView(
   id: string,
@@ -333,6 +347,7 @@ function serverView(
     country: own?.country ?? null,
     operator: mine ? 'own' : 'other',
     operatorName: mine ? null : operator,
+    unnamed: operator === UNNAMED_OPERATOR,
     identityKey: hexToB64(identityKeyHex),
   };
 }
@@ -341,6 +356,7 @@ function peerState(peer: WirePeer): PeerState {
   if (peer.state === 'revoked') return 'revoked';
   if (peer.state === 'contested') return 'contested';
   const status = peer.status;
+  if (status?.refused) return 'refused';
   if (peer.health === 'offline') return 'offline';
   if (status?.downSince !== null && status?.downSince !== undefined) return 'offline';
   if (peer.health === 'degraded') return 'degraded';
@@ -397,6 +413,9 @@ function vaultOf(vault: WireVault): FedVault {
       : null,
     heldPromotions: (vault.heldPromotions ?? []).map((p) => ({ newHomeId: p.newHome, epoch: p.epoch, at: p.issuedAt, split: p.split })),
     noWayIn: vault.noWayIn ?? false,
+    withdrawing: (vault.withdrawing ?? []).map((w) => ({ peerId: w.peer, kept: w.kept ?? null })),
+    stoppedBy: (vault.stoppedBy ?? []).map((s) => ({ peerId: s.peer, kept: s.kept ?? null })),
+    ...(vault.homeStoppedSharing ? { homeStoppedSharing: true } : {}),
   };
 }
 
@@ -406,6 +425,12 @@ function vaultOf(vault: WireVault): FedVault {
  */
 function vaultsOf(wire: WireOverview): FedVault[] {
   const vaults = wire.vaults.map(vaultOf);
+  for (const vault of vaults) {
+    for (const peer of wire.peers) {
+      const offer = peer.status?.vaults.find((seen) => seen.vault === vault.id)?.offer;
+      if (offer === 'pending' || offer === 'declined') vault.unaccepted = { ...vault.unaccepted, [peer.id]: offer };
+    }
+  }
   const homeName = (id: string) => {
     const known = wire.peers.find((peer) => peer.id === id);
     return known ? known.name || hostName(known.addresses[0]) || shortId(id) : shortId(id);
@@ -478,14 +503,16 @@ export function overviewOf(wire: WireOverview): FederationOverview {
     peers,
     vaults: vaultsOf(wire),
     consistency: consistencyOf(wire.peers),
+    ended: (wire.ended ?? []).map((e) => ({ peerId: e.peer, name: hostName(e.address) || shortId(e.peer), byPeer: e.byPeer, at: e.at })),
   };
 }
 
-/** A vault an admin may offer a new peer: named by its owner's email, or the id of a space. */
+/** A vault an admin may offer a new peer. */
 export function shareableOf(wire: WireShareable): ShareableVault {
   return {
     id: wire.vault,
-    name: wire.ownerEmail,
+    name: null,
+    ownerEmail: wire.ownerEmail,
     kind: wire.vault.startsWith('space:') ? 'space' : 'personal',
     members: wire.members,
     sizeBytes: wire.sizeBytes,

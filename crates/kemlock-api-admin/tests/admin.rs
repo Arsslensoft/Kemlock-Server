@@ -897,6 +897,26 @@ async fn signing_an_account_out_ends_its_session() {
 }
 
 #[tokio::test]
+async fn allowing_a_kept_account_nobody_could_sign_in_to_is_refused_with_its_own_problem() {
+    let rig = Rig::new();
+    let root = rig.admin(ADMIN).await;
+    let sam = rig.user("sam@kemlock.test").await;
+    let token = root.step_up(&rig).await;
+    rig.admin.leave_no_way_in(sam.id);
+
+    let refused = root
+        .write(
+            "POST",
+            &format!("/admin/v1/users/{}/allow", sam.id),
+            None,
+            &token,
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert_eq!(slug(&refused), "account-no-way-in");
+}
+
+#[tokio::test]
 async fn disabling_signs_the_account_out_and_enabling_clears_the_flag() {
     let rig = Rig::new();
     let root = rig.admin(ADMIN).await;
@@ -2814,7 +2834,7 @@ async fn the_openapi_document_names_routes_the_router_answers() {
             }
         }
     }
-    assert_eq!(operations, 46, "every operation is documented once");
+    assert_eq!(operations, 48, "every operation is documented once");
     assert_eq!(
         doc["components"]["securitySchemes"]["dpop"]["type"],
         "apiKey"

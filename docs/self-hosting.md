@@ -43,6 +43,11 @@ in any more. Devices sign in again after the move, and keys are added again. The
 `KEMLOCK_TRUSTED_PROXIES` (addresses or blocks such as `10.0.0.0/8`), `KEMLOCK_LOG_FORMAT`, `KEMLOCK_BROWSER_EXTENSION_IDS` (see below) and
 `KEMLOCK_SERVER_KEY`, and the settings of the admin console, which all start with `KEMLOCK_`.
 
+`KEMLOCK_OPERATOR_NAME` is who runs this server, at most 128 bytes, read from the environment. It names
+you in the data-processing summary, and a paired server shows it: a server whose name differs from its
+peer's is shown as run by another organization, and its admin acknowledges what that means when pairing.
+Two servers with no name are taken to have the same operator.
+
 `KEMLOCK_MAX_DEVICES_PER_ACCOUNT` (default 64, `max_devices_per_account` in `kemlock.toml`, 0 for no
 limit) is how many devices one account may have. A device never expires, so at the limit a new
 sign-in signs out the device the account used longest ago instead of being refused.
@@ -176,6 +181,16 @@ verifying the email of a new account (below) does not change this answer. What l
 - Asking about a free address makes the account, so it can't be done without leaving a trace.
 
 If who has an account is private, keep sign-ups closed and invite people.
+
+### Turning the web vault off (`KEMLOCK_ALLOW_WEB_VAULT`)
+
+On by default. With "Allow the web vault" off in the console, or `KEMLOCK_ALLOW_WEB_VAULT=false`, nobody can
+sign in to this server from a browser; the phone app and the browser extension go on working. That
+covers admins too, and the admin console is part of the same pages: whoever is signed in stays signed
+in, but nobody new gets in.
+
+To open it again after the last admin signed out, start the server with `KEMLOCK_ALLOW_WEB_VAULT=true`. The
+variable wins over what the console saved, so the web vault stays on for as long as it is set.
 
 ### Verifying the email of a new account (`KEMLOCK_SIGNUPS_VERIFY`)
 

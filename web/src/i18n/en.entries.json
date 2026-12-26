@@ -119,7 +119,7 @@
   "ph.ageRecipient": "age1…",
   "ph.clientSecret": "The secret your provider gave you",
   "ph.mailPassword": "The password of that mail account",
-  "ph.hibpKey": "The key from your Have I Been Pwned account",
+  "ph.hibpKey": "Paste your API key",
   "ph.secret": "Paste it here",
   "send.copyMade": "Copy your link"
 }
