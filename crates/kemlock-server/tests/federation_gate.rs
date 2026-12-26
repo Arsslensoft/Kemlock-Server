@@ -3320,3 +3320,68 @@ async fn an_account_record_from_the_server_a_kept_account_came_from_signs_device
     b.visit(&a).await;
     assert_eq!(at_b().await, sorted(vec![phone.id, laptop.id]));
 }
+
+/// Given back, an account takes what its server said while it was kept, without that server
+/// changing anything again.
+#[tokio::test]
+async fn a_given_back_account_takes_what_its_server_said_while_it_was_kept() {
+    let fabric = Arc::new(Fabric::default());
+    let a = Node::new("back-a", &fabric).await;
+    let b = Node::new("back-b", &fabric).await;
+    pair(&a, &b).await;
+    let owner = new_user("owner@example.org");
+    let mut member = new_user("kim@example.org");
+    for user in [&owner, &member] {
+        UserRepo::insert(a.store(), user).await.expect("an account");
+    }
+    let phone_key = Arc::new(DpopSigner::es256());
+    let phone = keyed_device(member.id, &phone_key);
+    DeviceRepo::upsert(a.store(), &phone)
+        .await
+        .expect("a device");
+    let (space, _) = make_space(&a, &[&owner, &member], false).await;
+    keep_at_the_replica(&a, &b, space, member.id).await;
+
+    let tablet_key = Arc::new(DpopSigner::es256());
+    let tablet = keyed_device(member.id, &tablet_key);
+    DeviceRepo::upsert(a.store(), &tablet)
+        .await
+        .expect("a device");
+    member.name = Some("Said by A".to_owned());
+    member.updated_at = OffsetDateTime::now_utc();
+    UserRepo::update(a.store(), &member).await.expect("renamed");
+    a.visit(&b).await;
+    b.visit(&a).await;
+    // An admin of B signs the account out, which marks it changed after what A said.
+    let later = OffsetDateTime::now_utc() + time::Duration::hours(1);
+    UserRepo::set_security_stamp(b.store(), member.id, Uuid::new_v4(), later)
+        .await
+        .expect("signed out");
+
+    assert_eq!(
+        AdminUserRepo::give_back_kept(b.store(), member.id).await,
+        Ok(true)
+    );
+    b.visit(&a).await;
+
+    let held = UserRepo::by_id(b.store(), member.id)
+        .await
+        .expect("a read")
+        .expect("the account");
+    assert_eq!(held.name, member.name);
+    assert!(
+        DeviceRepo::get(b.store(), tablet.id)
+            .await
+            .expect("a read")
+            .is_some()
+    );
+    let in_space = SpaceRepo::load(b.store(), space)
+        .await
+        .expect("a read")
+        .expect("the space")
+        .members
+        .iter()
+        .any(|m| m.user == member.id);
+    assert!(in_space, "back in the space");
+    Phone::new(&b, &tablet_key).sign_in(tablet.id).await;
+}

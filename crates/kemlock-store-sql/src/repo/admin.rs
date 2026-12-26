@@ -11,7 +11,7 @@ use crate::convert::utc;
 use crate::error::{StoreResult, map_db};
 use crate::store::SqlStore;
 use crate::tables::admin::{event_rows, invites, requests, user_state};
-use crate::tables::federation::{item_siblings, peers};
+use crate::tables::federation::{home_records, item_siblings, peers, vault_federation};
 use crate::tables::federation_wiring::{replicated_accounts, signed_out_devices};
 use crate::tables::space_recovery;
 use crate::tables::space_tables::collection_grants::GRANTEE_MEMBER;
@@ -230,6 +230,41 @@ impl SqlStore {
     }
 }
 
+/// Has what `origin` says of the account `user`, which is its copy again, apply without waiting
+/// for a change there. What it said while the account was kept was refused, and it never sends an
+/// unchanged record twice: with the records held of the vaults it homes gone, the next pull reads
+/// and applies all of them again.
+async fn read_again(txn: &DatabaseTransaction, user: Uuid, origin: Uuid) -> Result<(), StoreError> {
+    let homed = vault_federation::Entity::find()
+        .filter(vault_federation::Column::Home.eq(origin))
+        .all(txn)
+        .await
+        .store()?;
+    for vault in homed {
+        home_records::Entity::delete_many()
+            .filter(home_records::Column::OwnerType.eq(vault.owner_type))
+            .filter(home_records::Column::OwnerId.eq(vault.owner_id))
+            .filter(home_records::Column::Signer.eq(origin))
+            // The ones held for the vault's admins stay theirs.
+            .filter(home_records::Column::Status.ne("quarantined"))
+            .exec(txn)
+            .await
+            .store()?;
+    }
+    // A change made here while it was kept (a sign-out by an admin) must not pass for one newer
+    // than what `origin` says.
+    users::Entity::update_many()
+        .col_expr(
+            users::Column::UpdatedAt,
+            Expr::col(users::Column::CreatedAt),
+        )
+        .filter(users::Column::Id.eq(user))
+        .exec(txn)
+        .await
+        .store()?;
+    Ok(())
+}
+
 impl AdminUserRepo for SqlStore {
     async fn allow_kept(&self, user: UserId) -> Result<bool, StoreError> {
         let txn = self.writer().begin().await.store()?;
@@ -312,6 +347,7 @@ impl AdminUserRepo for SqlStore {
             .exec(&txn)
             .await
             .store()?;
+        read_again(&txn, user.0, origin).await?;
         txn.commit().await.store()?;
         Ok(true)
     }

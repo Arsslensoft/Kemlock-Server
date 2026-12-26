@@ -1260,7 +1260,9 @@ Records of two spaces have no order between them, so a device that the newest re
 spaces still lists stays. Nothing else the server says is taken: no new device, key, password or
 role. Where that server is paired again and the account has no password here, an admin may instead
 let it look after the account again (Users, "Let <host> look after it again", step-up and audit,
-`POST /admin/v1/users/{id}/give-back`): the account is a copy of that server once more.
+`POST /admin/v1/users/{id}/give-back`): the account is a copy of that server once more. What that
+server said in the meantime applies from the next visit, without a change there: this server drops
+the records it holds of the vaults that server homes, and reads and applies them again.
 
 It stays kept. If the server it came from shares a space with that person again, the space treats
 them as any account that lives here and was not in it: they are left out (the log says so). An offer
