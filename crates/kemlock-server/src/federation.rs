@@ -56,7 +56,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 /// product's old name: the name is signed in the descriptor and two servers compare it to tell
 /// whether they have the same operator, so a new value would split a pairing with a server that has
 /// the old one. The console reads it as "not named".
-pub const DEFAULT_OPERATOR: &str = "Kemlock Server";
+pub const DEFAULT_OPERATOR: &str = kemlock_federation::descriptor::UNNAMED_OPERATOR;
 /// The most bytes of an operator name a descriptor carries (docs/federation.md).
 const MAX_OPERATOR_BYTES: usize = 128;
 

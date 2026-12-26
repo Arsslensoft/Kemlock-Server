@@ -620,6 +620,8 @@
   "admin.pair.match": "The six words match what the {peer} console shows",
   "admin.pair.matchHint": "If they don't, cancel: someone may be between the two servers.",
   "admin.pair.otherOrg": "{name} is run by another organization",
+  "admin.pair.unknownOrg": "{name} may be run by someone else",
+  "admin.pair.confirmUnknown": "Neither server names who runs it, so this one can't tell whether {name} is yours. Confirm each of these before you pair.",
   "admin.pair.confirmEach": "{operator} runs {name}, not you. Confirm each of these before you pair.",
   "admin.pair.confirmEachUnnamed": "{name} doesn't name its operator, and it isn't your organization. Confirm each of these before you pair.",
   "admin.pair.ack.metadata": "{name} sees the metadata of the vaults it holds",

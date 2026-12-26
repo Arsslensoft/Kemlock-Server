@@ -69,7 +69,12 @@ export const ALL_ACKS: PairingAck[] = ALL_ACKNOWLEDGEMENTS;
 /** Whether the confirm button may be pressed: words matched, and every acknowledgement given. */
 export function canConfirm(session: PairingSession, wordsMatch: boolean, acks: PairingAck[]): boolean {
   if (!wordsMatch) return false;
-  return session.peer.operator === 'own' || ALL_ACKS.every((ack) => acks.includes(ack));
+  return !needsAcks(session) || ALL_ACKS.every((ack) => acks.includes(ack));
+}
+
+/** Two servers nobody named sign the same operator, which doesn't make them one organization's. */
+function needsAcks(session: PairingSession): boolean {
+  return session.peer.operator === 'other' || Boolean(session.peer.unnamed);
 }
 
 const ACK_TEXT: Record<PairingAck, [MessageId, MessageId]> = {
@@ -338,16 +343,16 @@ export function PairView({
             </div>
           </section>
 
-          {session.peer.operator === 'other' ? (
+          {needsAcks(session) ? (
             <section className="card" aria-labelledby="h-s3">
               <div className="adm-head">
-                <h2 id="h-s3">{t('admin.pair.otherOrg', { name: session.peer.name })}</h2>
+                <h2 id="h-s3">{t(session.peer.operator === 'own' ? 'admin.pair.unknownOrg' : 'admin.pair.otherOrg', { name: session.peer.name })}</h2>
               </div>
               <div className="adm-pad">
                 <p>
                   {/* A server with no operator name signs the product's, which is nobody's name. */}
                   {session.peer.unnamed
-                    ? t('admin.pair.confirmEachUnnamed', { name: session.peer.name })
+                    ? t(session.peer.operator === 'own' ? 'admin.pair.confirmUnknown' : 'admin.pair.confirmEachUnnamed', { name: session.peer.name })
                     : t('admin.pair.confirmEach', { operator: session.peer.operatorName ?? '', name: session.peer.name })}
                 </p>
                 {ALL_ACKS.map((ack) => (

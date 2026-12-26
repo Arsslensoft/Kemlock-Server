@@ -39,6 +39,12 @@ describe('canConfirm', () => {
     expect(canConfirm(own, true, [])).toBe(true);
     expect(canConfirm(own, false, [])).toBe(false);
   });
+
+  it('takes two servers nobody named for two organisations', () => {
+    const unnamed = { ...SESSION, peer: { ...SESSION.peer, operator: 'own' as const, operatorName: null, unnamed: true } };
+    expect(canConfirm(unnamed, true, [])).toBe(false);
+    expect(canConfirm(unnamed, true, ALL_ACKS)).toBe(true);
+  });
 });
 
 describe('PairView, step 1', () => {
@@ -178,6 +184,13 @@ describe('PairView, with a connected server', () => {
     expect(screen.queryByRole('checkbox', { name: /sees the metadata/ })).not.toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('checkbox', { name: /six words match/ }));
     expect(screen.getByRole('button', { name: 'Pair with Office server' })).toBeEnabled();
+  });
+
+  it('asks for them when neither server names who runs it', async () => {
+    const unnamed = { ...SESSION, peer: { ...SESSION.peer, operator: 'own' as const, operatorName: null, unnamed: true } };
+    view({ code: null, session: unnamed });
+    expect(await screen.findByRole('heading', { name: 'Office server may be run by someone else' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /sees the metadata/ })).toBeInTheDocument();
   });
 
   it("shows the server's own words when the other server's key is not known here", async () => {

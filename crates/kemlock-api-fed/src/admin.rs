@@ -24,6 +24,7 @@ use kemlock_app::federation_view::BoxFut;
 use kemlock_app::placement::host_of;
 use kemlock_domain::{Owner, ServerId, UserId};
 use kemlock_federation::consent::OfferTerms;
+use kemlock_federation::descriptor::other_organisation;
 use kemlock_federation::extra::{Acknowledgement, StoredOffer};
 use kemlock_federation::home::{Policy, VaultFederation};
 use kemlock_federation::hub::{AwaitingPeer, Confirmation, Side};
@@ -420,7 +421,7 @@ struct AwaitingDto {
     addresses: Vec<String>,
     /// The six words both admins compare.
     fingerprint: Vec<String>,
-    /// The peer's operator isn't this server's: the three acknowledgements are needed.
+    /// The peer isn't known to be this operator's: the three acknowledgements are needed.
     other_organisation: bool,
     /// The peer's `sig1` identity key from its descriptor, hex: what this pairing would pin.
     identity_key: String,
@@ -964,7 +965,7 @@ fn awaiting_dto(awaiting: &AwaitingPeer, our_operator: &str) -> AwaitingDto {
         operator: d.operator.clone(),
         addresses: d.addresses.clone(),
         fingerprint: awaiting.words(),
-        other_organisation: d.operator != our_operator,
+        other_organisation: other_organisation(our_operator, &d.operator),
         identity_key: hex::encode(d.identity_key.as_bytes()),
         side: match awaiting.side {
             Side::Typed => "typed",

@@ -14,7 +14,7 @@
 //! start again, which costs a minute and can't leave a half-paired peer.
 
 use crate::addr::Trust;
-use crate::descriptor::SignedDescriptor;
+use crate::descriptor::{SignedDescriptor, other_organisation};
 use crate::error::{FedError, Result};
 use crate::extra::Acknowledgement;
 use crate::net::Http;
@@ -123,7 +123,7 @@ impl AwaitingPeer {
 pub struct Confirmation {
     /// The admin compared the six words with the other admin's and they match.
     pub fingerprint_matches: bool,
-    /// Needed when the peer's operator isn't this server's: the three acknowledgements.
+    /// Needed when the peer isn't known to be this operator's: the three acknowledgements.
     pub acknowledgement: Option<Acknowledgement>,
 }
 
@@ -317,7 +317,7 @@ impl<S: FedStore> Pairings<S> {
             .descriptor
             .operator
             .clone();
-        let foreign = awaiting.descriptor.descriptor.operator != ours;
+        let foreign = other_organisation(&ours, &awaiting.descriptor.descriptor.operator);
         if foreign
             && !confirmation
                 .acknowledgement
@@ -325,7 +325,7 @@ impl<S: FedStore> Pairings<S> {
                 .is_some_and(Acknowledgement::complete)
         {
             return Err(FedError::Refused(
-                "a server run by another operator needs the three acknowledgements",
+                "a server that isn't known to be yours needs the three acknowledgements",
             ));
         }
         let mut pinned = self.replica.peer_of(&awaiting.descriptor, now)?;
