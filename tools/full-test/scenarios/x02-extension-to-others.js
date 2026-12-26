@@ -1,6 +1,6 @@
 // X-02 (extension): every kind the extension makes, timed until the web vault's list shows it.
 // The name and the code's secret are new on each run, so that nothing of an earlier run is taken for a pass.
-const k = await ensure('kai', '/vault'), N = 'Zext' + Date.now().toString(36).slice(-5), secret = Array.from({ length: 16 }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[Math.floor(Math.random() * 32)]).join('');
+const k = await ensure('kai', '/vault'), N = 'Zext' + Date.now().toString(36).slice(-5), secret = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[x % 32]).join('');
 await go(k, '/vault', 600); await k.getByPlaceholder(/Search the vault/).or(k.getByLabel(/Search the vault/)).first().fill(N);
 const only = globalThis.only ?? /./;
 const make = (name, f) => only.test(name) && step('X-02 extension ' + name, async () => {

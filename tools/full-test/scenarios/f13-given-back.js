@@ -2,7 +2,7 @@
 const { execFileSync } = await import('node:child_process'); const letter = (base) => String.fromCharCode(97 + Number(new URL(base).port) - 9443);
 const db = (base, q) => execFileSync('sqlite3', ['-readonly', `${W}/srv/data-${letter(base)}/db.sqlite3`, q], { encoding: 'utf8' }).trim();
 const f = await ensure('fred', '/admin/users'), fm = f.locator('main'), email = st.people.member.email, host = new URL(A).host;
-const ask = () => f.getByRole('alertdialog').or(f.getByRole('dialog')).last(), row = () => fm.getByRole('row', { name: new RegExp(email.replace(/\./g, '\\.')) }).first(), said = async (l) => (await l.innerText()).replace(/\s*\n+\s*/g, ' | ');
+const ask = () => f.getByRole('alertdialog').or(f.getByRole('dialog')).last(), row = () => fm.getByRole('row').filter({ hasText: email }).first(), said = async (l) => (await l.innerText()).replace(/\s*\n+\s*/g, ' | ');
 const find = async () => { await go(f, '/admin', 300); await go(f, '/admin/users', 1200); await fill(f, 'Search users', email); await sleep(1200); };
 await step('F-12 Fred lets A look after it again', async () => {
   await find(); const before = await said(row()); if (!before.includes('Kept from ' + host)) throw new Error(before); await row().getByRole('button').last().click(); await f.getByRole('menuitem', { name: `Let ${host} look after it again` }).click(); const t = await said(ask()); await shot(f, 'f12-back', false);
