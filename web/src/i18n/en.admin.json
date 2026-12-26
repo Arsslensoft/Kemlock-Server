@@ -350,7 +350,7 @@
   "admin.users.allow.nobody": "Nobody could sign in to this account, because it has no device that can still sign in. Give it back to the other server once that server is paired again, or delete the account.",
   "admin.users.giveBack": "Let {host} look after it again",
   "admin.users.giveBack.title": "Let {host} look after {who} again?",
-  "admin.users.giveBack.body": "{host} decides the keys and devices of this account again, as before it was kept. Only do this if you trust that server with it.",
+  "admin.users.giveBack.body": "{host} again decides which devices can sign in to this account, including to what was saved here, and decides its keys, as before it was kept. Only do this if you trust that server with it.",
   "admin.users.erase": "Erase",
   "admin.users.resend": "Resend",
   "admin.users.revoke": "Revoke",

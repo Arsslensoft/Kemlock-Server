@@ -126,6 +126,7 @@ describe('UsersView', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Let vault.example.org:8443 look after it again' }));
     expect(onAction).not.toHaveBeenCalled();
     const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/again decides which devices can sign in.*including to what was saved here/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Let vault.example.org:8443 look after it again' }));
     expect(onAction).toHaveBeenCalledWith('give-back', back);
   });
