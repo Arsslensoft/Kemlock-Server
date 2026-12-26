@@ -33,6 +33,7 @@ or delete a copy. The server updates its database by itself as it starts.
   /vault that is no item opens the list.
 - Trash, tooltips, select boxes and the Federation tables fit a phone and a 1280 pixel wide screen.
 - "Where your vault is stored" asks the server each time it opens.
+- The sidebar gives no counts while the vault opens. It said 0 of everything until then.
 - "Allow the web vault" says that turning it off shuts admins out as well, and how to open it again.
 
 ### Fixed

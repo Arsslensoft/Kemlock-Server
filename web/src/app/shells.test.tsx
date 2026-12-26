@@ -82,7 +82,7 @@ const NEW_TYPES = [
   ['PGP key', 'pgp-key'],
 ] as const;
 
-function open(path: string, who: { admin?: boolean; name?: string | null } = {}) {
+function open(path: string, who: { admin?: boolean; name?: string | null; read?: boolean } = {}) {
   session.signedIn({
     email: 'sam@example.org',
     name: who.name === undefined ? 'Sam Rivera' : who.name,
@@ -93,7 +93,7 @@ function open(path: string, who: { admin?: boolean; name?: string | null } = {})
   session.unlocked();
   queryClient.setQueryData(['config'], { setup: 'complete' });
   queryClient.setQueryData(['placement'], null);
-  queryClient.setQueryData(vaultKey, ITEMS);
+  if (who.read !== false) queryClient.setQueryData(vaultKey, ITEMS);
   const router = createAppRouter({ queryClient, session }, createMemoryHistory({ initialEntries: [path] }));
   render(
     <I18nProvider>
@@ -159,6 +159,16 @@ describe('the sidebar', () => {
     const links = within(nav).getAllByRole('link').slice(0, TYPE_LINKS.length);
     expect(links.map((link) => link.textContent)).toEqual(TYPE_LINKS.map(([label, count]) => `${label}${count}`));
     expect(links.map((link) => link.getAttribute('href'))).toEqual(TYPE_LINKS.map(([, , href]) => href));
+  });
+
+  it('gives no number until the vault was read, or a slow start would look like an empty vault', async () => {
+    open('/vault', { read: false });
+    const nav = await screen.findByRole('navigation', { name: 'Vault' });
+    const links = within(nav).getAllByRole('link').slice(0, TYPE_LINKS.length);
+    expect(links.map((link) => link.textContent)).toEqual(TYPE_LINKS.map(([label]) => label));
+    expect(within(nav).getByRole('link', { name: 'Trash' })).toBeInTheDocument();
+    act(() => void queryClient.setQueryData(vaultKey, ITEMS));
+    expect(await within(nav).findByRole('link', { name: 'All items7' })).toBeInTheDocument();
   });
 
   it('counts the Trash on its own and leaves what it holds out of every other count', async () => {

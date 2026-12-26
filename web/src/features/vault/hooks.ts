@@ -466,6 +466,8 @@ export function useVault() {
       active: items.filter((item) => !isTrashed(item)),
       trashed: items.filter(isTrashed),
       isLoading: query.isPending,
+      /** Whether the vault was read once, so that nothing in it means it is empty. */
+      isKnown: all !== undefined,
       error: query.error,
       refetch: query.refetch,
     };
@@ -475,7 +477,8 @@ export function useVault() {
 export interface SidebarCounts extends KindCounts {
   /** Items in the Trash. */
   trashed: number;
-  isLoading: boolean;
+  /** False until the vault was read once: the numbers are not known, not nought. */
+  isKnown: boolean;
 }
 
 /**
@@ -484,10 +487,10 @@ export interface SidebarCounts extends KindCounts {
  * are in the Trash. Items in the Trash count in neither the total nor a kind.
  */
 export function useKindCounts(): SidebarCounts {
-  const { active, trashed, isLoading } = useListedVault();
+  const { active, trashed, isKnown } = useListedVault();
   return useMemo(
-    () => ({ ...countByKind(active), trashed: trashed.length, isLoading }),
-    [active, trashed, isLoading],
+    () => ({ ...countByKind(active), trashed: trashed.length, isKnown }),
+    [active, trashed, isKnown],
   );
 }
 
