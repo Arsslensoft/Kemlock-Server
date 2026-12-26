@@ -338,6 +338,7 @@
   "admin.users.signOut": "Sign out everywhere",
   "admin.users.signOut.title": "Sign {who} out everywhere?",
   "admin.users.signOut.body": "Every browser, app and extension using this account is signed out at once. They can sign in again.",
+  "admin.users.signOut.kept": "This account was kept from another server. If it has no password here yet, nobody can sign in to it afterwards, and it can't be allowed any more.",
   "admin.users.disable": "Disable",
   "admin.users.disable.title": "Disable {who}?",
   "admin.users.disable.body": "They are signed out everywhere and can't sign in until you enable the account again. Nothing of theirs is deleted.",

@@ -43,6 +43,14 @@ function nobodyCouldSignIn({ action, user }: Asked): boolean {
   return action === 'allow' && user.canAllow === false;
 }
 
+/** What to read before an action. Both end every session, which can shut a kept account for good. */
+function bodyOf(asked: Asked): MessageId[] {
+  if (nobodyCouldSignIn(asked)) return ['admin.users.allow.nobody'];
+  const body: MessageId[] = ASKS[asked.action].body;
+  const endsSessions = asked.action === 'sign-out' || asked.action === 'disable';
+  return endsSessions && typeof asked.user.keptFrom === 'string' ? [...body, 'admin.users.signOut.kept'] : body;
+}
+
 /** What the words about an account are filled in with. */
 function valuesFor(user: AdminUser) {
   return { who: user.name ?? user.email, host: hostOf(user.keptFrom ?? ''), n: user.devices };
@@ -486,9 +494,7 @@ export function UsersView(props: UsersViewProps) {
         }}
       >
         {asked
-          ? (nobodyCouldSignIn(asked) ? (['admin.users.allow.nobody'] as const) : ASKS[asked.action].body).map((id) => (
-              <p key={id}>{t(id, valuesFor(asked.user))}</p>
-            ))
+          ? bodyOf(asked).map((id) => <p key={id}>{t(id, valuesFor(asked.user))}</p>)
           : null}
         {props.error ? <ErrorNotice error={props.error} /> : null}
       </ConfirmDialog>

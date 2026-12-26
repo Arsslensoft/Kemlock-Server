@@ -100,6 +100,19 @@ describe('UsersView', () => {
     expect(onAction).toHaveBeenCalledWith('allow', kept);
   });
 
+  it.each([
+    ['Sign out everywhere'],
+    ['Disable'],
+  ])('warns that %s can shut a kept account for good', async (entry) => {
+    const kept = { ...(USERS[1] as (typeof USERS)[number]), keptFrom: '', canAllow: true };
+    view({ users: [kept] });
+    const user = userEvent.setup();
+    await openMenu('Jordan Lee');
+    await user.click(screen.getByRole('menuitem', { name: entry }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/kept from another server.*nobody can sign in to it afterwards/)).toBeInTheDocument();
+  });
+
   it('says why a kept account nobody could sign in to is not allowed', async () => {
     const kept = { ...(USERS[1] as (typeof USERS)[number]), keptFrom: 'https://vault.example.org:8443', canAllow: false };
     const { onAction } = view({ users: [kept] });
