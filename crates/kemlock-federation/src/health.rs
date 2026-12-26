@@ -209,14 +209,16 @@ impl PeerHealth {
     }
 }
 
-/// Seconds until the next probe of a peer that has failed `failures` times in a row: the interval,
-/// doubled for each failure after the first up to the ceiling, then spread by the jitter. Never
-/// less than a second.
+/// Seconds until the next probe of a peer that has failed `failures` times in a row: the interval
+/// until enough failed for the peer to be `offline`, so an outage is said without delay, then
+/// doubled for each failure up to the ceiling, and spread by the jitter. Never less than a second.
 pub fn next_delay(config: &HealthConfig, failures: u32, random: u64) -> u64 {
-    let base = if failures == 0 {
+    let base = if failures < config.offline_after {
         config.interval_secs
     } else {
-        let shift = failures.saturating_sub(1).min(16);
+        let shift = failures
+            .saturating_sub(config.offline_after.saturating_sub(1))
+            .min(16);
         config
             .interval_secs
             .saturating_mul(1u64 << shift)
@@ -314,9 +316,10 @@ mod tests {
         cfg.jitter_percent = 0;
         assert_eq!(next_delay(&cfg, 0, 7), 60);
         assert_eq!(next_delay(&cfg, 1, 7), 60);
-        assert_eq!(next_delay(&cfg, 2, 7), 120);
-        assert_eq!(next_delay(&cfg, 3, 7), 240);
-        assert_eq!(next_delay(&cfg, 5, 7), 600, "the ceiling");
+        assert_eq!(next_delay(&cfg, 2, 7), 60, "not offline yet");
+        assert_eq!(next_delay(&cfg, 3, 7), 120);
+        assert_eq!(next_delay(&cfg, 4, 7), 240);
+        assert_eq!(next_delay(&cfg, 6, 7), 600, "the ceiling");
         assert_eq!(next_delay(&cfg, 500, 7), 600);
 
         cfg.jitter_percent = 20;
@@ -342,7 +345,10 @@ mod tests {
         assert!(!health.due(NOW + 59) && health.due(NOW + 60));
         health.record_failure(NOW + 60, "x".to_owned());
         health.schedule(NOW + 60, &cfg, 0);
-        assert_eq!(health.next_probe_at, NOW + 60 + 120);
+        assert_eq!(health.next_probe_at, NOW + 60 + 60);
+        health.record_failure(NOW + 120, "x".to_owned());
+        health.schedule(NOW + 120, &cfg, 0);
+        assert_eq!(health.next_probe_at, NOW + 120 + 120);
     }
 
     #[test]

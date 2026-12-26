@@ -1377,9 +1377,9 @@ the wire format: nothing is sent to the peer for it beyond an ordinary request.
   peer, the server fetches the peer's signed descriptor (`GET /fed/v1/descriptor`, the public route)
   from the peer's addresses in order and checks it against the key pinned at pairing. An answer
   from another server, an expired descriptor or no answer is a failed probe. A probe has a timeout of
-  10 seconds. After a failed probe the delay doubles for each further failure, to a ceiling of ten
-  minutes, and every delay is spread by up to 20 percent either way, so servers that started
-  together don't probe in step. A session that opens during a visit counts as an answer, and one that
+  10 seconds. The delay stays the same until the peer is `offline`, about three minutes after it
+  went, then doubles for each further failure, to a ceiling of ten minutes. Every delay is spread by
+  up to 20 percent either way, so servers that started together don't probe in step. A session that opens during a visit counts as an answer, and one that
   can't open as a failed probe, so the status stays right where the probes are off.
 - **Status.** `unknown` until the first probe or visit; then `online` (the last probe answered in
   under 3 seconds), `degraded` (it answered slower, or fewer than three probes in a row failed) or
