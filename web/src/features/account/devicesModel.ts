@@ -6,6 +6,7 @@ import type { DeviceKind } from '@/api/types';
 import type { MessageId } from '@/i18n';
 import { approvalPhrase } from '@/lib/approvalPhrase';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
+import { plainNetwork } from '@/lib/network';
 import { uuidBytes } from '@/sharing/bundle';
 import type { SharingCrypto } from '@/sharing/crypto';
 
@@ -55,7 +56,7 @@ export async function loadApprovals(
         id: approval.id,
         deviceName: approval.deviceName,
         deviceKind: approval.deviceKind,
-        ip: approval.ip,
+        ip: plainNetwork(approval.ip),
         ageSeconds: approval.ageSeconds,
         phrase: publicKey ? await phraseOf(publicKey) : null,
         publicKey,
