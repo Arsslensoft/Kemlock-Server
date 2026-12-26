@@ -57,7 +57,8 @@ test('the item page: menu, lock, server dialog, two-way links, copy and move', a
   await expect(tooltip).toBeHidden();
   await lock.hover();
   await expect(tooltip).toBeVisible();
-  await expect(tooltip).toContainText('Each item has its own AES-256-GCM key');
+  await expect(tooltip).toContainText('Encrypted on the device that saved it');
+  await expect(tooltip).not.toContainText('AES');
   await page.mouse.move(0, 0);
   await expect(tooltip).toBeHidden();
   await lock.focus();
@@ -96,8 +97,13 @@ test('the item page: menu, lock, server dialog, two-way links, copy and move', a
   await expect(dialog).toContainText('This is everything the server stores for Page Mail.');
   await expect(dialog).toContainText(/owner\s+user:[0-9a-f-]{36}/);
   await expect(dialog).toContainText(/revision 1 · key version \d+/);
-  await expect(dialog).toContainText(/key\s+\d+ B wrapped/);
-  await expect(dialog).toContainText(/body\s+AES-256-GCM, \d+ B/);
+  await expect(dialog).toContainText(/key\s+\d+ B, encrypted/);
+  await expect(dialog).toContainText(/body\s+\d+ B, encrypted/);
+  // How it is encrypted is there for whoever opens it.
+  const tech = dialog.getByText('The item is encrypted with AES-256-GCM', { exact: false });
+  await expect(tech).toBeHidden();
+  await dialog.getByText('Technical details', { exact: true }).click();
+  await expect(tech).toBeVisible();
   await expect(dialog).not.toContainText('Page Mail copy');
   await expectAccessible(page);
   // Focus stays inside while Tab goes round.
