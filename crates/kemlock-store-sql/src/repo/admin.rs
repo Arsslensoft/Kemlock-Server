@@ -4,13 +4,14 @@
 //! Lists the console shows are read as a few small columns and put together here, so a page of
 //! accounts never loads a sealed private key and the code is the same on every backend.
 
+use super::federation_forget::former_peer_key;
 use super::privacy::{let_copy_return, mark_account_erased};
 use crate::convert::utc;
 use crate::error::{StoreResult, map_db};
 use crate::store::SqlStore;
 use crate::tables::admin::{event_rows, invites, requests, user_state};
-use crate::tables::federation::item_siblings;
-use crate::tables::federation_wiring::signed_out_devices;
+use crate::tables::federation::{item_siblings, peers};
+use crate::tables::federation_wiring::{replicated_accounts, signed_out_devices};
 use crate::tables::space_recovery;
 use crate::tables::space_tables::collection_grants::GRANTEE_MEMBER;
 use crate::tables::space_tables::{
@@ -30,7 +31,7 @@ use kemlock_app::admin::{
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{DeviceId, Email, Owner, Role, SpaceId, UserId};
 use sea_orm::ActiveValue::{NotSet, Set};
-use sea_orm::sea_query::OnConflict;
+use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ColumnTrait, Condition, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, TransactionTrait,
@@ -134,6 +135,7 @@ impl SqlStore {
             .store()?
             .into_iter()
             .collect();
+        let kept = self.kept_from_names(&ids).await?;
         let disabled: HashMap<Uuid, OffsetDateTime> = user_state::Entity::find()
             .filter(user_state::Column::UserId.is_in(ids))
             .all(db)
@@ -163,13 +165,71 @@ impl SqlStore {
                     two_step: two_step.contains(&id),
                     last_seen_at: seen,
                     erasure_pending: erasing.contains(&id),
+                    kept_from: kept.get(&id).cloned(),
                 })
             })
             .collect()
     }
 }
 
+impl SqlStore {
+    /// Of `users`, the ones kept from another server that no admin has allowed yet, with that
+    /// server's address (empty where it is no longer known).
+    async fn kept_from_names(&self, users: &[Uuid]) -> Result<HashMap<Uuid, String>, StoreError> {
+        let me = self.origin();
+        let waiting: Vec<(Uuid, Uuid)> = replicated_accounts::Entity::find()
+            .filter(replicated_accounts::Column::UserId.is_in(users.to_vec()))
+            .filter(replicated_accounts::Column::Home.eq(me.0))
+            .all(self.reader())
+            .await
+            .store()?
+            .into_iter()
+            .filter_map(|copy| copy.origin.map(|origin| (copy.user_id, origin)))
+            .collect();
+        let mut names: HashMap<Uuid, String> = HashMap::new();
+        let mut kept = HashMap::new();
+        for (user, origin) in waiting {
+            let name = match names.get(&origin) {
+                Some(name) => name.clone(),
+                None => {
+                    let paired = peers::Entity::find_by_id(origin)
+                        .one(self.reader())
+                        .await
+                        .store()?
+                        .and_then(|peer| peer.addresses.lines().next().map(str::to_owned));
+                    let name = match paired {
+                        Some(address) => address,
+                        None => self
+                            .setting(&former_peer_key(origin))
+                            .await?
+                            .unwrap_or_default(),
+                    };
+                    names.insert(origin, name.clone());
+                    name
+                }
+            };
+            kept.insert(user, name);
+        }
+        Ok(kept)
+    }
+}
+
 impl AdminUserRepo for SqlStore {
+    async fn allow_kept(&self, user: UserId) -> Result<bool, StoreError> {
+        let allowed = replicated_accounts::Entity::update_many()
+            .col_expr(
+                replicated_accounts::Column::Origin,
+                Expr::value(Option::<Uuid>::None),
+            )
+            .filter(replicated_accounts::Column::UserId.eq(user.0))
+            .filter(replicated_accounts::Column::Home.eq(self.origin().0))
+            .filter(replicated_accounts::Column::Origin.is_not_null())
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(allowed.rows_affected > 0)
+    }
+
     async fn list_users(&self, query: &UserQuery) -> Result<UserPage, StoreError> {
         let mut rows = self.base_rows(None).await?;
         if let Some(search) = &query.search {

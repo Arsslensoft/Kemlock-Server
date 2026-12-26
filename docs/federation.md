@@ -1019,7 +1019,8 @@ for a personal vault the account copy, its items, devices and sessions), the acc
 came from the peer, the attachment files of those vaults, the offers the peer made and the event log
 entries it sent. A vault or an account that lives on the receiver is never touched, and neither is a
 copied account that holds anything in a personal vault no server copies here: the peer never had
-it, so that account stays and becomes the receiver's own (see "An account that is kept"). It answers
+it, so that account stays and becomes the receiver's own, as does one that a space of another
+server still has (see "An account that is kept"). It answers
 `Forgotten` with the counts. The unpairing server removes the peer from the replica order of its
 vaults (a vault left with no replica is Local again), forgets it, and the answer of the route says
 whether the peer was asked and what it said it deleted. **The peer can't be forced to:** a peer that
@@ -1035,13 +1036,17 @@ copied from the asker, so a Send listed that is not held here was made there and
 anything is left, a file does not come in time, or the peer can't be reached, the route answers 409
 `unpair-would-lose-changes` with `vaults` and `unreachable`, and nothing is unpaired. With
 `?anyway=true` nothing is taken back: the admin has accepted the loss, and the peer is given 10
-seconds to answer the notice, so one that is slow or hostile can't block the unpairing. A change
+seconds to answer the notice, so one that is slow or hostile can't block the unpairing. When the
+notice was sent and no answer came in time, the response says `noAnswer`: the peer may still be
+deleting. In a normal unpairing whose files were all taken back, the same is answered in place of
+409, since nothing here is at risk. A change
 saved on the peer between the take-back and the notice is not seen, and neither is one its admin has
 cancelled from "Waiting to be sent".
 
 The route has 5 minutes, not the 30 seconds of other requests, and the work goes on when the request
-is cut off. Only one unpairing of a peer runs at a time. The audit log says whether it was done or
-refused, and whether `anyway` was asked for.
+is cut off. Only one unpairing of a peer runs at a time, but `anyway` stops one that is not and
+takes its place. The audit log records that it was asked for before anything is sent, then whether
+it was done or refused, each time saying whether `anyway` was asked for.
 
 A revoked or contested peer is not asked, since its key can't be trusted. A paired one is, from the
 peers list as from its security page.
@@ -1229,17 +1234,34 @@ is final, and the entry is dropped. What the consoles say of kept copies is in m
 restart it is back after the next visit, within 5 minutes, and goes when the home copies the vault
 to the server again.
 
-**An account that is kept.** An account copy that stays when the server it came from stops sharing
-(a withdrawal or an unpairing) goes on following that server while that server still shares its
-personal vault or a space it is a member of. Else it follows the server that homes what it has
-left, and where there is none it becomes this server's own: its devices go on signing in by their
-keys, its person can set a first password and replace their keys, and nobody else speaks for it.
+**An account that is kept.** A copied account that stays when the server it came from stops sharing
+(a withdrawal or an unpairing, on either side) goes on following that server while that server still
+shares its personal vault or a space it is a member of. Else it follows the home of its own
+federated personal vault, which this server's admin accepted or made. Where there is none this
+server keeps it. A shared space never makes its home speak for an account: anyone who homes a space
+can list a person in it, with keys and devices of its own choosing. A server that unpairs applies
+the same rule to the accounts still marked as that server's, and a server that takes over a space
+applies it to members marked as copies of a server it is no longer paired with.
 
-If the server it came from shares a space with that person again, the account follows that server
-as before, as long as nothing was made of it here: no password was set, it is no admin, and its keys
-were not replaced here. Otherwise the account stays this server's own and the space shared again
-leaves that person out (the log says so). That server offering the personal vault of a kept account
-is refused with the reason.
+A kept account belongs to this server: nobody else speaks for it, and its devices go on signing in
+by their keys. The admin agreed to a copy, not to an account, so it gets no password, passkey or
+single sign-on until an admin of this server allows it (Users, "Allow an account here", which asks
+for a fresh sign-in and is audited). Until then its profile says `awaitsAdmin` and those calls answer
+403 `account-not-allowed`.
+
+It stays kept. If the server it came from shares a space with that person again, the space treats
+them as any account that lives here and was not in it: they are left out (the log says so). That
+server offering the personal vault of an account still waiting to be allowed is refused with the
+reason. To have it back as a copy, delete the account here (after saving what it holds) and accept
+that person's own vault from their server again.
+
+**A home that no longer shares without saying so.** A pairing that was ended and made again leaves
+the other server with copies the home does not share with it any more, and was never asked to
+delete. When a vault's home answers in a session that it does not share the vault with the server
+holding it (`unknown vault`, or that the server is not in the vault's set), that server says
+so on that vault (`homeStoppedSharing`), counts no lag or waiting changes for it, and deletes and
+changes nothing: that answer is not a withdrawal. It goes when the home shares the vault again. It
+is kept in memory, so after a restart it is back after the next visit.
 
 An entry waits for a vault that still exists. When the vault leaves this server without having been
 deleted here (its home took the copy back, or the pairing with its home ended), the entries go with

@@ -317,6 +317,34 @@ doc!(
 );
 
 doc!(
+    doc_user_allow,
+    post,
+    path = "/admin/v1/users/{id}/allow",
+    tag = "users",
+    security(("dpop" = [])),
+    params(
+        ("id" = String, Path, description = "The account's UUID"),
+        (
+            "Step-Up-Token" = String,
+            Header,
+            description = "A fresh step-up token"
+        ),
+    ),
+    responses(
+        (
+            status = 204,
+            description = "The kept account may now set a password, a passkey or single sign-on"
+        ),
+        (
+            status = 409,
+            description = "The account is not waiting to be allowed",
+            body = ProblemDoc,
+            content_type = "application/problem+json"
+        ),
+    )
+);
+
+doc!(
     doc_user_cancel_erasure,
     post,
     path = "/admin/v1/users/{id}/cancel-erasure",
@@ -974,6 +1002,7 @@ doc!(
         doc_openapi, doc_me, doc_step_up_password_start, doc_step_up_password_finish,
         doc_step_up_totp, doc_step_up_passkey_options, doc_step_up_passkey_finish, doc_overview,
         doc_users_list, doc_user_delete, doc_user_sign_out, doc_user_disable, doc_user_enable,
+        doc_user_allow,
         doc_user_cancel_erasure, doc_user_reset_two_step, doc_invites_list,
         doc_invite_create, doc_invite_resend, doc_invite_revoke, doc_spaces_list, doc_space_get,
         doc_space_change_owner, doc_custom_fields_list, doc_custom_field_create,

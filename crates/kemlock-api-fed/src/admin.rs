@@ -578,6 +578,9 @@ struct VaultDto {
     withdrawing: Vec<WithdrawingDto>,
     /// The servers that stopped copying the vault to this one, which kept it, and why.
     stopped_by: Vec<WithdrawingDto>,
+    /// The home answered that it doesn't share the vault with this server, which keeps what it
+    /// holds. Nothing waits to be sent.
+    home_stopped_sharing: bool,
 }
 
 /// A server a vault is no longer copied to, or from, while the copy is still held.
@@ -723,6 +726,8 @@ fn key_change_dto(change: KeyChange) -> KeyChangeDto {
 struct UnpairDto {
     /// The peer was asked to delete what it holds, and answered.
     asked: bool,
+    /// The peer was sent the notice and has not answered: it may still be deleting.
+    no_answer: bool,
     /// What the peer says it deleted. Its word: nothing here can force it.
     peer_deleted: Option<PeerDeletedDto>,
     /// Why the peer couldn't be asked, if it couldn't.
@@ -741,6 +746,7 @@ struct PeerDeletedDto {
 fn unpair_dto(report: UnpairReport) -> UnpairDto {
     UnpairDto {
         asked: report.asked,
+        no_answer: report.no_answer,
         peer_deleted: report.peer_report.map(|p| PeerDeletedDto {
             vaults: p.vaults,
             items: p.items,
@@ -895,6 +901,7 @@ fn settings_dto(settings: &VaultFederation, is_home: bool) -> VaultDto {
         no_way_in: false,
         withdrawing: Vec::new(),
         stopped_by: Vec::new(),
+        home_stopped_sharing: false,
     }
 }
 
@@ -916,6 +923,7 @@ fn vault_dto(view: &VaultView) -> VaultDto {
             kept: kept.map(Kept::as_str),
         })
         .collect();
+    dto.home_stopped_sharing = view.home_stopped_sharing;
     dto.stopped_by = view
         .stopped_by
         .iter()
@@ -1315,6 +1323,13 @@ where
     let peer = parse_server(&id)?;
     // In a task of its own: a request that is cut off must not leave the pairing half ended.
     let unpairing = tokio::spawn(async move {
+        // Recorded before anything is sent, so a restart midway leaves a trace.
+        let action = if asked.anyway {
+            "federation.admin.peer_unpair_anyway_asked"
+        } else {
+            "federation.admin.peer_unpair_asked"
+        };
+        state.gate.audit(&actor, action, peer_target(&id)).await;
         let done = state.federation.unpair(peer, asked.anyway).await;
         let action = match (&done, asked.anyway) {
             (Ok(_), false) => "federation.admin.peer_unpair",

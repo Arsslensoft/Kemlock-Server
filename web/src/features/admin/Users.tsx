@@ -15,11 +15,12 @@ import { relative } from './format';
 import { useReauth } from './reauth';
 import { ErrorNotice, LoadFailed, Loading, PageHead, SelectBox, TextBox } from './ui';
 
-export type UserAction = 'sign-out' | 'disable' | 'enable' | 'reset-two-step' | 'erase' | 'cancel-erasure';
+export type UserAction = 'allow' | 'sign-out' | 'disable' | 'enable' | 'reset-two-step' | 'erase' | 'cancel-erasure';
 export type InviteAction = 'resend' | 'revoke';
 
 /** What is asked about first: it cuts someone off, or can't be undone. */
 const ASKS = {
+  allow: { title: 'admin.users.allow.title', body: ['admin.users.allow.body'], confirm: 'admin.users.allow' },
   'sign-out': { title: 'admin.users.signOut.title', body: ['admin.users.signOut.body'], confirm: 'admin.users.signOut' },
   disable: { title: 'admin.users.disable.title', body: ['admin.users.disable.body'], confirm: 'admin.users.disable' },
   'reset-two-step': {
@@ -31,6 +32,15 @@ const ASKS = {
 } satisfies Partial<Record<UserAction, { title: MessageId; body: MessageId[]; confirm: MessageId }>>;
 
 type Asked = { action: keyof typeof ASKS; user: AdminUser };
+
+/** The host of a server's address, or the address itself where it isn't a URL. */
+function hostOf(address: string): string {
+  try {
+    return new URL(address).host || address;
+  } catch {
+    return address;
+  }
+}
 
 function UserRow({
   user,
@@ -55,9 +65,11 @@ function UserRow({
     ...(danger ? { danger } : {}),
     onAction: () => onAction(action, user),
   });
+  const kept = typeof user.keptFrom === 'string';
   const items = self
     ? [item('sign-out', 'admin.users.signOut')]
     : [
+        ...(kept ? [item('allow', 'admin.users.allow')] : []),
         ...(user.erasurePending
           ? // Signing in is refused while the deletion is pending, so only this cancels it.
             [item('cancel-erasure', 'admin.users.cancelErasure')]
@@ -80,6 +92,7 @@ function UserRow({
           {user.role === 'admin' ? ` · ${t('admin.users.admin')}` : ''}
           {disabled ? ` · ${t('admin.users.disabled')}` : ''}
           {user.erasurePending ? ` · ${t('admin.users.erasurePending')}` : ''}
+          {kept ? ` · ${user.keptFrom ? t('admin.users.keptFrom', { host: hostOf(user.keptFrom) }) : t('admin.users.keptFromGone')}` : ''}
         </div>
       </td>
       {/* On a phone each row is a card with no column titles: the cells say what they are. */}
@@ -500,6 +513,8 @@ export default function Users() {
     mutationFn: ({ action, user }: { action: UserAction; user: AdminUser }) =>
       guard((token) => {
         switch (action) {
+          case 'allow':
+            return admin.allowUser(user.id, token);
           case 'sign-out':
             return admin.signOutEverywhere(user.id, token);
           case 'disable':

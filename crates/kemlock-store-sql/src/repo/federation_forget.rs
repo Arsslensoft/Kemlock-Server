@@ -11,7 +11,7 @@ use super::federation::lock_meta;
 use super::privacy::{delete_owner_data, delete_space, drop_copied_sends, drop_withdrawals};
 use crate::error::StoreResult;
 use crate::store::SqlStore;
-use crate::tables::federation::vault_federation;
+use crate::tables::federation::{peers, vault_federation};
 use crate::tables::federation_wiring::{replicated_accounts, vault_offers};
 use crate::tables::items::owner_parts;
 use crate::tables::space_tables::members;
@@ -19,6 +19,7 @@ use kemlock_app::ports::{StoreError, UserRepo};
 use kemlock_app::privacy::ErasedRows;
 use kemlock_domain::{Owner, ServerId, SpaceId, UserId};
 use kemlock_federation::forget::{Forgetting, Forgotten};
+use kemlock_federation::home::Policy;
 use kemlock_federation::ports::{ReplicaStore, VaultRepo};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
@@ -26,31 +27,47 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-/// The server other than `peer` that now speaks for the account copy `user`, if any: the home of
-/// its personal vault (a promotion moved it), or else the home of a space the account is still a
-/// member of (`me`, for one that is not federated). The spaces `peer` homes are deleted before this
-/// is asked.
+/// The home of the account's own federated personal vault, where it is another server than
+/// `gone`. A personal vault is federated here only when this server's admin accepted it or made
+/// it, so this is the one server an account's marker may move to: never the home of a space,
+/// which anyone who homes a space can be by listing the person.
 ///
 /// Read it on the transaction that deletes, after its locks: a promotion committed in between
-/// moves the account away from `peer`.
-pub(super) async fn other_home(
+/// moves the account away from `gone`.
+pub(super) async fn own_home(
     txn: &DatabaseTransaction,
     user: UserId,
-    peer: ServerId,
-    me: ServerId,
+    gone: ServerId,
 ) -> Result<Option<ServerId>, StoreError> {
-    if let Some(home) = home_of(txn, Owner::User(user)).await?
-        && home != peer
+    let (owner_type, owner_id) = owner_parts(Owner::User(user));
+    Ok(vault_federation::Entity::find_by_id((owner_type, owner_id))
+        .one(txn)
+        .await
+        .store()?
+        .filter(|row| row.policy == Policy::Federated.as_str() && row.home != gone.0)
+        .map(|row| ServerId(row.home)))
+}
+
+/// Whether something else than what `gone` shares holds `user` here: a space `gone` doesn't home,
+/// or a personal vault of another server that is not federated any more. The spaces `gone` homes
+/// are deleted before an unpairing asks this. None of them makes a server speak for the account.
+pub(super) async fn shared_elsewhere(
+    txn: &DatabaseTransaction,
+    user: UserId,
+    gone: ServerId,
+) -> Result<bool, StoreError> {
+    if home_of(txn, Owner::User(user))
+        .await?
+        .is_some_and(|home| home != gone)
     {
-        return Ok(Some(home));
+        return Ok(true);
     }
     for space in spaces_of(txn, user).await? {
-        let home = home_of(txn, Owner::Space(space)).await?.unwrap_or(me);
-        if home != peer {
-            return Ok(Some(home));
+        if home_of(txn, Owner::Space(space)).await? != Some(gone) {
+            return Ok(true);
         }
     }
-    Ok(None)
+    Ok(false)
 }
 
 /// Makes `home` the server that speaks for the account copy `user`, in the caller's transaction.
@@ -74,9 +91,9 @@ pub(super) async fn move_copy(
 }
 
 /// Makes this server the one that speaks for the copy `user`, which it keeps though `gone`, the
-/// server it came from, no longer shares it. Without this the person has no password here, can't
-/// set one, and loses what is kept with their last device. `gone` is noted: while nothing was made
-/// of the account here, it follows `gone` again if `gone` shares a space with them again.
+/// server it came from, no longer shares it. It stays kept: no space takes it over, whoever homes
+/// one, and it gets no password, passkey or single sign-on here until an admin allows it. `gone`
+/// is noted as the server it was kept from, which is what says it still waits for that admin.
 pub(super) async fn keep_copy(
     txn: &DatabaseTransaction,
     user: UserId,
@@ -98,13 +115,17 @@ pub(super) async fn keep_copy(
 
 /// Gives a copy that stays here after `gone` stopped sharing something a server that speaks for
 /// it. It goes on following `gone` while `gone` still shares its personal vault or a space it is a
-/// member of. Else it follows the home of what it has left, and this server where there is none.
+/// member of. Else it follows the home of its own federated personal vault, and where there is
+/// none this server keeps it.
 pub(super) async fn rehome_copy(
     txn: &DatabaseTransaction,
     user: UserId,
     gone: ServerId,
     me: ServerId,
 ) -> Result<(), StoreError> {
+    if let Some(home) = own_home(txn, user, gone).await? {
+        return move_copy(txn, user, home).await;
+    }
     if home_of(txn, Owner::User(user)).await? == Some(gone) {
         return Ok(());
     }
@@ -113,10 +134,84 @@ pub(super) async fn rehome_copy(
             return Ok(());
         }
     }
-    match other_home(txn, user, gone, me).await? {
-        Some(home) if home != me => move_copy(txn, user, home).await,
-        _ => keep_copy(txn, user, gone, me).await,
+    keep_copy(txn, user, gone, me).await
+}
+
+/// The setting that keeps the address of a server that is no longer paired, so that an account
+/// kept from it can still be told apart by name.
+pub(super) fn former_peer_key(peer: Uuid) -> String {
+    format!("federation_former_peer.{}", peer.simple())
+}
+
+/// Applies the same rule to a copy whose server is gone for good: the account follows the home of
+/// its own federated personal vault, and this server keeps it where there is none. A copy whose
+/// own vault is still the gone server's waits for that vault to be promoted or deleted.
+pub(super) async fn release_copy(
+    txn: &DatabaseTransaction,
+    user: UserId,
+    gone: ServerId,
+    me: ServerId,
+) -> Result<(), StoreError> {
+    if let Some(home) = own_home(txn, user, gone).await? {
+        return move_copy(txn, user, home).await;
     }
+    if home_of(txn, Owner::User(user)).await? == Some(gone) {
+        return Ok(());
+    }
+    keep_copy(txn, user, gone, me).await
+}
+
+/// Releases every copy that still names `gone`, a server being unpaired ([`release_copy`]).
+pub(super) async fn release_copies_of(
+    txn: &DatabaseTransaction,
+    gone: ServerId,
+    me: ServerId,
+) -> Result<(), StoreError> {
+    let copies = replicated_accounts::Entity::find()
+        .filter(replicated_accounts::Column::Home.eq(gone.0))
+        .all(txn)
+        .await
+        .store()?;
+    for copy in copies {
+        release_copy(txn, UserId(copy.user_id), gone, me).await?;
+    }
+    Ok(())
+}
+
+/// When `space` is promoted to this server: releases the members whose account is still marked
+/// as a copy of a server that is no longer paired.
+pub(super) async fn release_members_of_the_gone(
+    txn: &DatabaseTransaction,
+    space: SpaceId,
+    me: ServerId,
+) -> Result<(), StoreError> {
+    let held: Vec<Uuid> = members::Entity::find()
+        .select_only()
+        .column(members::Column::UserId)
+        .filter(members::Column::SpaceId.eq(space.0))
+        .into_tuple()
+        .all(txn)
+        .await
+        .store()?;
+    for user in held {
+        let Some(copy) = replicated_accounts::Entity::find_by_id(user)
+            .one(txn)
+            .await
+            .store()?
+            .filter(|copy| copy.home != me.0)
+        else {
+            continue;
+        };
+        if peers::Entity::find_by_id(copy.home)
+            .one(txn)
+            .await
+            .store()?
+            .is_none()
+        {
+            release_copy(txn, UserId(user), ServerId(copy.home), me).await?;
+        }
+    }
+    Ok(())
 }
 
 /// The spaces `user` has a place in here.
@@ -143,9 +238,10 @@ async fn home_of(txn: &DatabaseTransaction, vault: Owner) -> Result<Option<Serve
 }
 
 impl SqlStore {
-    /// Erases the account copy `user`, if it is a copy, and adds what went to `out`. A copy that
-    /// another server speaks for by now is kept, and follows that server: only the personal vault
-    /// `peer` still homes goes from it. Says whether anything went.
+    /// Erases the account copy `user`, if it is a copy, and adds what went to `out`. A copy whose
+    /// own vault has another home by now follows that server, and one that another server's space
+    /// still has is kept by this one: only the personal vault `peer` still homes goes from it.
+    /// Says whether anything went.
     async fn forget_account_copy(
         &self,
         user: UserId,
@@ -168,12 +264,12 @@ impl SqlStore {
         // none lands in a vault just emptied, and promotions too, so the home read is the home.
         let txn = self.writer().begin().await.store()?;
         lock_meta(&txn).await?;
-        if let Some(home) = other_home(&txn, user, peer, me).await? {
+        let own = own_home(&txn, user, peer).await?;
+        if own.is_some() || shared_elsewhere(&txn, user, peer).await? {
             let personal = home_of(&txn, Owner::User(user)).await?;
-            if home == me {
-                keep_copy(&txn, user, peer, me).await?;
-            } else {
-                move_copy(&txn, user, home).await?;
+            match own {
+                Some(home) => move_copy(&txn, user, home).await?,
+                None => keep_copy(&txn, user, peer, me).await?,
             }
             if personal != Some(peer) {
                 txn.commit().await.store()?;

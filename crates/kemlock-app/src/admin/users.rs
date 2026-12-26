@@ -242,6 +242,32 @@ where
         Ok(())
     }
 
+    /// Allows an account this server kept after another server stopped sharing it to set a
+    /// password, a passkey or single sign-on here.
+    pub async fn allow(
+        &self,
+        actor: &Actor,
+        ip: Option<IpAddr>,
+        user: UserId,
+    ) -> Result<(), AdminError> {
+        self.target(user).await?;
+        if !self.repos.allow_kept(user).await? {
+            return Err(AdminError::State(
+                "this account is not waiting to be allowed",
+            ));
+        }
+        self.audit()
+            .record(
+                actor,
+                ip,
+                "admin.user.allow",
+                Some(user.to_string()),
+                "allowed an account kept from another server",
+            )
+            .await;
+        Ok(())
+    }
+
     /// Cancels the pending erasure of an account whose owner deleted it: the account stops
     /// being refused at sign-in. Its sessions stay ended (scheduling the erasure changed its
     /// security stamp), so its owner signs in again. The design gives a deleted account a grace

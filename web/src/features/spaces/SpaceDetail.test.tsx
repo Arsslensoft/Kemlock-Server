@@ -118,7 +118,7 @@ describe('a change the chain refuses', () => {
   it('gives the reason otherwise', async () => {
     Object.assign(state, { trusted: true, marked: false });
     await grant();
-    expect(await screen.findByRole('alert')).toHaveTextContent("The space's rules don't allow that change (invalid).");
+    expect(await screen.findByRole('alert')).toHaveTextContent("The space's rules didn't allow that change. Reload the page and try again.");
   });
 });
 

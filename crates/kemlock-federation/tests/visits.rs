@@ -2,16 +2,18 @@
 //! delay another, and a visit that runs out of time is a partial success, not a failure.
 
 use kemlock_app::federation_view::BoxFut;
-use kemlock_domain::{DeviceId, DeviceKind, KdfParams, Owner, ServerId, UserId};
+use kemlock_domain::{
+    DeviceId, DeviceKind, ItemId, KdfParams, Owner, ServerId, UserId, VersionVector,
+};
 use kemlock_federation::health::HealthConfig;
-use kemlock_federation::home::Policy;
+use kemlock_federation::home::{Policy, VaultFederation};
 use kemlock_federation::job::RunOutcome;
 use kemlock_federation::members::{MemberAccount, MemberDevice};
 use kemlock_federation::memory::MemoryStore;
 use kemlock_federation::message::{Request, Response};
 use kemlock_federation::ports::{Peer, PeerRepo as _, ReplicaStore as _, VaultRepo as _};
 use kemlock_federation::replicate::Channel;
-use kemlock_federation::testing::identity;
+use kemlock_federation::testing::{draft, identity};
 use kemlock_federation::{
     Connector, FedError, Federation, PairingLink, Pairings, PeerRunner, Replica, Suite,
 };
@@ -496,8 +498,139 @@ async fn unpairing_anyway_does_not_wait_for_a_server_that_never_answers() {
 
     let report = first.expect("unpaired");
     assert!(!report.asked);
+    assert!(!report.no_answer, "nothing was sent");
     assert!(report.detail.is_some());
     assert!(matches!(second, Err(FedError::Refused(_))), "{second:?}");
     let held = replica.store().get_peer(them.server).await.expect("read");
     assert!(held.is_none(), "{held:?}");
+}
+
+/// A peer that was sent the notice and hasn't answered may be deleting its copies: that is not
+/// the same as one that could not be asked. And `anyway` doesn't wait behind an unpairing that
+/// does: it stops it.
+#[tokio::test(start_paused = true)]
+async fn unpairing_anyway_stops_the_one_that_waits_and_says_when_the_notice_left() {
+    let (me, them) = (
+        identity(1, NOW, &Suite::IMPLEMENTED),
+        identity(2, NOW, &Suite::IMPLEMENTED),
+    );
+    for waiting in [false, true] {
+        let replica = Arc::new(Replica::new(
+            MemoryStore::new(me.server),
+            Arc::new(me.clone()),
+        ));
+        replica.pin_peer(&them.descriptor, NOW).await.expect("pin");
+        replica
+            .federate(Owner::User(UserId::random()), vec![them.server])
+            .await
+            .expect("federate");
+        let link = Mixed {
+            slow_peer: them.server,
+            hang_on_connect: false,
+        };
+        let runner = Arc::new(PeerRunner::new(replica.clone(), link, "test".to_owned()));
+        let pairings = Arc::new(Pairings::new(replica.clone(), Arc::new(NoLink)));
+        let federation = Federation::new(replica.clone(), runner, pairings);
+
+        let report = if waiting {
+            let (first, second) = tokio::join!(federation.unpair(them.server, false), async {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                federation.unpair(them.server, true).await
+            });
+            assert!(matches!(first, Err(FedError::Refused(_))), "{first:?}");
+            second.expect("unpaired")
+        } else {
+            federation
+                .unpair(them.server, true)
+                .await
+                .expect("unpaired")
+        };
+
+        assert!(!report.asked);
+        assert!(report.no_answer, "the notice left");
+        let held = replica.store().get_peer(them.server).await.expect("read");
+        assert!(held.is_none(), "{held:?}");
+    }
+}
+
+/// A home that stops sharing a vault without ever asking the replica to delete it (a pairing
+/// revoked and made again) answers that it doesn't share it: the replica keeps the copy, says so,
+/// and counts nothing as waiting until the home shares it again.
+#[tokio::test]
+async fn a_replica_says_when_its_home_no_longer_shares_a_vault_and_waits_for_nothing() {
+    // The home shares it with no one any more, or with another server only.
+    for other in [None, Some(ServerId::random())] {
+        a_home_stops_sharing_without_saying(other).await;
+    }
+}
+
+async fn a_home_stops_sharing_without_saying(other: Option<ServerId>) {
+    let (a, b) = (
+        identity(1, NOW, &Suite::IMPLEMENTED),
+        identity(2, NOW, &Suite::IMPLEMENTED),
+    );
+    let vault = Owner::User(UserId::random());
+    let home = Arc::new(Replica::new(
+        MemoryStore::new(a.server),
+        Arc::new(a.clone()),
+    ));
+    let copy = Arc::new(Replica::new(
+        MemoryStore::new(b.server),
+        Arc::new(b.clone()),
+    ));
+    home.pin_peer(&b.descriptor, NOW).await.expect("pin");
+    copy.pin_peer(&a.descriptor, NOW).await.expect("pin");
+    if let Some(other) = other {
+        home.store()
+            .put_vault(&VaultFederation::federated(vault, a.server, vec![other]))
+            .await
+            .expect("shared with another server");
+    }
+    copy.store()
+        .put_vault(&VaultFederation::federated(vault, a.server, vec![b.server]))
+        .await
+        .expect("the copy it kept");
+    // Something the home never pulled.
+    copy.store()
+        .put(draft(ItemId::random(), vault, None, 1, 1_000))
+        .expect("an item");
+    let runner = Arc::new(PeerRunner::new(
+        copy.clone(),
+        Served {
+            remote: home.clone(),
+            caller: b.server,
+        },
+        "test".to_owned(),
+    ));
+    let pairings = Arc::new(Pairings::new(copy.clone(), Arc::new(NoLink)));
+    let federation = Federation::new(copy.clone(), runner.clone(), pairings);
+
+    for now in [NOW, NOW + 3_600] {
+        runner.run_peer(a.server, now).await.expect("a visit");
+    }
+
+    let seen = federation.vaults().await.expect("the vaults");
+    assert!(seen[0].home_stopped_sharing);
+    assert_eq!(seen[0].waiting.changes, 0);
+    let peers = federation.peers().await.expect("the peers");
+    assert_eq!(peers[0].activity.lag_changes, 0);
+    // Nothing was deleted or changed on the home's answer.
+    let held = copy.store().get_vault(vault).await.expect("read");
+    assert_eq!(
+        held.map(|v| (v.home, v.replicas)),
+        Some((a.server, vec![b.server]))
+    );
+    assert_ne!(
+        copy.store().latest(vault).await.expect("read"),
+        VersionVector::new()
+    );
+
+    // Shared again: it goes by itself.
+    home.federate(vault, vec![b.server]).await.expect("shared");
+    runner
+        .run_peer(a.server, NOW + 7_200)
+        .await
+        .expect("a visit");
+    let seen = federation.vaults().await.expect("the vaults");
+    assert!(!seen[0].home_stopped_sharing);
 }

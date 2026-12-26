@@ -164,6 +164,8 @@ export interface WireVault {
   withdrawing?: Array<{ peer: string; kept?: KeptCopy | null }>;
   /** Servers that stopped copying the vault to this one, which kept it. */
   stoppedBy?: Array<{ peer: string; kept?: KeptCopy | null }>;
+  /** The home answered that it doesn't share the vault with this server (absent from older ones). */
+  homeStoppedSharing?: boolean;
 }
 
 export interface WireOffer {
@@ -413,6 +415,7 @@ function vaultOf(vault: WireVault): FedVault {
     noWayIn: vault.noWayIn ?? false,
     withdrawing: (vault.withdrawing ?? []).map((w) => ({ peerId: w.peer, kept: w.kept ?? null })),
     stoppedBy: (vault.stoppedBy ?? []).map((s) => ({ peerId: s.peer, kept: s.kept ?? null })),
+    ...(vault.homeStoppedSharing ? { homeStoppedSharing: true } : {}),
   };
 }
 

@@ -545,10 +545,14 @@ async fn a_copy_that_moves_forgets_the_origin_said_for_it(store: &SqlStore) {
         if unpair {
             store.forget_peer(heir).await.expect("unpaired");
         }
-        assert_eq!(
-            store.account_standing(id).await,
-            Ok(AccountStanding::Copy(then))
-        );
+        // Its own vault moved, so it follows that vault. Unpaired with that vault no longer
+        // federated, nothing says who speaks for it: this server keeps it.
+        let standing = if unpair {
+            AccountStanding::Local
+        } else {
+            AccountStanding::Copy(then)
+        };
+        assert_eq!(store.account_standing(id).await, Ok(standing));
         assert_eq!(
             store.apply_member_account(space, origin, &copy).await,
             Ok(MemberApply::Refused)

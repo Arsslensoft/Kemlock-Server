@@ -67,6 +67,8 @@ export function describeAccountError(error: unknown): Described {
         return { id: 'confirmEmail.stale' };
       case 'sso-managed':
         return { id: 'profile.error.sso' };
+      case 'account-not-allowed':
+        return { id: 'security.awaitsAdmin' };
       case 'no-password':
         return { id: 'profile.error.noPassword' };
       case 'mail-off':

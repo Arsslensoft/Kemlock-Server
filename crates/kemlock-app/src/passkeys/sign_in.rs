@@ -213,6 +213,10 @@ where
             return Err(AppError::AccountDisabled.into());
         }
         ensure_not_pending(&self.users, user.id).await?;
+        // A passkey added while the account was still another server's copy doesn't get it in.
+        if self.users.awaits_admin(user.id).await? {
+            return Err(AppError::AwaitsAdmin.into());
+        }
         self.sso.check(&user, SignInMethod::Passkey).await?;
         self.sessions
             .ensure_web_vault(&self.users, user.id, input.device.kind)

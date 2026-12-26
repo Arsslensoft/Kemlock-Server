@@ -455,8 +455,9 @@ impl<S: FedStore> Replica<S> {
         let received = self
             .receive_file(channel, vault, blob, until, &mut file, &mut broke)
             .await;
+        // The whole file was reserved ([`Replica::reserve_taken`]): what didn't come is given back.
         if let Some(peer) = keep {
-            self.count_taken(peer, file.received - before);
+            self.refund_taken(peer, size.saturating_sub(file.received - before));
         }
         match received {
             Ok(true) => match file.sink {
@@ -707,7 +708,7 @@ impl<S: FedStore> Replica<S> {
                     }
                     continue;
                 }
-                if resume && !self.may_take(peer, entry.size) {
+                if resume && !self.reserve_taken(peer, entry.size) {
                     report.paused = true;
                     report.unfinished = true;
                     return Ok(report);

@@ -8,6 +8,7 @@
 //! device writes queue instead of interleaving. It decides with `kemlock_federation::conflict`,
 //! the same code the in-memory store uses.
 
+use super::federation_forget::{former_peer_key, release_copies_of, release_members_of_the_gone};
 use crate::convert::{corrupt, from_i64, to_i64};
 use crate::error::{StoreResult, map_db};
 use crate::store::SqlStore;
@@ -26,7 +27,9 @@ use crate::tables::federation_wiring::{
 };
 use crate::tables::items::{self, owner_parts};
 use crate::tables::space_tables::item_collections;
-use crate::tables::{auth_requests, changes, devices, email_changes, refresh_tokens, server_meta};
+use crate::tables::{
+    auth_requests, changes, devices, email_changes, refresh_tokens, server_meta, settings,
+};
 use kemlock_app::federation_view::Resolution;
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{Item, ItemId, Owner, Revision, ServerId, UserId, VersionVector};
@@ -304,6 +307,11 @@ pub(super) async fn write_vault(
             .exec(txn)
             .await
             .store()?;
+    }
+    if let Owner::Space(space) = vault.owner
+        && me == Some(vault.home.0)
+    {
+        release_members_of_the_gone(txn, space, vault.home).await?;
     }
     Ok(())
 }
@@ -1370,6 +1378,24 @@ impl PeerRepo for SqlStore {
                 }
             }
             write_vault(&txn, &vault).await?;
+        }
+        // The accounts copied from it are not left marked as copies of a server that is gone.
+        release_copies_of(&txn, id, me).await?;
+        if let Some(address) = peers::Entity::find_by_id(id.0)
+            .one(&txn)
+            .await
+            .store()?
+            .and_then(|peer| peer.addresses.lines().next().map(str::to_owned))
+        {
+            let row = settings::ActiveModel {
+                key: Set(former_peer_key(id.0)),
+                value: Set(address),
+            };
+            settings::Entity::delete_by_id(former_peer_key(id.0))
+                .exec(&txn)
+                .await
+                .store()?;
+            settings::Entity::insert(row).exec(&txn).await.store()?;
         }
         vault_offers::Entity::delete_many()
             .filter(vault_offers::Column::Home.eq(id.0))

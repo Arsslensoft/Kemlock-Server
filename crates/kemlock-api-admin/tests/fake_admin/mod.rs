@@ -143,11 +143,16 @@ impl FakeAdmin {
             two_step: self.store.two_factor_of(user.id).iter().any(|t| t.enabled),
             last_seen_at: devices.iter().map(|d| d.last_seen_at).max(),
             erasure_pending: self.lock().pending_erasures.contains(&user.id),
+            kept_from: None,
         }
     }
 }
 
 impl AdminUserRepo for FakeAdmin {
+    async fn allow_kept(&self, _user: UserId) -> Result<bool, StoreError> {
+        Ok(false)
+    }
+
     async fn list_users(&self, query: &UserQuery) -> Result<UserPage, StoreError> {
         let (ids, disabled) = {
             let g = self.lock();

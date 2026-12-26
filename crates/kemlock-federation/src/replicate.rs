@@ -367,6 +367,12 @@ impl<S: FedStore> Replica<S> {
             .collect()
     }
 
+    /// Whether `home` last answered that it doesn't share `vault` with this server, which holds
+    /// it all the same. Nothing is waiting for anyone then. In memory: a visit says it again.
+    pub fn home_stopped_sharing(&self, home: ServerId, vault: Owner) -> bool {
+        self.notes().unshared.contains(&(home, vault))
+    }
+
     /// Gives the engine this server's file storage, so it serves and fetches attachments.
     pub fn with_blob_files(mut self, files: Arc<dyn BlobFiles>) -> Replica<S> {
         self.files = Some(files);
@@ -409,21 +415,10 @@ impl<S: FedStore> Replica<S> {
             .map_or(u64::MAX, |largest| largest())
     }
 
-    /// Whether `bytes` more of files may be taken back from `peer` in this hour.
-    pub(crate) fn may_take(&self, peer: ServerId, bytes: u64) -> bool {
-        let held = self
-            .taken_back
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let used = held
-            .get(&peer)
-            .filter(|(since, _)| since.elapsed() < TAKE_BACK_WINDOW)
-            .map_or(0, |(_, used)| *used);
-        used.saturating_add(bytes) <= self.take_back_budget
-    }
-
-    /// Counts `bytes` of files taken back from `peer`.
-    pub(crate) fn count_taken(&self, peer: ServerId, bytes: u64) {
+    /// Counts `bytes` of files about to be taken back from `peer` against this hour's share, or
+    /// says there is not that much left. Asked and counted in one step, so two takes that run at
+    /// once can't both fit into the same room.
+    pub(crate) fn reserve_taken(&self, peer: ServerId, bytes: u64) -> bool {
         let mut held = self
             .taken_back
             .lock()
@@ -432,7 +427,23 @@ impl<S: FedStore> Replica<S> {
         if entry.0.elapsed() >= TAKE_BACK_WINDOW {
             *entry = (Instant::now(), 0);
         }
-        entry.1 = entry.1.saturating_add(bytes);
+        let used = entry.1.saturating_add(bytes);
+        if used > self.take_back_budget {
+            return false;
+        }
+        entry.1 = used;
+        true
+    }
+
+    /// Gives back what was reserved and did not come from `peer`.
+    pub(crate) fn refund_taken(&self, peer: ServerId, bytes: u64) {
+        let mut held = self
+            .taken_back
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = held.get_mut(&peer) {
+            entry.1 = entry.1.saturating_sub(bytes);
+        }
     }
 
     /// Sets what one origin may write to this server (docs/federation.md, "Per-origin quotas").
@@ -3552,5 +3563,24 @@ mod tests {
         let next = c.accept_demotion(vault).await.expect("admin accepts");
         assert_eq!((next.home, next.epoch), (ia.server, 2));
         assert!(next.held_demotion.is_empty());
+    }
+
+    /// The job's visit and an unpairing take back at once: the hour's share holds for both.
+    #[test]
+    fn the_hours_share_is_reserved_before_anything_is_fetched() {
+        let id = crate::testing::identity(1, 1_800_000_000, &crate::suite::Suite::IMPLEMENTED);
+        let replica =
+            Replica::new(MemoryStore::new(id.server), Arc::new(id)).with_take_back_budget(300);
+        let peer = ServerId::random();
+        assert!(replica.reserve_taken(peer, 200));
+        assert!(
+            !replica.reserve_taken(peer, 200),
+            "the first is still on its way"
+        );
+        // It broke off after 50 bytes.
+        replica.refund_taken(peer, 150);
+        assert!(replica.reserve_taken(peer, 200));
+        assert!(!replica.reserve_taken(peer, 51));
+        assert!(replica.reserve_taken(peer, 50));
     }
 }

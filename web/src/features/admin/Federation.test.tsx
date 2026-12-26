@@ -175,6 +175,14 @@ describe('FederationView', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('says in plain words that the home no longer copies a vault here', () => {
+    const office = OVERVIEW.peers.find((p) => p.name === 'Office server');
+    const [, mine] = OVERVIEW.vaults;
+    if (!office || !mine) throw new Error('the fixture changed');
+    view({ ...OVERVIEW, vaults: [{ ...mine, homeId: office.serverId, request: null, waitingChanges: 0, homeStoppedSharing: true }] });
+    expect(screen.getByText('Office server no longer copies this vault here. This server keeps what it holds.')).toBeInTheDocument();
+  });
+
   it('tells the admin which servers must be upgraded before writes are signed', () => {
     view({ ...OVERVIEW, peers: [peer({ signedWrites: false })] });
     expect(screen.getByText('Upgrade needed')).toBeInTheDocument();

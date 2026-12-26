@@ -19,6 +19,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use kemlock_api_fed::{Duplex, FedState, serve_session};
 use kemlock_api_kem::testing::{DpopSigner, ProofClaims};
+use kemlock_app::admin::AdminUserRepo;
 use kemlock_app::b64url;
 use kemlock_app::dedup::TagStore;
 use kemlock_app::federation_view::BoxFut;
@@ -3062,11 +3063,10 @@ async fn first_password(phone: &Phone, token: &str, key: &sig1::SigningKey) -> S
         .status
 }
 
-/// An account kept because something was saved here is this server's: its person sets a password
-/// and isn't left with their devices as the only way in. Until they do, it follows the server it
-/// came from again when that server shares it again.
+/// An account kept because something was saved here is this server's: no server takes it over by
+/// sharing it again, and it gets a password here once an admin allows it.
 #[tokio::test]
-async fn a_kept_account_takes_a_password_and_follows_a_new_share_only_until_then() {
+async fn a_kept_account_stays_kept_and_takes_a_password_once_an_admin_allows_it() {
     let fabric = Arc::new(Fabric::default());
     let a = Node::new("kept-a", &fabric).await;
     let b = Node::new("kept-b", &fabric).await;
@@ -3143,30 +3143,50 @@ async fn a_kept_account_takes_a_password_and_follows_a_new_share_only_until_then
             .any(|m| m.user == member.id)
     };
 
-    // No longer shared: the account is this server's. Shared again: it follows A as before.
+    // No longer shared: the account is kept here. Shared again, it stays kept: A speaks for it
+    // no more, and the space comes without it.
     unshare().await;
     assert_eq!(standing().await, AccountStanding::Local);
     share().await;
-    assert_eq!(standing().await, AccountStanding::Copy(a.id));
-    assert!(member_of_space().await);
+    assert_eq!(standing().await, AccountStanding::Local);
+    assert!(!member_of_space().await);
 
-    // Kept again, and now the person sets a password here.
-    unshare().await;
+    // Their device still signs in, but gets no password until an admin of B allows it.
     let phone = Phone::new(&b, &device_key);
     let token = phone.sign_in(device.id).await;
-    let profile = phone
-        .send("GET", "/kem/v1/account/profile", Some(&token), &[], None)
+    let profile = async || {
+        phone
+            .send("GET", "/kem/v1/account/profile", Some(&token), &[], None)
+            .await
+            .json()
+    };
+    let waiting = profile().await;
+    assert_eq!(waiting["awaitsAdmin"], true);
+    assert_eq!(waiting["canSetFirstPassword"], false);
+    assert_eq!(
+        first_password(&phone, &token, &key).await,
+        StatusCode::FORBIDDEN
+    );
+    let passkey = phone
+        .send(
+            "POST",
+            "/kem/v1/account/passkeys/options",
+            Some(&token),
+            &[],
+            None,
+        )
         .await;
-    assert_eq!(profile.json()["canSetFirstPassword"], true);
+    assert_eq!(passkey.status, StatusCode::FORBIDDEN);
+
+    assert_eq!(
+        AdminUserRepo::allow_kept(b.store(), member.id).await,
+        Ok(true)
+    );
+    assert_eq!(profile().await["canSetFirstPassword"], true);
     assert_eq!(
         first_password(&phone, &token, &key).await,
         StatusCode::NO_CONTENT
     );
-
-    // From then on it is this server's account: a new share brings the space, not A's account.
-    share().await;
-    assert_eq!(standing().await, AccountStanding::Local);
-    assert!(!member_of_space().await);
     let held = UserRepo::by_id(b.store(), member.id)
         .await
         .expect("a read")

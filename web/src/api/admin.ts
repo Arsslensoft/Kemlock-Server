@@ -155,6 +155,11 @@ export interface AdminUser {
    * admin cancels the deletion.
    */
   erasurePending: boolean;
+  /**
+   * Set for an account this server kept after another server stopped sharing it, until an admin
+   * allows it: that server's address, empty where it is no longer known.
+   */
+  keptFrom?: string | null;
 }
 
 /**
@@ -593,6 +598,8 @@ export interface FedVault {
   withdrawing?: Array<{ peerId: string; kept: KeptCopy | null }>;
   /** Servers that stopped copying the vault to this one, which kept it. */
   stoppedBy?: Array<{ peerId: string; kept: KeptCopy | null }>;
+  /** The home no longer shares the vault with this server, which keeps what it holds. */
+  homeStoppedSharing?: boolean;
   /** At the home: the replicas that hold no copy, and what their admins said of the offer. */
   unaccepted?: Record<string, 'pending' | 'declined'>;
 }
@@ -616,6 +623,8 @@ export interface FederationOverview {
 /** What unpairing did: whether the other server could be asked, and what it says it deleted. */
 export interface UnpairReport {
   asked: boolean;
+  /** The server was asked and has not answered yet: it may still be deleting. */
+  noAnswer?: boolean;
   peerDeleted: { vaults: number; items: number; accounts: number } | null;
   detail: string | null;
 }
@@ -930,6 +939,8 @@ export function createAdminApi(api: AdminTransport) {
     /** `POST /admin/v1/users/{id}/disable` and `/enable` */
     setDisabled: (id: string, disabled: boolean, token?: string) =>
       act('POST', `/users/${id}/${disabled ? 'disable' : 'enable'}`, undefined, token),
+    /** `POST /admin/v1/users/{id}/allow`: a kept account may now set a password here. */
+    allowUser: (id: string, token?: string) => act('POST', `/users/${id}/allow`, undefined, token),
     /** `POST /admin/v1/users/{id}/reset-two-step` */
     resetTwoStep: (id: string, token?: string) =>
       act('POST', `/users/${id}/reset-two-step`, undefined, token),

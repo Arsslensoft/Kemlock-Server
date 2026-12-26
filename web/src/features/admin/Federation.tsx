@@ -305,7 +305,9 @@ export function FederationView({
                   vaults: unpaired.report.peerDeleted?.vaults ?? 0,
                   items: unpaired.report.peerDeleted?.items ?? 0,
                 })
-              : t('admin.fed.unpaired.notAsked', { name: unpaired.name })}
+              : unpaired.report.noAnswer
+                ? t('admin.fed.unpaired.noAnswer', { name: unpaired.name })
+                : t('admin.fed.unpaired.notAsked', { name: unpaired.name })}
           </p>
         </div>
       ) : null}
@@ -570,6 +572,9 @@ export function FederationView({
                             ? (vault.ownerEmail ?? '')
                             : ''}
                       </div>
+                      {vault.homeStoppedSharing ? (
+                        <div className="adm-cell-sub">{t('admin.fed.unshared', { home: nameOf(vault.homeId) })}</div>
+                      ) : null}
                     </td>
                     <td data-label={t('admin.fed.col.home')}>
                       <div>{nameOf(vault.homeId)}</div>

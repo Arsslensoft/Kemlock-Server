@@ -104,6 +104,7 @@ const ACTIONS: Record<string, MessageId> = {
   // Admin console
   [`admin.user.disable`]: 'admin.events.action.userDisabled',
   [`admin.user.enable`]: 'admin.events.action.userEnabled',
+  [`admin.user.allow`]: 'admin.events.action.userAllowed',
   [`admin.user.delete`]: 'admin.events.action.userErased',
   [`admin.user.sign_out`]: 'admin.events.action.userSignOut',
   [`admin.user.reset_two_step`]: 'admin.events.action.userResetTwoStep',
@@ -159,6 +160,8 @@ const ACTIONS: Record<string, MessageId> = {
   [`federation.admin.peer_remove`]: 'admin.events.action.fedPeerRemove',
   [`federation.admin.peer_revoke`]: 'admin.events.action.fedPeerRevoke',
   [`federation.admin.peer_unpair`]: 'admin.events.action.fedPeerUnpair',
+  [`federation.admin.peer_unpair_asked`]: 'admin.events.action.fedPeerUnpairAsked',
+  [`federation.admin.peer_unpair_anyway_asked`]: 'admin.events.action.fedPeerUnpairAnywayAsked',
   [`federation.admin.peer_unpair_anyway`]: 'admin.events.action.fedPeerUnpairAnyway',
   [`federation.admin.peer_unpair_anyway_refused`]: 'admin.events.action.fedPeerUnpairAnywayRefused',
   [`federation.admin.peer_unpair_refused`]: 'admin.events.action.fedPeerUnpairRefused',

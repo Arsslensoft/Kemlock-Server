@@ -6,7 +6,7 @@
 //! `self.writer()` while the transaction is open would wait for itself.
 
 use super::federation::holds_uncovered;
-use super::federation_forget::{keep_copy, other_home, rehome_copy};
+use super::federation_forget::{keep_copy, own_home, rehome_copy, shared_elsewhere};
 use super::items::lock_meta;
 use crate::convert::{corrupt, utc};
 use crate::error::{StoreResult, is_unique_violation, map_db};
@@ -1461,14 +1461,13 @@ impl SqlStore {
                 .store()?;
         }
         if let When::StillOf(peer) = when {
-            if other_home(&txn, user.id, peer, self.origin())
-                .await?
-                .is_some()
-            {
+            if own_home(&txn, user.id, peer).await?.is_some() {
                 txn.rollback().await.store()?;
                 return Ok(None);
             }
-            if holds_data_the_peer_never_had(&txn, user.id.0).await? {
+            if shared_elsewhere(&txn, user.id, peer).await?
+                || holds_data_the_peer_never_had(&txn, user.id.0).await?
+            {
                 keep_copy(&txn, user.id, peer, self.origin()).await?;
                 txn.commit().await.store()?;
                 return Ok(None);

@@ -1035,3 +1035,48 @@ async fn an_unpairing_goes_on_when_its_request_is_cut_off() {
     let held = replica.store().get_peer(them.server).await.expect("read");
     assert!(held.is_none(), "{held:?}");
 }
+
+/// What is asked is on record before anything is sent, so a restart midway leaves a trace.
+#[tokio::test]
+async fn an_unpairing_is_audited_when_it_is_asked_for_and_when_it_is_over() {
+    let id = identity(1, unix_now(), &Suite::IMPLEMENTED);
+    let replica = Arc::new(Replica::new(MemoryStore::new(id.server), Arc::new(id)));
+    let pairings = Arc::new(Pairings::new(replica.clone(), Arc::new(Dead)));
+    let runner = Arc::new(PeerRunner::new(
+        replica.clone(),
+        NoConnector,
+        "audit".to_owned(),
+    ));
+    let gate = Arc::new(Recording {
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let app = admin_router(AdminState {
+        federation: Federation::new(replica, runner, pairings),
+        gate: gate.clone(),
+    });
+    let peer = uuid::Uuid::new_v4();
+
+    call(
+        &app,
+        Method::POST,
+        &format!("/admin/v1/federation/peers/{peer}/unpair"),
+        None,
+        &[("x-admin", "1"), ("x-step-up", "1")],
+    )
+    .await;
+
+    let seen: Vec<&str> = gate
+        .seen
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .map(|(action, _)| *action)
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            "federation.admin.peer_unpair_asked",
+            "federation.admin.peer_unpair_refused"
+        ]
+    );
+}

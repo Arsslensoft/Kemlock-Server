@@ -64,6 +64,9 @@ pub(crate) struct Notes {
     pub(crate) ended: HashMap<ServerId, Ended>,
     /// The offers this server, as a home, was last told still wait for the other admin.
     pub(crate) awaiting: HashSet<(ServerId, Owner)>,
+    /// The vaults held here whose home answered that it doesn't share them with this server,
+    /// without ever asking it to delete them: a pairing ended and made again, say.
+    pub(crate) unshared: HashSet<(ServerId, Owner)>,
     /// The vault last taken back from each peer, before asking it to delete.
     pub(crate) tried: HashMap<ServerId, Owner>,
 }
@@ -75,6 +78,7 @@ impl Notes {
         self.stopped.retain(|(held, _), _| *held != peer);
         self.taken.retain(|(held, _), _| *held != peer);
         self.awaiting.retain(|(held, _)| *held != peer);
+        self.unshared.retain(|(held, _)| *held != peer);
         self.tried.remove(&peer);
         self.ended.insert(peer, ended);
     }

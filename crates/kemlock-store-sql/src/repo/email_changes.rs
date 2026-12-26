@@ -1,14 +1,19 @@
 //! `ProfileRepo` on `sso_identities`, `email_changes`, and the two writes that replace an account's
 //! sign-in records.
 
+use super::items::lock_meta;
 use crate::convert::utc;
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
+use crate::tables::federation::vault_federation;
+use crate::tables::federation_wiring::replicated_accounts;
+use crate::tables::items::owner_parts;
 use crate::tables::sso::identities;
 use crate::tables::{email_changes, emergency_access, users};
 use kemlock_app::ports::StoreError;
 use kemlock_app::profile::ProfileRepo;
-use kemlock_domain::{Email, EmailChange, User, UserId, UserResilience};
+use kemlock_domain::{Email, EmailChange, Owner, ServerId, User, UserId, UserResilience};
+use kemlock_federation::home::Policy;
 use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
@@ -44,18 +49,51 @@ struct CredentialVersions {
     secret_key_version: u8,
 }
 
+/// Whether an account with no password may be given one: not a copy another server speaks for,
+/// and not one this server kept that no admin has allowed. Asked in the writing transaction under
+/// the lock account records are applied under, so neither can land in between.
+async fn may_gain_a_password(
+    txn: &DatabaseTransaction,
+    me: ServerId,
+    user: UserId,
+) -> Result<bool, StoreError> {
+    lock_meta(txn).await?;
+    let Some(copy) = replicated_accounts::Entity::find_by_id(user.0)
+        .one(txn)
+        .await
+        .store()?
+    else {
+        return Ok(true);
+    };
+    let (owner_type, owner_id) = owner_parts(Owner::User(user));
+    let home = vault_federation::Entity::find_by_id((owner_type, owner_id))
+        .one(txn)
+        .await
+        .store()?
+        .filter(|row| row.policy == Policy::Federated.as_str())
+        .map_or(copy.home, |row| row.home);
+    Ok(home == me.0 && !(copy.home == me.0 && copy.origin.is_some()))
+}
+
 /// Writes the sign-in records of `after` (and its address, when `address`, and its credential
 /// versions, when `versions`) over the account's row while the row still is as `before` read it:
 /// the same `updated_at` and security stamp. Only these columns are written, so nothing else on
 /// the row (such as `allow_web_vault`) is put back to what `before` held. `false` when no row
 /// matched, and `Duplicate` when the address is taken.
-async fn update_account<C: ConnectionTrait>(
-    db: &C,
+async fn update_account(
+    db: &DatabaseTransaction,
+    me: ServerId,
     before: &User,
     after: &User,
     address: bool,
     versions: Option<CredentialVersions>,
 ) -> Result<bool, StoreError> {
+    if before.opaque_record.is_none()
+        && after.opaque_record.is_some()
+        && !may_gain_a_password(db, me, before.id).await?
+    {
+        return Ok(false);
+    }
     let (opaque_v1, opaque_v2, auth_ver) = users::split_opaque_records(&after.opaque_record);
     let mut row = users::ActiveModel {
         opaque_record: Set(opaque_v1),
@@ -242,7 +280,7 @@ impl ProfileRepo for SqlStore {
     async fn replace_credentials(&self, before: &User, after: &User) -> Result<bool, StoreError> {
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
-            if !update_account(&txn, before, after, false, None).await? {
+            if !update_account(&txn, self.origin(), before, after, false, None).await? {
                 return Ok(false);
             }
             email_changes::Entity::delete_many()
@@ -272,7 +310,7 @@ impl ProfileRepo for SqlStore {
                 auth_protocol_version: resilience.auth_protocol_version,
                 secret_key_version: resilience.secret_key_version,
             };
-            if !update_account(&txn, before, after, false, Some(versions)).await? {
+            if !update_account(&txn, self.origin(), before, after, false, Some(versions)).await? {
                 return Ok(false);
             }
             email_changes::Entity::delete_many()
@@ -297,7 +335,7 @@ impl ProfileRepo for SqlStore {
     ) -> Result<bool, StoreError> {
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
-            if !update_account(&txn, before, after, false, None).await? {
+            if !update_account(&txn, self.origin(), before, after, false, None).await? {
                 return Ok(false);
             }
             // Only the two columns the re-key is about: the web-vault switch and the key version
@@ -366,7 +404,7 @@ impl ProfileRepo for SqlStore {
                 auth_protocol_version,
                 secret_key_version,
             };
-            if !update_account(&txn, before, after, true, Some(versions)).await? {
+            if !update_account(&txn, self.origin(), before, after, true, Some(versions)).await? {
                 return Ok(false);
             }
             let spent = email_changes::Entity::delete_many()

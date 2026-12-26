@@ -27,7 +27,7 @@ use crate::health::{HealthConfig, HealthStatus, PeerHealth, random_bits};
 use crate::home::{Policy, VaultFederation};
 use crate::message::OfferState;
 use crate::ports::{Peer, PeerState};
-use crate::replicate::{Channel, Counts, FedStore, Replica};
+use crate::replicate::{Channel, Counts, FedStore, NOT_IN_SET, Replica};
 use crate::session::unix_now;
 use kemlock_app::files::BlobError;
 use kemlock_domain::{BlobId, Owner, ServerId, VersionVector};
@@ -301,6 +301,11 @@ impl<S, C> std::fmt::Debug for PeerRunner<S, C> {
 /// The lease name for a peer.
 pub fn lease_name(peer: ServerId) -> String {
     format!("fed-peer-{peer}")
+}
+
+/// Whether a server answered that it doesn't share the vault asked about with the one asking.
+fn is_not_shared(e: &FedError) -> bool {
+    matches!(e, FedError::Remote(detail) if detail == "unknown vault" || detail == NOT_IN_SET)
 }
 
 fn is_unknown_vault(e: &FedError) -> bool {
@@ -1097,7 +1102,15 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
     /// Sets the note a failure of one vault's work leaves: the peer may simply not hold the vault
     /// yet. The vault's later steps are left out of this visit.
     fn vault_failed(&self, peer: &Peer, run: &mut VaultRun, error: &FedError) {
-        if is_unknown_vault(error) {
+        if run.vault.home == peer.id && is_not_shared(error) {
+            // Its home, in a session with it, doesn't share it with this server: said on the
+            // console. That answer alone deletes and changes nothing.
+            self.replica
+                .notes()
+                .unshared
+                .insert((peer.id, run.vault.owner));
+            run.status.note = Some("its home no longer copies this vault here".to_owned());
+        } else if is_unknown_vault(error) {
             run.status.note = Some("the peer doesn't hold this vault yet".to_owned());
         } else {
             tracing::info!(peer = %peer.id, vault = ?run.vault.owner, error = %error, "a vault didn't sync");
@@ -1156,10 +1169,13 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             Ok(n) => {
                 tracing::debug!(peer = %peer.id, keys = n, "learned the keys of other servers of a vault")
             }
+            // The home doesn't share the vault: the records asked for next say so.
+            Err(e) if is_not_shared(&e) => {}
             Err(e) => tracing::info!(error = %e, "origin keys didn't sync"),
         }
 
         let sync = replica.pull_home_records(channel, peer.id, owner).await?;
+        replica.notes().unshared.remove(&(peer.id, owner));
         run.status.home_applied = sync.applied;
         run.status.home_quarantined = sync.quarantined;
         if sync.behind {

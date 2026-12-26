@@ -77,8 +77,22 @@ merged changes by their commit titles. This file keeps the summary that people r
   it stopped. A server added again while its copy was being brought back keeps it.
 - **An account kept after a copy is removed can be used here.** It stayed marked as a copy, so no
   first password could be set and the last lost device locked it for good. It now belongs to this
-  server. It follows the other server again if that one shares a space with the person before they
-  set a password here.
+  server, shows as "Kept from" that server under Users, and gets a password or a passkey once an
+  admin allows it.
+- **A shared space can no longer take over a copied account.** When a copy was removed, the server
+  of any space that listed the person could replace their keys and devices. Only the server of their
+  own vault can. A kept account is not taken back by a server that shares a space again.
+- **A share that lands as a first password is set no longer removes the password.**
+- **Unpairing from this server releases the accounts it had copied**, which stayed marked as copies
+  of a server that was gone.
+- **"Unpair anyway" says when the other server was asked and has not answered yet**, and it now works
+  while a normal unpairing of that server is still running. The audit log records the request before
+  anything is sent.
+- The advice about files too large to take back says which ones a higher size limit helps with.
+- A refused change to a space's rules is explained in a plain sentence.
+- **A copy its home no longer shares is said so.** After a pairing was ended and made again, the
+  other server showed changes waiting and a growing lag for ever. It now says the home no longer
+  copies the vault there and keeps what it holds, and counts nothing as waiting.
 - **Unpair is no longer cut off after 30 seconds**, and "Unpair anyway" no longer waits for a slow
   server. The audit log says which one was used and whether it was done.
 - **A file the other server only listed no longer blocks removing its copy.** Bringing files back

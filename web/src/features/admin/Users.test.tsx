@@ -84,6 +84,20 @@ describe('UsersView', () => {
     expect(onAction).toHaveBeenCalledWith(action, USERS[1]);
   });
 
+  it('says which account was kept from another server and asks before allowing it', async () => {
+    const kept = { ...(USERS[1] as (typeof USERS)[number]), keptFrom: 'https://vault.example.org:8443' };
+    const { onAction } = view({ users: [kept] });
+    const row = screen.getByRole('row', { name: /Jordan Lee/ });
+    expect(within(row).getByText(/Kept from vault\.example\.org:8443/)).toBeInTheDocument();
+    const user = userEvent.setup();
+    await openMenu('Jordan Lee');
+    await user.click(screen.getByRole('menuitem', { name: 'Allow an account here' }));
+    expect(onAction).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Allow an account here' }));
+    expect(onAction).toHaveBeenCalledWith('allow', kept);
+  });
+
   it('offers no two-step reset to someone with none', async () => {
     view();
     await openMenu('Riley Moss');

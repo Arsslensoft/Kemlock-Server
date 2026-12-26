@@ -22,6 +22,7 @@ use crate::tables::items::{self, owner_from, owner_parts};
 use crate::tables::passkeys;
 use crate::tables::settings;
 use crate::tables::sso::identities;
+use crate::tables::users;
 use kemlock_app::manifests::{ManifestRepo, space_manifest_writer};
 use kemlock_app::ports::{DeviceRepo, Event, StoreError, UserRepo};
 use kemlock_app::spaces::SpaceRepo;
@@ -670,22 +671,6 @@ async fn record_past_bundles<C: ConnectionTrait>(
 }
 
 /// The user an account copy describes, given the account it replaces (if any).
-/// Whether nobody has made a copy this server kept into an account of its own: it has no password
-/// here, and it is no admin.
-pub(super) fn unclaimed(account: &User) -> bool {
-    account.opaque_record.is_none() && !account.is_admin()
-}
-
-/// Whether the keys `account` carries are the ones `current` has, or replaced them there: not so
-/// once they were replaced here.
-fn keys_follow(current: &User, account: &MemberAccount) -> bool {
-    current.public_bundle == account.public_bundle
-        || account
-            .past_bundles
-            .iter()
-            .any(|past| past.public_bundle == current.public_bundle)
-}
-
 fn user_of(account: &MemberAccount, existing: Option<&User>) -> Result<User, StoreError> {
     Ok(User {
         id: account.id,
@@ -1140,6 +1125,29 @@ impl SqlStore {
         origin: Option<ServerId>,
         account: &MemberAccount,
     ) -> Result<MemberApply, StoreError> {
+        // Decided again whenever the account or its marker changed while it was being decided.
+        for _ in 0..3 {
+            if let Some(applied) = self
+                .apply_account_as_read(vault, home, origin, account)
+                .await?
+            {
+                return Ok(applied);
+            }
+        }
+        Err(StoreError::Backend(
+            "a copied account kept changing while its record was applied".to_owned(),
+        ))
+    }
+
+    /// One try of [`apply_account`](Self::apply_account): `None`, with nothing written, when the
+    /// account or its marker is no longer what the decision was made from once the lock is held.
+    async fn apply_account_as_read(
+        &self,
+        vault: Owner,
+        home: ServerId,
+        origin: Option<ServerId>,
+        account: &MemberAccount,
+    ) -> Result<Option<MemberApply>, StoreError> {
         let refused = if origin.is_some() {
             MemberApply::Unchanged
         } else {
@@ -1148,7 +1156,7 @@ impl SqlStore {
         // An account erased here is not made again, whoever sends it.
         if let Some(mark) = account_erased(self.writer(), account.id).await? {
             report_dropped(self.writer(), &mark).await?;
-            return Ok(MemberApply::Unchanged);
+            return Ok(Some(MemberApply::Unchanged));
         }
         let existing = UserRepo::by_id(self, account.id).await?;
         let copy = replicated_accounts::Entity::find_by_id(account.id.0)
@@ -1165,26 +1173,17 @@ impl SqlStore {
                 Owner::User(owner)
                     if owner == account.id && self.handed_over(owner, home).await? =>
                 {
-                    self.follow_home(current.clone(), account).await
+                    self.follow_home(current.clone(), account).await.map(Some)
                 }
-                _ => Ok(refused),
+                _ => Ok(Some(refused)),
             };
         }
-        if let Some(held) = copy
+        if copy
             .as_ref()
-            .filter(|c| c.home == ReplicaStore::server_id(self).0)
+            .is_some_and(|c| c.home == ReplicaStore::server_id(self).0)
         {
-            // This server became the account's home: it is the one that speaks for it. The one
-            // exception: it kept the account when the server it came from stopped sharing it,
-            // that server shares it again, and nothing was made of it here since.
-            let back = origin.is_none()
-                && held.origin == Some(home.0)
-                && existing
-                    .as_ref()
-                    .is_some_and(|current| unclaimed(current) && keys_follow(current, account));
-            if !back {
-                return Ok(refused);
-            }
+            // This server became the account's home, or kept it: it is the one that speaks for it.
+            return Ok(Some(refused));
         }
         match vault {
             // The home of the account's own personal vault is its authority, and replaces a copy
@@ -1198,11 +1197,11 @@ impl SqlStore {
                 // copy back: one published in a server's place takes that server's own record.
                 let personal = VaultRepo::get_vault(self, Owner::User(account.id)).await?;
                 if personal.is_some_and(|v| v.policy == Policy::Federated)
-                    || copy.is_some_and(|c| {
+                    || copy.as_ref().is_some_and(|c| {
                         c.home != home.0 && (origin.is_some() || c.origin != Some(home.0))
                     })
                 {
-                    return Ok(refused);
+                    return Ok(Some(refused));
                 }
             }
         }
@@ -1210,7 +1209,7 @@ impl SqlStore {
         if let Some(other) = UserRepo::by_email(self, &user.email).await?
             && other.id != user.id
         {
-            return Ok(MemberApply::Refused);
+            return Ok(Some(MemberApply::Refused));
         }
         // Every time is read before anything is written: a record that can't be stored whole is
         // refused whole.
@@ -1227,7 +1226,24 @@ impl SqlStore {
         lock_meta(&txn).await?;
         if account_erased(&txn, account.id).await?.is_some() {
             txn.rollback().await.store()?;
-            return Ok(MemberApply::Unchanged);
+            return Ok(Some(MemberApply::Unchanged));
+        }
+        // Read before the lock: a first password, or an account kept when its server was
+        // unpaired, may have come in between, and this record must not be written over it.
+        let held_user = users::Entity::find_by_id(account.id.0)
+            .one(&txn)
+            .await
+            .store()?
+            .map(users::Model::into_domain)
+            .transpose()?;
+        let held_copy = replicated_accounts::Entity::find_by_id(account.id.0)
+            .one(&txn)
+            .await
+            .store()?;
+        if held_user != existing || held_copy != copy {
+            // Nothing was written: end it, and decide again from what is there now.
+            txn.commit().await.store()?;
+            return Ok(None);
         }
         match &existing {
             None => {
@@ -1304,11 +1320,11 @@ impl SqlStore {
                 changed = true;
             }
         }
-        Ok(if changed {
+        Ok(Some(if changed {
             MemberApply::Applied
         } else {
             MemberApply::Unchanged
-        })
+        }))
     }
 
     /// The account `user` as a member record carries it, whoever speaks for it.

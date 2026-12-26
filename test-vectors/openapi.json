@@ -5091,6 +5091,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "awaitsAdmin": {
+            "description": "This server kept the account after another one stopped sharing it, and no admin has\nallowed it yet: it gets no password, passkey or single sign-on until one does. Left out\notherwise.",
+            "type": "boolean"
+          },
           "canSetFirstPassword": {
             "description": "The account has none and may be given its first: this server took it over from another one\n(`POST /account/password/first/start`).",
             "type": "boolean"

@@ -102,7 +102,7 @@ function describeSpaceError(error: unknown): Described {
     return { id: 'space.error.movedUnseen' };
   }
   if (error instanceof ChainRefused) {
-    return { id: 'space.error.chainRefused', values: { reason: error.reason } };
+    return { id: 'space.error.chainRefused' };
   }
   if (error instanceof AlreadyInSpace) return { id: 'space.error.alreadyIn' };
   if (error instanceof ChainConflict) return { id: 'space.error.chainConflict' };

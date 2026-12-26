@@ -5,6 +5,7 @@ use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::owner_lock::begin_locked;
 use crate::store::SqlStore;
 use crate::tables::admin::user_state;
+use crate::tables::federation_wiring::replicated_accounts;
 use crate::tables::sso::identities;
 use crate::tables::{
     account_bundles, email_changes, email_confirmations, passkeys, pending_erasures, recovery_kits,
@@ -280,6 +281,15 @@ impl UserRepo for SqlStore {
             .await
             .store()?
             .is_some())
+    }
+
+    async fn awaits_admin(&self, id: UserId) -> Result<bool, StoreError> {
+        let me = self.origin();
+        Ok(replicated_accounts::Entity::find_by_id(id.0)
+            .one(self.writer())
+            .await
+            .store()?
+            .is_some_and(|copy| copy.home == me.0 && copy.origin.is_some()))
     }
 
     async fn has_confirmed_sso(&self, id: UserId) -> Result<bool, StoreError> {

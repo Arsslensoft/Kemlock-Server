@@ -5,6 +5,7 @@
 mod common;
 
 use common::{MADE_AT, draft, memory, put, unique_email, user};
+use kemlock_app::admin::AdminUserRepo;
 use kemlock_app::dedup::TagStore;
 use kemlock_app::devices::ApprovalRepo;
 use kemlock_app::ports::{DeviceRepo, ItemStore, RefreshToken, ServerInfo, TokenRepo, UserRepo};
@@ -2067,8 +2068,10 @@ async fn kept_with_what_they_saved(
     );
     assert_eq!(UserRepo::by_id(store, bare).await, Ok(None));
     // What stays is this server's account: its person can set a password here.
+    // An admin says whether they get a password here.
     for user in [saved, sent] {
         assert_eq!(MemberStore::became_home(store, user).await, Ok(true));
+        assert_eq!(UserRepo::awaits_admin(store, user).await, Ok(true));
     }
 }
 
@@ -2109,29 +2112,154 @@ async fn unpairing_takes_no_account_that_saved_something_of_its_own() {
     kept_with_what_they_saved(&store, members.map(|(user, _)| user), item, send).await;
 }
 
+/// Whether the account `user` could be given its first password now. Nothing is changed where it
+/// couldn't.
+async fn takes_a_password(store: &SqlStore, user: UserId) -> bool {
+    let before = UserRepo::by_id(store, user)
+        .await
+        .expect("read")
+        .expect("the account");
+    let mut after = before.clone();
+    after.opaque_record = Some(vec![7; 40]);
+    ProfileRepo::replace_credentials(store, &before, &after)
+        .await
+        .expect("a write")
+}
+
+/// Anyone who homes a space can list a person in it, so a space never makes its home speak for an
+/// account: withdrawn or unpaired, a copy goes to the home of its own vault or is kept.
 #[tokio::test]
-async fn a_withdrawn_copy_that_stays_for_a_space_follows_that_space_s_home() {
+async fn a_kept_account_is_taken_over_by_no_space_and_waits_for_an_admin() {
+    for unpaired in [false, true] {
+        let store = memory().await;
+        let (home, other) = (ServerId::random(), ServerId::random());
+        let (ada, _) = copy_with_a_send(&store, home, other).await;
+        assert!(
+            !takes_a_password(&store, ada).await,
+            "another server's copy"
+        );
+
+        if unpaired {
+            store.forget_peer(home).await.expect("forgotten");
+        } else {
+            gone(
+                VaultErasure::withdraw_vault(
+                    &store,
+                    Owner::User(ada),
+                    home,
+                    1,
+                    &VersionVector::new(),
+                )
+                .await,
+            );
+        }
+
+        // Neither the space's home nor the server it came from speaks for it again.
+        let mut theirs = copy_of(ada, &unique_email("ada"));
+        theirs.wrapped_root_key = vec![0xEE; 100];
+        for by in [other, home] {
+            assert_eq!(
+                store
+                    .apply_member_account(Owner::Space(SpaceId::random()), by, &theirs)
+                    .await,
+                Ok(MemberApply::Refused)
+            );
+        }
+        assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(true));
+        assert!(!takes_a_password(&store, ada).await, "not allowed yet");
+
+        assert_eq!(AdminUserRepo::allow_kept(&store, ada).await, Ok(true));
+        assert_eq!(AdminUserRepo::allow_kept(&store, ada).await, Ok(false));
+        assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(false));
+        assert!(takes_a_password(&store, ada).await);
+    }
+}
+
+/// The server that does the unpairing marks no one as a copy of a server that is gone, and nor
+/// does a space it takes over.
+#[tokio::test]
+async fn copies_of_a_server_that_is_gone_are_kept() {
     let store = memory().await;
-    let (home, other) = (ServerId::random(), ServerId::random());
-    let (ada, _) = copy_with_a_send(&store, home, other).await;
+    let me = ServerInfo::server_id(&store);
 
-    gone(
-        VaultErasure::withdraw_vault(&store, Owner::User(ada), home, 1, &VersionVector::new())
-            .await,
-    );
+    let gone_home = ServerId::random();
+    let (ada, _) = member_copy(&store, gone_home).await;
+    PeerRepo::remove_peer(&store, gone_home)
+        .await
+        .expect("removed");
+    assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(true));
 
-    // The space's home speaks for the account now: before, only the home that withdrew did.
-    let account = copy_of(ada, &unique_email("ada"));
+    let never_paired = ServerId::random();
+    let (bob, space) = member_copy(&store, never_paired).await;
+    let mut promoted = VaultFederation::federated(Owner::Space(space), me, vec![never_paired]);
+    promoted.epoch = 2;
+    store.put_vault(&promoted).await.expect("the promotion");
+    assert_eq!(UserRepo::awaits_admin(&store, bob).await, Ok(true));
+}
+
+/// A record decided on before a first password, and written after it, would take the password
+/// away again; a first password decided on before a record makes the account a copy again would
+/// be written on a copy.
+#[tokio::test]
+async fn a_share_and_a_first_password_are_decided_under_one_lock() {
+    let kept_first = |user: UserId, me: ServerId, from: ServerId| {
+        format!(
+            "UPDATE replicated_accounts SET home = x'{}', origin = x'{}' WHERE user_id = x'{}'; \
+             UPDATE users SET opaque_record = x'0707' WHERE id = x'{}';",
+            me.0.simple(),
+            from.0.simple(),
+            user.0.simple(),
+            user.0.simple()
+        )
+    };
+    let shared_first = |user: UserId, from: ServerId| {
+        format!(
+            "UPDATE replicated_accounts SET home = x'{}', origin = NULL WHERE user_id = x'{}';",
+            from.0.simple(),
+            user.0.simple()
+        )
+    };
+
+    // The record read a copy; the account was kept and given a password before the lock.
+    let (store, dir) = common::file().await;
+    let url = common::file_url(&dir.path().join("kemlock.db"));
+    let me = ServerInfo::server_id(&store);
+    let from = ServerId::random();
+    let (ada, space) = member_copy(&store, from).await;
+    at_the_lock(&url, &kept_first(ada, me, from)).await;
+    let mut newer = copy_of(ada, &unique_email("ada"));
+    newer.wrapped_root_key = vec![0xEE; 100];
     assert_eq!(
         store
-            .apply_member_account(Owner::Space(SpaceId::random()), other, &account)
-            .await,
-        Ok(MemberApply::Applied)
-    );
-    assert_eq!(
-        store
-            .apply_member_account(Owner::Space(SpaceId::random()), home, &account)
+            .apply_member_account(Owner::Space(space), from, &newer)
             .await,
         Ok(MemberApply::Refused)
     );
+    let kept = UserRepo::by_id(&store, ada)
+        .await
+        .expect("read")
+        .expect("the account");
+    assert_eq!(kept.opaque_record, Some(vec![7, 7]));
+    assert_ne!(kept.wrapped_root_key, newer.wrapped_root_key);
+
+    // The first password read an allowed account; it was a copy again before the lock.
+    let (store, dir) = common::file().await;
+    let url = common::file_url(&dir.path().join("kemlock.db"));
+    let (bob, _) = member_copy(&store, from).await;
+    PeerRepo::remove_peer(&store, from).await.expect("removed");
+    assert_eq!(AdminUserRepo::allow_kept(&store, bob).await, Ok(true));
+    at_the_lock(&url, &shared_first(bob, from)).await;
+    assert!(!takes_a_password(&store, bob).await);
+}
+
+/// Has the next write lock run `sql` first, as another writer committed just before would.
+async fn at_the_lock(url: &str, sql: &str) {
+    let db = sea_orm::Database::connect(url)
+        .await
+        .expect("a raw connection");
+    let trigger = format!("CREATE TRIGGER landed AFTER UPDATE ON server_meta BEGIN {sql} END");
+    sea_orm::ConnectionTrait::execute_unprepared(&db, &trigger)
+        .await
+        .expect("the trigger is made");
+    db.close().await.expect("closed");
 }

@@ -18,6 +18,8 @@ export interface ProfileDto {
   hasPassword: boolean;
   /** It has none and may be given its first one here (an account taken over from another server). */
   canSetFirstPassword?: boolean;
+  /** The account was kept from another server and no admin has allowed it yet. */
+  awaitsAdmin?: boolean;
   /** An address change waits for its link to be opened. */
   pendingEmail: string | null;
   /** A second step is on: changing the password or the address asks a fresh proof of it. */

@@ -28,6 +28,9 @@ pub struct AdminUserRow {
     pub last_seen_at: Option<OffsetDateTime>,
     /// The owner deleted the account and its grace period is running; only an admin can cancel it.
     pub erasure_pending: bool,
+    /// Set for an account this server kept after another server stopped sharing it, until an
+    /// admin allows it: that server's address, empty where it is no longer known.
+    pub kept_from: Option<String>,
 }
 
 /// Which accounts to list.
@@ -101,6 +104,10 @@ pub trait AdminUserRepo: Send + Sync {
         user: UserId,
         disabled: Option<(OffsetDateTime, UserId)>,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Allows a kept account ([`AdminUserRow::kept_from`]) an account here. `false` when it was
+    /// not waiting for that.
+    fn allow_kept(&self, user: UserId) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
     /// Whether the account is disabled. Sign-in paths call this: a disabled account signs nobody
     /// in.
