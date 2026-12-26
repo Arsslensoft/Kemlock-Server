@@ -1206,8 +1206,7 @@ where
     };
     state
         .federation
-        .pairings()
-        .confirm(peer, confirmation, now)
+        .confirm_pairing(peer, confirmation, now)
         .await?;
     Ok(Json(peer_dto(&peer_view(&state, peer).await?)))
 }

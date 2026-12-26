@@ -17,7 +17,7 @@ use crate::extra::{Acknowledgement, Leases, StoredOffer};
 use crate::forget::{CANT_FORCE, Forgot, PeerReport};
 use crate::health::{HealthStatus, PeerHealth};
 use crate::home::{self, MAX_REPLICAS, Policy, PromotionRecord, VaultFederation};
-use crate::hub::Pairings;
+use crate::hub::{Confirmation, Pairings};
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use crate::job::{
     Connector, LEASE_SECS, PeerRunner, PeerStatus, RunOutcome, VISIT_DEADLINE, lease_name,
@@ -538,6 +538,21 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
 
     pub fn pairings(&self) -> &Arc<Pairings<S>> {
         &self.pairings
+    }
+
+    /// Ends a pairing the admin confirmed: the peer is stored, and what is remembered of an earlier
+    /// pairing with it is forgotten. A server that is paired over its own row would otherwise be
+    /// called offline until the pause its earlier failures made is over, up to ten minutes, and
+    /// not be told again what it was told before it unpaired.
+    pub async fn confirm_pairing(
+        &self,
+        peer: ServerId,
+        confirmation: Confirmation,
+        now: u64,
+    ) -> Result<Peer> {
+        let paired = self.pairings.confirm(peer, confirmation, now).await?;
+        self.runner.forget(peer);
+        Ok(paired)
     }
 
     fn me(&self) -> ServerId {
@@ -1200,7 +1215,7 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
     /// decided it wasn't. The caller has checked the admin with a step-up token.
     pub async fn clear_contest(&self, peer: ServerId) -> Result<()> {
         self.replica.clear_contest(peer).await?;
-        self.runner.mark_dirty(peer);
+        self.runner.try_soon(peer);
         Ok(())
     }
 
@@ -1239,7 +1254,7 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
     /// addresses from now on. The caller has checked the admin with a step-up token.
     pub async fn approve_address_change(&self, peer: ServerId, seen: &[String]) -> Result<()> {
         self.replica.approve_address_change(peer, seen).await?;
-        self.runner.mark_dirty(peer);
+        self.runner.try_soon(peer);
         Ok(())
     }
 

@@ -482,6 +482,20 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         self.state().dirty.insert(peer);
     }
 
+    /// What kept `peer` from answering may be over: an admin allowed its address, or trusts it
+    /// again. It is visited and probed at the next tick, not at the end of the pause its failures
+    /// made. They still count until it answers.
+    pub fn try_soon(&self, peer: ServerId) {
+        let mut state = self.state();
+        state.dirty.insert(peer);
+        if let Some(status) = state.peers.get_mut(&peer) {
+            status.last_attempt = None;
+        }
+        if let Some(health) = state.health.get_mut(&peer) {
+            health.next_probe_at = 0;
+        }
+    }
+
     /// Forgets what was last found and told of `vault` with `peer`, which holds it no more.
     pub fn forget_vault(&self, peer: ServerId, vault: Owner) {
         let mut state = self.state();
@@ -1654,6 +1668,29 @@ mod tests {
         runner.tick(101).await;
         runner.deliver_key_records(&peer, 102).await;
         assert_eq!(count(), 4);
+    }
+
+    /// An admin who allows a peer's address doesn't wait for the pause its failures made.
+    #[tokio::test]
+    async fn a_peer_an_admin_cleared_is_tried_at_the_next_tick() {
+        let (runner, peer, _) = delivering(TURNED_DOWN).await;
+        let runner = Arc::new(runner);
+        for now in 100..108 {
+            runner.run_peer(peer.id, now).await.expect_err("no answer");
+            runner.probe_peer(peer.id, now).await;
+        }
+        assert!(!runner.due(&peer, 109).await);
+        assert!(runner.probe_tick(109).await.is_empty());
+        // A change that waits for the peer doesn't cut the pause short.
+        runner.mark_dirty(peer.id);
+        assert!(!runner.due(&peer, 109).await);
+        runner.try_soon(peer.id);
+        assert!(runner.due(&peer, 109).await);
+        assert_eq!(runner.probe_tick(109).await, vec![(peer.id, false)]);
+        // It failed again, and is given the longer pause it had.
+        runner.run_peer(peer.id, 109).await.expect_err("no answer");
+        assert!(!runner.due(&peer, 110).await);
+        assert!(runner.probe_tick(110).await.is_empty());
     }
 
     #[tokio::test]

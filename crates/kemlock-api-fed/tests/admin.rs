@@ -13,8 +13,8 @@ use kemlock_federation::message::{Request as FedRequest, Response as FedResponse
 use kemlock_federation::ports::{Peer, PeerRepo as _, VaultRepo as _};
 use kemlock_federation::testing::{draft, identity};
 use kemlock_federation::{
-    Channel, Connector, FedError, Federation, PairingLink, Pairings, PeerRunner, Replica, Suite,
-    unix_now,
+    Channel, Connector, FedError, Federation, HealthStatus, PairingLink, Pairings, PeerRunner,
+    Replica, Suite, unix_now,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -105,6 +105,7 @@ struct Env {
     app: Router,
     replica: Arc<Replica<MemoryStore>>,
     pairings: Arc<Pairings<MemoryStore>>,
+    runner: Arc<PeerRunner<MemoryStore, NoConnector>>,
 }
 
 fn env(seed: u8, link: Arc<dyn PairingLink>) -> Env {
@@ -116,7 +117,7 @@ fn env(seed: u8, link: Arc<dyn PairingLink>) -> Env {
         NoConnector,
         format!("test-{seed}"),
     ));
-    let federation = Federation::new(replica.clone(), runner, pairings.clone());
+    let federation = Federation::new(replica.clone(), runner.clone(), pairings.clone());
     let app = admin_router(AdminState {
         federation,
         gate: Arc::new(Gate),
@@ -126,6 +127,7 @@ fn env(seed: u8, link: Arc<dyn PairingLink>) -> Env {
         app,
         replica,
         pairings,
+        runner,
     }
 }
 
@@ -1079,4 +1081,42 @@ async fn an_unpairing_is_audited_when_it_is_asked_for_and_when_it_is_over() {
             "federation.admin.peer_unpair_refused"
         ]
     );
+}
+
+/// B lost this pairing, and A kept failing to reach it. Once they are paired again A calls B at
+/// once, and doesn't call it offline until the pause its earlier failures made is over.
+#[tokio::test]
+async fn pairing_again_forgets_that_the_peer_did_not_answer() {
+    let b = env(2, Arc::new(Dead));
+    let a = env(1, Arc::new(Loop(b.pairings.clone())));
+    let b_id = b.replica.server_id();
+    let ack = json!({"metadata": true, "deletion": true, "crossBorder": true, "by": "admin"});
+    let pair = async || {
+        let code_path = "/admin/v1/federation/pairing/code";
+        let (_, code) = admin(&b.app, Method::POST, code_path, None).await;
+        let typed = json!({"address": "http://b.example.org", "code": code["code"]});
+        let pairing = "/admin/v1/federation/pairing";
+        let (status, answer) = admin(&a.app, Method::POST, pairing, Some(typed)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let path = format!("/admin/v1/federation/pairings/{}/confirm", b_id.0);
+        let agreed = json!({"fingerprintMatches": true, "acknowledgement": ack});
+        let (status, answer) = admin(&a.app, Method::POST, &path, Some(agreed)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    };
+    pair().await;
+    let now = unix_now();
+    for _ in 0..6 {
+        a.runner
+            .run_peer(b_id, now)
+            .await
+            .expect_err("nobody there");
+        assert_eq!(a.runner.probe_peer(b_id, now).await, Some(false));
+    }
+    assert_eq!(a.runner.health_status(b_id, now), HealthStatus::Offline);
+    assert!(a.runner.probe_tick(now + 1).await.is_empty());
+
+    pair().await;
+    assert!(a.runner.status_of(b_id).is_none());
+    assert_eq!(a.runner.health_status(b_id, now), HealthStatus::Unknown);
+    assert_eq!(a.runner.probe_tick(now + 1).await, vec![(b_id, false)]);
 }
