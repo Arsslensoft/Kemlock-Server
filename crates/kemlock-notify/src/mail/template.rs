@@ -940,11 +940,8 @@ mod tests {
         let elsewhere = text(SignInHint::HomeElsewhere(Some(
             "https://home.example.org".to_owned(),
         )));
-        assert!(
-            elsewhere.contains("home is https://home.example.org"),
-            "{elsewhere}"
-        );
-        assert!(elsewhere.contains("Let Grace know."), "{elsewhere}");
+        assert!(elsewhere.contains("home is https://home.example.org"));
+        assert!(elsewhere.contains("Let Grace know."));
         assert!(text(SignInHint::HomeElsewhere(None)).contains("home is another server"));
     }
 
