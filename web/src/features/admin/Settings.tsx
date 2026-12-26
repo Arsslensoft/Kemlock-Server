@@ -115,6 +115,7 @@ const BOX_HINTS: Record<string, MessageId> = {
   kemlock_push_relay_url: 'admin.settings.hint.kemlock_push_relay_url',
   backup_destination: 'admin.settings.hint.backup_destination',
   backup_recipient: 'admin.settings.hint.backup_recipient',
+  space_chain_external_changes: 'admin.settings.hint.space_chain_external_changes',
 };
 
 /** An example of what goes in a box. */
@@ -135,9 +136,9 @@ const SECRET_EXAMPLES: Record<string, MessageId> = {
   hibp_api_key: 'ph.hibpKey',
 };
 
-/** A switch, a list of domains or a long text keeps the full width of the grid. */
+/** A switch or a list of domains keeps the full width of the grid. */
 function isWide(setting: AdminSetting): boolean {
-  return setting.kind === 'bool' || setting.kind === 'domains' || setting.key === 'security_encryption';
+  return setting.kind === 'bool' || setting.kind === 'domains';
 }
 
 /** One setting as a control: by its kind, with what the server says about it. */
@@ -338,7 +339,8 @@ function Group({
           if (!saving && checked.ok && Object.keys(checked.changes).length > 0) onSave(checked.changes, group);
         }}
       >
-        <div className="adm-g2">
+        {/* A card with one field keeps it in one column, as the cards beside it do. */}
+        <div className="adm-g2 adm-cols-kept">
           {settings.map((setting) => (
             <div key={setting.key} className={isWide(setting) ? 'wide' : undefined}>
               <Field

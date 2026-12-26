@@ -147,11 +147,13 @@ describe('SettingsView', () => {
       value: 'queue',
     });
     view({ settings: [chained] });
-    const select = within(screen.getByLabelText('Member changes from outside Klavidor apps on a chained space'));
+    const select = within(screen.getByLabelText('Member changes made outside Klavidor apps'));
     expect(select.getAllByRole('option').map((option) => option.textContent)).toEqual([
       'Keep for an Owner or Admin to sign',
       'Refuse them',
     ]);
+    // What it means is said under the field, not in the label.
+    expect(screen.getByText(/waits for an Owner or Admin to sign it, or is refused\./)).toBeInTheDocument();
   });
 
   it('keeps secrets out of the page', () => {
