@@ -209,3 +209,6 @@ d1f79bc9389ad90c8e02178ad38a2d9e78220560:web/src/import/sshKey.test.ts:private-k
 # The public half of the example key in age's own documentation, in the backup settings test. Only the
 # commit that named it `key` is read as a secret.
 05f1b7864ea22830bdcf40afebdb4076dd5f73b6:crates/kemlock-app/src/admin/settings.rs:generic-api-key:1178
+
+# A made-up one-time code secret in the test that finds the same code twice.
+b202d917e151f193298637251713651a9a0b3824:web/src/features/vault/twins.test.ts:generic-api-key:33
