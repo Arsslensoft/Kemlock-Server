@@ -35,7 +35,8 @@ use kemlock_domain::{
 };
 use kemlock_federation::extra::{
     AccountStanding, Acknowledgement, BlobSync, ErasureOutbox, FedAdminRepo, Leases, MemberApply,
-    MemberStore, PendingErasure, PromotionMode, StoredOffer, VaultErased, VaultErasure, Withdrawal,
+    MemberStore, OfferWrite, PendingErasure, PromotionMode, StoredOffer, VaultErased, VaultErasure,
+    Withdrawal,
 };
 use kemlock_federation::home::{Policy, VaultFederation};
 use kemlock_federation::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
@@ -466,7 +467,7 @@ impl FedAdminRepo for SqlStore {
         read: &StoredOffer,
         accepted: &StoredOffer,
         vault: &VaultFederation,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<OfferWrite, StoreError> {
         let txn = self.writer().begin().await.store()?;
         lock_meta(&txn).await?;
         // The row is held until the commit, so another offer can't slip in behind the check.
@@ -478,7 +479,7 @@ impl FedAdminRepo for SqlStore {
             .map(vault_offers::Model::into_domain)
             .transpose()?;
         if held.as_ref() != Some(read) {
-            return Ok(false);
+            return Ok(OfferWrite::Changed);
         }
         let now = vault_federation::Entity::find_by_id(owner_parts(read.vault))
             .lock_exclusive()
@@ -487,8 +488,24 @@ impl FedAdminRepo for SqlStore {
             .store()?
             .map(vault_federation::Model::into_domain)
             .transpose()?;
-        if now.is_some_and(|now| now.supersedes(vault)) {
-            return Ok(false);
+        if now.as_ref().is_some_and(|now| now.supersedes(vault)) {
+            return Ok(OfferWrite::Changed);
+        }
+        // Read under the lock: the account may have been kept since the offer was read. Accepting
+        // would hand an account this server speaks for to whoever offered it.
+        if let Owner::User(user) = vault.owner
+            && let Some(copy) = replicated_accounts::Entity::find_by_id(user.0)
+                .one(&txn)
+                .await
+                .store()?
+        {
+            let speaks = match &now {
+                Some(now) if now.policy == Policy::Federated => now.home,
+                _ => ServerId(copy.home),
+            };
+            if speaks == ReplicaStore::server_id(self) {
+                return Ok(OfferWrite::SpokenForHere);
+            }
         }
         write_vault(&txn, vault).await?;
         write_offer(&txn, accepted).await?;
@@ -502,7 +519,7 @@ impl FedAdminRepo for SqlStore {
                 .store()?;
         }
         txn.commit().await.store()?;
-        Ok(true)
+        Ok(OfferWrite::Written)
     }
 
     async fn offer(&self, vault: Owner) -> Result<Option<StoredOffer>, StoreError> {
@@ -967,18 +984,26 @@ impl MemberStore for SqlStore {
         devices: &[SignedOutDevice],
     ) -> Result<u64, StoreError> {
         let me = ReplicaStore::server_id(self);
-        // Only a copy, and not one this server speaks for.
-        let Some(copy) = self.copy_row(user).await?.filter(|copy| copy.home != me.0) else {
+        // Only a copy.
+        let Some(copy) = self.copy_row(user).await? else {
             return Ok(0);
         };
-        // A space's home has no say over an account whose personal vault is federated here. Over
-        // any other, only when it speaks for the copy itself, or the space has the word of the
-        // server that does.
-        let personal = VaultRepo::get_vault(self, Owner::User(user)).await?;
-        if personal.is_some_and(|v| v.policy == Policy::Federated)
-            || (copy.home != signer.0 && !vouched.contains(&ServerId(copy.home)))
-        {
-            return Ok(0);
+        // Kept and still waiting for an admin: the server it was kept from may go on signing its
+        // devices out, and nothing else. A device signed out there must not go on signing in here.
+        if !(copy.home == me.0 && copy.origin == Some(signer.0)) {
+            // Not one this server speaks for.
+            if copy.home == me.0 {
+                return Ok(0);
+            }
+            // A space's home has no say over an account whose personal vault is federated here.
+            // Over any other, only when it speaks for the copy itself, or the space has the word
+            // of the server that does.
+            let personal = VaultRepo::get_vault(self, Owner::User(user)).await?;
+            if personal.is_some_and(|v| v.policy == Policy::Federated)
+                || (copy.home != signer.0 && !vouched.contains(&ServerId(copy.home)))
+            {
+                return Ok(0);
+            }
         }
         let mut gone = 0;
         for signed_out in devices {

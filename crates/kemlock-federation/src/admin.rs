@@ -14,7 +14,7 @@ use crate::descriptor::{Descriptor, KEM_ROTATION_SECS, SignedDescriptor, kem_key
 use crate::error::{FedError, Result};
 use crate::eventsync::PeerEvent;
 use crate::extra::{Acknowledgement, Leases, StoredOffer};
-use crate::forget::{CANT_FORCE, PeerReport};
+use crate::forget::{CANT_FORCE, Forgot, PeerReport};
 use crate::health::{HealthStatus, PeerHealth};
 use crate::home::{self, MAX_REPLICAS, Policy, PromotionRecord, VaultFederation};
 use crate::hub::Pairings;
@@ -647,18 +647,20 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
         };
         if stored.state == PeerState::Paired {
             let sent = turn.sent.clone();
+            // The peer answered the notice with a refusal: the one failure that is an answer.
+            let refused = AtomicBool::new(false);
             let asking = async {
                 if anyway {
                     // The admin accepts the loss: nothing is taken back, and a server that is
                     // slow or hostile holds this up only briefly.
-                    let asking = self.ask_to_forget(&stored, &[], &sent);
+                    let asking = self.ask_to_forget(&stored, &[], &sent, &refused);
                     match tokio::time::timeout(ANYWAY_WAIT, asking).await {
                         Ok(asked) => asked,
                         Err(_) => Err(FedError::Remote(NO_ANSWER_IN_TIME.to_owned())),
                     }
                 } else {
                     let held = self.replica.held_by(peer).await?;
-                    match self.ask_to_forget(&stored, &held, &sent).await {
+                    match self.ask_to_forget(&stored, &held, &sent, &refused).await {
                         // Once the notice left, everything was taken back.
                         Err(e)
                             if !matches!(e, FedError::WouldLose { .. })
@@ -690,8 +692,10 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
                 }
                 Err(e @ FedError::WouldLose { .. }) => return Err(e),
                 Err(e) => {
-                    let timed_out = matches!(&e, FedError::Remote(why) if why == NO_ANSWER_IN_TIME);
-                    report.no_answer = sent_before || (timed_out && sent.load(Ordering::SeqCst));
+                    // Once the notice left, a timeout or a connection that dropped says nothing
+                    // about whether the peer is deleting.
+                    report.no_answer = !refused.load(Ordering::SeqCst)
+                        && (sent_before || sent.load(Ordering::SeqCst));
                     report.detail = Some(e.to_string());
                 }
             }
@@ -707,6 +711,7 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
         peer: &Peer,
         held: &[Owner],
         sent: &AtomicBool,
+        refused: &AtomicBool,
     ) -> Result<PeerReport> {
         let connector = self.runner.connector();
         let mut channel = connector.connect(peer).await?;
@@ -733,7 +738,12 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
             let asking = self.replica.ask_to_forget(&mut channel, peer.id);
             sent.store(true, Ordering::SeqCst);
             match tokio::time::timeout(NOTICE_WAIT, asking).await {
-                Ok(asked) => asked,
+                Ok(Ok(Forgot::Deleted(report))) => Ok(report),
+                Ok(Ok(Forgot::Refused(why))) => {
+                    refused.store(true, Ordering::SeqCst);
+                    Err(FedError::Remote(why))
+                }
+                Ok(Err(e)) => Err(e),
                 Err(_) => Err(FedError::Remote(NO_ANSWER_IN_TIME.to_owned())),
             }
         };

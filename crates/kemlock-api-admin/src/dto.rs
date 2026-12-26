@@ -238,6 +238,9 @@ pub struct AdminUserDto {
     /// admin allows it (`POST /admin/v1/users/{id}/allow`): that server's address, empty where it
     /// is no longer known.
     pub kept_from: Option<String>,
+    /// That server is paired and the account has no password here, so it can look after it
+    /// again (`POST /admin/v1/users/{id}/give-back`).
+    pub can_return: bool,
 }
 
 impl From<&AdminUserRow> for AdminUserDto {
@@ -258,6 +261,7 @@ impl From<&AdminUserRow> for AdminUserDto {
             last_seen_at: u.last_seen_at.map(secs),
             erasure_pending: u.erasure_pending,
             kept_from: u.kept_from.clone(),
+            can_return: u.can_return,
         }
     }
 }

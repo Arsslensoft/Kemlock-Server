@@ -4,6 +4,7 @@
 //! Lists the console shows are read as a few small columns and put together here, so a page of
 //! accounts never loads a sealed private key and the code is the same on every backend.
 
+use super::federation::lock_meta;
 use super::federation_forget::former_peer_key;
 use super::privacy::{let_copy_return, mark_account_erased};
 use crate::convert::utc;
@@ -30,6 +31,7 @@ use kemlock_app::admin::{
 };
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{DeviceId, Email, Owner, Role, SpaceId, UserId};
+use kemlock_federation::ports::PeerState;
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
@@ -165,7 +167,8 @@ impl SqlStore {
                     two_step: two_step.contains(&id),
                     last_seen_at: seen,
                     erasure_pending: erasing.contains(&id),
-                    kept_from: kept.get(&id).cloned(),
+                    kept_from: kept.get(&id).map(|(name, _)| name.clone()),
+                    can_return: kept.get(&id).is_some_and(|(_, can)| *can),
                 })
             })
             .collect()
@@ -174,8 +177,12 @@ impl SqlStore {
 
 impl SqlStore {
     /// Of `users`, the ones kept from another server that no admin has allowed yet, with that
-    /// server's address (empty where it is no longer known).
-    async fn kept_from_names(&self, users: &[Uuid]) -> Result<HashMap<Uuid, String>, StoreError> {
+    /// server's address (empty where it is no longer known) and whether the account can be given
+    /// back to it: that server is paired now and the account has no password here.
+    async fn kept_from_names(
+        &self,
+        users: &[Uuid],
+    ) -> Result<HashMap<Uuid, (String, bool)>, StoreError> {
         let me = self.origin();
         let waiting: Vec<(Uuid, Uuid)> = replicated_accounts::Entity::find()
             .filter(replicated_accounts::Column::UserId.is_in(users.to_vec()))
@@ -186,29 +193,38 @@ impl SqlStore {
             .into_iter()
             .filter_map(|copy| copy.origin.map(|origin| (copy.user_id, origin)))
             .collect();
-        let mut names: HashMap<Uuid, String> = HashMap::new();
+        let mut names: HashMap<Uuid, (String, bool)> = HashMap::new();
         let mut kept = HashMap::new();
         for (user, origin) in waiting {
-            let name = match names.get(&origin) {
-                Some(name) => name.clone(),
+            let (name, paired) = match names.get(&origin) {
+                Some(known) => known.clone(),
                 None => {
-                    let paired = peers::Entity::find_by_id(origin)
+                    let peer = peers::Entity::find_by_id(origin)
                         .one(self.reader())
                         .await
-                        .store()?
-                        .and_then(|peer| peer.addresses.lines().next().map(str::to_owned));
-                    let name = match paired {
+                        .store()?;
+                    let paired = peer
+                        .as_ref()
+                        .is_some_and(|peer| peer.state == PeerState::Paired.as_str());
+                    let address =
+                        peer.and_then(|peer| peer.addresses.lines().next().map(str::to_owned));
+                    let name = match address {
                         Some(address) => address,
                         None => self
                             .setting(&former_peer_key(origin))
                             .await?
                             .unwrap_or_default(),
                     };
-                    names.insert(origin, name.clone());
-                    name
+                    names.insert(origin, (name.clone(), paired));
+                    (name, paired)
                 }
             };
-            kept.insert(user, name);
+            let without_password = users::Entity::find_by_id(user)
+                .one(self.reader())
+                .await
+                .store()?
+                .is_some_and(|account| account.opaque_record.is_none());
+            kept.insert(user, (name, paired && without_password));
         }
         Ok(kept)
     }
@@ -216,6 +232,8 @@ impl SqlStore {
 
 impl AdminUserRepo for SqlStore {
     async fn allow_kept(&self, user: UserId) -> Result<bool, StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        lock_meta(&txn).await?;
         let allowed = replicated_accounts::Entity::update_many()
             .col_expr(
                 replicated_accounts::Column::Origin,
@@ -224,10 +242,78 @@ impl AdminUserRepo for SqlStore {
             .filter(replicated_accounts::Column::UserId.eq(user.0))
             .filter(replicated_accounts::Column::Home.eq(self.origin().0))
             .filter(replicated_accounts::Column::Origin.is_not_null())
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
-        Ok(allowed.rows_affected > 0)
+        if allowed.rows_affected == 0 {
+            txn.rollback().await.store()?;
+            return Ok(false);
+        }
+        // Whoever held the account as a copy could leave ways back into it. None of them is
+        // carried into an account of this server: the person adds their own again.
+        passkeys::Entity::delete_many()
+            .filter(passkeys::Column::UserId.eq(user.0))
+            .exec(&txn)
+            .await
+            .store()?;
+        sso::identities::Entity::delete_many()
+            .filter(sso::identities::Column::UserId.eq(user.0))
+            .exec(&txn)
+            .await
+            .store()?;
+        recovery_kits::Entity::delete_many()
+            .filter(recovery_kits::Column::UserId.eq(user.0))
+            .exec(&txn)
+            .await
+            .store()?;
+        emergency_access::Entity::delete_many()
+            .filter(emergency_access::Column::GrantorId.eq(user.0))
+            .exec(&txn)
+            .await
+            .store()?;
+        txn.commit().await.store()?;
+        Ok(true)
+    }
+
+    async fn give_back_kept(&self, user: UserId) -> Result<bool, StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        // A first password takes the same lock: it is either seen here, or finds a copy.
+        lock_meta(&txn).await?;
+        let origin = replicated_accounts::Entity::find_by_id(user.0)
+            .one(&txn)
+            .await
+            .store()?
+            .filter(|copy| copy.home == self.origin().0)
+            .and_then(|copy| copy.origin);
+        let paired = match origin {
+            Some(origin) => peers::Entity::find_by_id(origin)
+                .one(&txn)
+                .await
+                .store()?
+                .is_some_and(|peer| peer.state == PeerState::Paired.as_str()),
+            None => false,
+        };
+        let without_password = users::Entity::find_by_id(user.0)
+            .one(&txn)
+            .await
+            .store()?
+            .is_some_and(|account| account.opaque_record.is_none());
+        let (Some(origin), true) = (origin, paired && without_password) else {
+            txn.rollback().await.store()?;
+            return Ok(false);
+        };
+        replicated_accounts::Entity::update_many()
+            .col_expr(replicated_accounts::Column::Home, Expr::value(origin))
+            .col_expr(
+                replicated_accounts::Column::Origin,
+                Expr::value(Option::<Uuid>::None),
+            )
+            .filter(replicated_accounts::Column::UserId.eq(user.0))
+            .exec(&txn)
+            .await
+            .store()?;
+        txn.commit().await.store()?;
+        Ok(true)
     }
 
     async fn list_users(&self, query: &UserQuery) -> Result<UserPage, StoreError> {

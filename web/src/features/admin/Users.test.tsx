@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { cleanup, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '@/test/render';
@@ -94,8 +94,27 @@ describe('UsersView', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Allow an account here' }));
     expect(onAction).not.toHaveBeenCalled();
     const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/Its passkeys, single sign-on links, Recovery Kit and emergency contacts are removed\./)).toBeInTheDocument();
+    expect(within(dialog).getByText(/already listed on it keeps? working\./)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Allow an account here' }));
     expect(onAction).toHaveBeenCalledWith('allow', kept);
+  });
+
+  it('gives a kept account back to its server only where that can be done', async () => {
+    const kept = { ...(USERS[1] as (typeof USERS)[number]), keptFrom: 'https://vault.example.org:8443', canReturn: false };
+    view({ users: [kept] });
+    await openMenu('Jordan Lee');
+    expect(screen.queryByRole('menuitem', { name: /look after it again/ })).not.toBeInTheDocument();
+    cleanup();
+    const back = { ...kept, canReturn: true };
+    const { onAction } = view({ users: [back] });
+    const user = userEvent.setup();
+    await openMenu('Jordan Lee');
+    await user.click(screen.getByRole('menuitem', { name: 'Let vault.example.org:8443 look after it again' }));
+    expect(onAction).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Let vault.example.org:8443 look after it again' }));
+    expect(onAction).toHaveBeenCalledWith('give-back', back);
   });
 
   it('offers no two-step reset to someone with none', async () => {

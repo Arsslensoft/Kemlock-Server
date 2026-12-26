@@ -31,6 +31,9 @@ pub struct AdminUserRow {
     /// Set for an account this server kept after another server stopped sharing it, until an
     /// admin allows it: that server's address, empty where it is no longer known.
     pub kept_from: Option<String>,
+    /// The server it was kept from can look after it again: it is paired now, and the account
+    /// has no password here.
+    pub can_return: bool,
 }
 
 /// Which accounts to list.
@@ -108,6 +111,11 @@ pub trait AdminUserRepo: Send + Sync {
     /// Allows a kept account ([`AdminUserRow::kept_from`]) an account here. `false` when it was
     /// not waiting for that.
     fn allow_kept(&self, user: UserId) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Makes the server the account was kept from speak for it again, while it still waits for
+    /// an admin, has no password here and that server is paired. `false` otherwise.
+    fn give_back_kept(&self, user: UserId)
+    -> impl Future<Output = Result<bool, StoreError>> + Send;
 
     /// Whether the account is disabled. Sign-in paths call this: a disabled account signs nobody
     /// in.

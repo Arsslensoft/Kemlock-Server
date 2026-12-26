@@ -160,6 +160,8 @@ export interface AdminUser {
    * allows it: that server's address, empty where it is no longer known.
    */
   keptFrom?: string | null;
+  /** That server is paired and the account has no password here: it can look after it again. */
+  canReturn?: boolean;
 }
 
 /**
@@ -941,6 +943,9 @@ export function createAdminApi(api: AdminTransport) {
       act('POST', `/users/${id}/${disabled ? 'disable' : 'enable'}`, undefined, token),
     /** `POST /admin/v1/users/{id}/allow`: a kept account may now set a password here. */
     allowUser: (id: string, token?: string) => act('POST', `/users/${id}/allow`, undefined, token),
+    /** `POST /admin/v1/users/{id}/give-back`: the server it was kept from looks after it again. */
+    giveBackUser: (id: string, token?: string) =>
+      act('POST', `/users/${id}/give-back`, undefined, token),
     /** `POST /admin/v1/users/{id}/reset-two-step` */
     resetTwoStep: (id: string, token?: string) =>
       act('POST', `/users/${id}/reset-two-step`, undefined, token),

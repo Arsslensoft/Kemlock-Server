@@ -20,6 +20,7 @@ use kemlock_app::privacy::ErasedRows;
 use kemlock_domain::{Owner, ServerId, SpaceId, UserId};
 use kemlock_federation::forget::{Forgetting, Forgotten};
 use kemlock_federation::home::Policy;
+use kemlock_federation::message::OfferState;
 use kemlock_federation::ports::{ReplicaStore, VaultRepo};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
@@ -107,6 +108,23 @@ pub(super) async fn keep_copy(
             Expr::value(Some(gone.0)),
         )
         .filter(replicated_accounts::Column::UserId.eq(user.0))
+        .exec(txn)
+        .await
+        .store()?;
+    drop_pending_offers(txn, user).await
+}
+
+/// Drops an offer of `user`'s personal vault that still waits for this server's admin: asked while
+/// the account was a copy, it must not take the account now that this server speaks for it.
+pub(super) async fn drop_pending_offers(
+    txn: &DatabaseTransaction,
+    user: UserId,
+) -> Result<(), StoreError> {
+    let (owner_type, owner_id) = owner_parts(Owner::User(user));
+    vault_offers::Entity::delete_many()
+        .filter(vault_offers::Column::OwnerType.eq(owner_type))
+        .filter(vault_offers::Column::OwnerId.eq(owner_id))
+        .filter(vault_offers::Column::State.eq(OfferState::Pending.as_str()))
         .exec(txn)
         .await
         .store()?;

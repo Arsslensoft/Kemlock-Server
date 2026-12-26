@@ -81,16 +81,21 @@ merged changes by their commit titles. This file keeps the summary that people r
 - **An account kept after a copy is removed can be used here.** It stayed marked as a copy, so no
   first password could be set and the last lost device locked it for good. It now belongs to this
   server, shows as "Kept from" that server under Users, and gets a password or a passkey once an
-  admin allows it.
+  admin allows it. Allowing it removes the passkeys, single sign-on links, Recovery Kit and
+  emergency contacts it had; the person adds them again. Until then, a device the other server signs
+  out stops signing in here too, and an admin can let that server look after the account again once
+  it is paired.
 - **A shared space can no longer take over a copied account.** When a copy was removed, the server
   of any space that listed the person could replace their keys and devices. Only the server of their
-  own vault can. A kept account is not taken back by a server that shares a space again.
+  own vault can. A kept account is not taken back by a server that shares a space again, and an
+  offer of its vault made earlier can't be accepted.
 - **A share that lands as a first password is set no longer removes the password.**
 - **Unpairing from this server releases the accounts it had copied**, which stayed marked as copies
   of a server that was gone.
 - **"Unpair anyway" says when the other server was asked and has not answered yet**, and it now works
   while a normal unpairing of that server is still running. The audit log records the request before
-  anything is sent.
+  anything is sent. A normal unpairing says the same when the connection drops or runs out of time
+  after the other server was asked.
 - The advice about files too large to take back says which ones a higher size limit helps with.
 - A refused change to a space's rules is explained in a plain sentence.
 - **A copy its home no longer shares is said so.** After a pairing was ended and made again, the

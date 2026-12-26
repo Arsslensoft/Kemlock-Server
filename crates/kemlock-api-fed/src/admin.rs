@@ -245,6 +245,15 @@ impl From<FedError> for ApiError {
                         .to_owned(),
                 ),
             ),
+            FedError::AccountKeptHere => ApiError::new(
+                StatusCode::CONFLICT,
+                "account-kept-here",
+                "This server looks after the account",
+                Some(
+                    "this server looks after this account, so another server can't take it over"
+                        .to_owned(),
+                ),
+            ),
             FedError::WouldLose {
                 vaults,
                 unreachable,

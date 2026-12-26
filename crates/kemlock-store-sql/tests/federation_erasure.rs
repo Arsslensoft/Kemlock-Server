@@ -8,29 +8,34 @@ use common::{MADE_AT, draft, memory, put, unique_email, user};
 use kemlock_app::admin::AdminUserRepo;
 use kemlock_app::dedup::TagStore;
 use kemlock_app::devices::ApprovalRepo;
+use kemlock_app::emergency::EmergencyRepo;
+use kemlock_app::passkeys::PasskeyRepo;
 use kemlock_app::ports::{DeviceRepo, ItemStore, RefreshToken, ServerInfo, TokenRepo, UserRepo};
 use kemlock_app::privacy::{AccountEraser, PrivacyLog};
 use kemlock_app::profile::ProfileRepo;
+use kemlock_app::recovery_kit::RecoveryKitRepo;
 use kemlock_app::sends::SendRepo;
 use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
 use kemlock_app::sso::{SsoIdentity, SsoIdentityRepo, SsoSettings, SsoSettingsRepo};
 use kemlock_domain::sends::{SendId, SendKind, SendRecord};
 use kemlock_domain::spaces::{CustomPermissions, Member, MemberState, Space, SpaceRole};
-use kemlock_domain::unlock::{ApprovalId, ApprovalState, AuthRequest};
+use kemlock_domain::unlock::{
+    ApprovalId, ApprovalState, AuthRequest, EmergencyGrant, EmergencyKind, GrantId,
+};
 use kemlock_domain::{
-    DedupTag, DeviceId, DeviceKind, Email, EmailChange, ItemId, Owner, Revision, Role, ServerId,
-    SpaceId, TagSet, User, UserId, VersionVector,
+    DedupTag, DeviceId, DeviceKind, Email, EmailChange, ItemId, Owner, Passkey, PasskeyId,
+    RecoveryKit, Revision, Role, ServerId, SpaceId, TagSet, User, UserId, VersionVector,
 };
 use kemlock_federation::eventsync::{EventSync, LogEntry};
 use kemlock_federation::extra::{
-    AccountStanding, ErasureOutbox, FedAdminRepo, MemberApply, MemberStore, StoredOffer,
-    VaultErased, VaultErasure, Withdrawal,
+    AccountStanding, ErasureOutbox, FedAdminRepo, MemberApply, MemberStore, OfferWrite,
+    StoredOffer, VaultErased, VaultErasure, Withdrawal,
 };
 use kemlock_federation::forget::Forgetting as _;
 use kemlock_federation::home::VaultFederation;
-use kemlock_federation::members::{MemberAccount, MemberDevice};
+use kemlock_federation::members::{MemberAccount, MemberDevice, SignedOutDevice};
 use kemlock_federation::message::OfferState;
-use kemlock_federation::ports::{PeerRepo, ReplicaStore, VaultRepo};
+use kemlock_federation::ports::{Peer, PeerRepo, PeerState, ReplicaStore, VaultRepo};
 use kemlock_federation::relay::{LearnedKey, OriginKeys};
 use kemlock_federation::sendsync::{SendApply, SendSync};
 use kemlock_store_sql::SqlStore;
@@ -2262,4 +2267,247 @@ async fn at_the_lock(url: &str, sql: &str) {
         .await
         .expect("the trigger is made");
     db.close().await.expect("closed");
+}
+
+async fn pair(store: &SqlStore, id: ServerId) {
+    PeerRepo::insert_peer(
+        store,
+        &Peer {
+            id,
+            operator: "Office".to_owned(),
+            identity_key: id.0.as_bytes().to_vec(),
+            addresses: vec!["https://office.example.org".to_owned()],
+            suites: Vec::new(),
+            state: PeerState::Paired,
+            paired_at: 1,
+            last_seen: None,
+        },
+    )
+    .await
+    .expect("paired");
+}
+
+/// A copy that saved something here, so an unpairing keeps it.
+async fn saved_copy(store: &SqlStore, home: ServerId) -> (UserId, SpaceId) {
+    let (ada, space) = member_copy(store, home).await;
+    put(store, draft(ItemId::random(), Owner::User(ada), None, 1)).await;
+    (ada, space)
+}
+
+/// An offer made while the account was a copy, or after it was kept, must not hand it to whoever
+/// offers its vault: accepting one would let that server replace its keys and devices.
+#[tokio::test]
+async fn an_offer_can_not_take_an_account_this_server_kept() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let (from, hostile) = (ServerId::random(), ServerId::random());
+    let (ada, _) = saved_copy(&store, from).await;
+    let vault = Owner::User(ada);
+    let offer = StoredOffer {
+        vault,
+        home: hostile,
+        epoch: 1,
+        replicas: vec![me],
+        state: OfferState::Pending,
+        received_at: 1,
+    };
+    store.put_offer(&offer).await.expect("offered");
+
+    store.forget_peer(from).await.expect("forgotten");
+    assert_eq!(store.offer(vault).await.expect("read"), None, "dropped");
+
+    // The same offer again, before and after an admin allows the account.
+    for allowed in [false, true] {
+        if allowed {
+            assert_eq!(AdminUserRepo::allow_kept(&store, ada).await, Ok(true));
+        }
+        store.put_offer(&offer).await.expect("offered again");
+        let accepted = StoredOffer {
+            state: OfferState::Accepted,
+            ..offer.clone()
+        };
+        let settings = VaultFederation::federated(vault, hostile, vec![me]);
+        assert_eq!(
+            store
+                .accept_stored_offer(&offer, &accepted, &settings)
+                .await,
+            Ok(OfferWrite::SpokenForHere)
+        );
+        assert_eq!(store.get_vault(vault).await.expect("read"), None);
+        assert_eq!(
+            store.account_standing(ada).await,
+            Ok(AccountStanding::Local)
+        );
+    }
+}
+
+/// While an account waits for an admin, the server it was kept from may still sign its devices
+/// out, and an admin may let that server look after it again once it is paired.
+#[tokio::test]
+async fn a_kept_account_still_loses_devices_its_server_signs_out_and_can_be_given_back() {
+    let store = memory().await;
+    let (from, other) = (ServerId::random(), ServerId::random());
+    let (ada, _) = saved_copy(&store, from).await;
+    let account = UserRepo::by_id(&store, ada)
+        .await
+        .expect("read")
+        .expect("the account");
+    let phone = DeviceId::random();
+    signed_in(&store, &account, phone, "phone-jkt").await;
+    let listed = [SignedOutDevice {
+        id: phone,
+        registered_at: MADE_AT.unix_timestamp(),
+        jkt: Some("phone-jkt".to_owned()),
+    }];
+    store.forget_peer(from).await.expect("forgotten");
+    assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(true));
+    assert_eq!(
+        AdminUserRepo::give_back_kept(&store, ada).await,
+        Ok(false),
+        "not paired"
+    );
+
+    pair(&store, from).await;
+    let row = AdminUserRepo::user_row(&store, ada)
+        .await
+        .expect("read")
+        .expect("a row");
+    assert!(row.can_return);
+    assert_eq!(
+        store
+            .sign_out_copied_devices(other, ada, &[from], &listed)
+            .await,
+        Ok(0),
+        "only the server it was kept from"
+    );
+    assert_eq!(
+        store.sign_out_copied_devices(from, ada, &[], &listed).await,
+        Ok(1)
+    );
+    assert!(
+        DeviceRepo::get(&store, phone)
+            .await
+            .expect("read")
+            .is_none()
+    );
+    assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(true));
+
+    assert_eq!(AdminUserRepo::give_back_kept(&store, ada).await, Ok(true));
+    assert_eq!(
+        store.account_standing(ada).await,
+        Ok(AccountStanding::Copy(from))
+    );
+    assert_eq!(UserRepo::awaits_admin(&store, ada).await, Ok(false));
+    assert_eq!(AdminUserRepo::give_back_kept(&store, ada).await, Ok(false));
+
+    // Not one that was allowed, and not one with a password here.
+    let third = ServerId::random();
+    pair(&store, third).await;
+    let (bob, _) = saved_copy(&store, third).await;
+    let (cat, _) = saved_copy(&store, third).await;
+    PeerRepo::remove_peer(&store, third).await.expect("removed");
+    pair(&store, third).await;
+    assert_eq!(AdminUserRepo::allow_kept(&store, bob).await, Ok(true));
+    assert_eq!(AdminUserRepo::give_back_kept(&store, bob).await, Ok(false));
+    let mut kept = UserRepo::by_id(&store, cat)
+        .await
+        .expect("read")
+        .expect("the account");
+    kept.opaque_record = Some(vec![7; 40]);
+    UserRepo::update(&store, &kept)
+        .await
+        .expect("a password from before it was kept");
+    assert_eq!(AdminUserRepo::give_back_kept(&store, cat).await, Ok(false));
+}
+
+/// Whoever held the account as a copy could leave ways back into it: allowing it here takes them
+/// away.
+#[tokio::test]
+async fn allowing_a_kept_account_takes_away_the_ways_back_into_it() {
+    let store = memory().await;
+    let from = ServerId::random();
+    let (ada, _) = saved_copy(&store, from).await;
+    let mut credential = from.0.as_bytes().to_vec();
+    credential.resize(32, 0xab);
+    PasskeyRepo::insert_passkey(
+        &store,
+        &Passkey {
+            id: PasskeyId::random(),
+            user: ada,
+            credential_id: credential,
+            name: "Key".to_owned(),
+            credential: br#"{"cred_id":"x","counter":0}"#.to_vec(),
+            prf_wrap: None,
+            created_at: MADE_AT,
+            last_used_at: None,
+        },
+    )
+    .await
+    .expect("a passkey");
+    SsoIdentityRepo::insert_identity(
+        &store,
+        &SsoIdentity {
+            issuer: "https://idp.example.org".to_owned(),
+            subject: ada.0.to_string(),
+            user: ada,
+            email: unique_email("sso"),
+            linked_at: MADE_AT,
+            last_login_at: MADE_AT,
+            confirmed: true,
+        },
+    )
+    .await
+    .expect("linked");
+    RecoveryKitRepo::insert_recovery_kit(
+        &store,
+        ada,
+        &RecoveryKit {
+            kit_id: "ABCDEFGH".to_owned(),
+            wrapped_key: vec![3; 92],
+            key_version: 1,
+            created_at: MADE_AT,
+        },
+    )
+    .await
+    .expect("a kit");
+    let contact = EmergencyGrant::invite(
+        GrantId::random(),
+        ada,
+        Email::parse(&unique_email("contact")).expect("an address"),
+        EmergencyKind::Takeover,
+        7,
+        MADE_AT,
+    )
+    .expect("a grant");
+    EmergencyRepo::insert_grant(&store, &contact)
+        .await
+        .expect("invited");
+    let held = || async {
+        (
+            PasskeyRepo::passkeys_of(&store, ada)
+                .await
+                .expect("list")
+                .len(),
+            SsoIdentityRepo::identities_of(&store, ada)
+                .await
+                .expect("list")
+                .len(),
+            RecoveryKitRepo::recovery_kit(&store, ada)
+                .await
+                .expect("read")
+                .is_some(),
+            EmergencyRepo::grants_of_grantor(&store, ada)
+                .await
+                .expect("list")
+                .len(),
+        )
+    };
+
+    // Not kept: nothing is allowed, and nothing goes.
+    assert_eq!(AdminUserRepo::allow_kept(&store, ada).await, Ok(false));
+    assert_eq!(held().await, (1, 1, true, 1));
+
+    store.forget_peer(from).await.expect("forgotten");
+    assert_eq!(AdminUserRepo::allow_kept(&store, ada).await, Ok(true));
+    assert_eq!(held().await, (0, 0, false, 0));
 }

@@ -262,7 +262,34 @@ where
                 ip,
                 "admin.user.allow",
                 Some(user.to_string()),
-                "allowed an account kept from another server",
+                "allowed an account kept from another server, without the passkeys, single \
+                 sign-on links, recovery kit and emergency contacts it had",
+            )
+            .await;
+        Ok(())
+    }
+
+    /// Hands an account kept from another server back to it, which may look after it again as it
+    /// did: it is a copy once more.
+    pub async fn give_back(
+        &self,
+        actor: &Actor,
+        ip: Option<IpAddr>,
+        user: UserId,
+    ) -> Result<(), AdminError> {
+        self.target(user).await?;
+        if !self.repos.give_back_kept(user).await? {
+            return Err(AdminError::State(
+                "this account can't be given back to the server it was kept from",
+            ));
+        }
+        self.audit()
+            .record(
+                actor,
+                ip,
+                "admin.user.give_back",
+                Some(user.to_string()),
+                "let the server an account was kept from look after it again",
             )
             .await;
         Ok(())

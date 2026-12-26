@@ -144,11 +144,16 @@ impl FakeAdmin {
             last_seen_at: devices.iter().map(|d| d.last_seen_at).max(),
             erasure_pending: self.lock().pending_erasures.contains(&user.id),
             kept_from: None,
+            can_return: false,
         }
     }
 }
 
 impl AdminUserRepo for FakeAdmin {
+    async fn give_back_kept(&self, _user: UserId) -> Result<bool, StoreError> {
+        Ok(false)
+    }
+
     async fn allow_kept(&self, _user: UserId) -> Result<bool, StoreError> {
         Ok(false)
     }

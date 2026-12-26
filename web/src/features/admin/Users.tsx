@@ -15,12 +15,17 @@ import { relative } from './format';
 import { useReauth } from './reauth';
 import { ErrorNotice, LoadFailed, Loading, PageHead, SelectBox, TextBox } from './ui';
 
-export type UserAction = 'allow' | 'sign-out' | 'disable' | 'enable' | 'reset-two-step' | 'erase' | 'cancel-erasure';
+export type UserAction = 'allow' | 'give-back' | 'sign-out' | 'disable' | 'enable' | 'reset-two-step' | 'erase' | 'cancel-erasure';
 export type InviteAction = 'resend' | 'revoke';
 
 /** What is asked about first: it cuts someone off, or can't be undone. */
 const ASKS = {
-  allow: { title: 'admin.users.allow.title', body: ['admin.users.allow.body'], confirm: 'admin.users.allow' },
+  allow: {
+    title: 'admin.users.allow.title',
+    body: ['admin.users.allow.body', 'admin.users.allow.removed', 'admin.users.allow.devices'],
+    confirm: 'admin.users.allow',
+  },
+  'give-back': { title: 'admin.users.giveBack.title', body: ['admin.users.giveBack.body'], confirm: 'admin.users.giveBack' },
   'sign-out': { title: 'admin.users.signOut.title', body: ['admin.users.signOut.body'], confirm: 'admin.users.signOut' },
   disable: { title: 'admin.users.disable.title', body: ['admin.users.disable.body'], confirm: 'admin.users.disable' },
   'reset-two-step': {
@@ -32,6 +37,11 @@ const ASKS = {
 } satisfies Partial<Record<UserAction, { title: MessageId; body: MessageId[]; confirm: MessageId }>>;
 
 type Asked = { action: keyof typeof ASKS; user: AdminUser };
+
+/** What the words about an account are filled in with. */
+function valuesFor(user: AdminUser) {
+  return { who: user.name ?? user.email, host: hostOf(user.keptFrom ?? ''), n: user.devices };
+}
 
 /** The host of a server's address, or the address itself where it isn't a URL. */
 function hostOf(address: string): string {
@@ -61,7 +71,7 @@ function UserRow({
   const disabled = user.disabledAt !== null;
   const item = (action: UserAction, label: MessageId, danger?: boolean): RowMenuItem => ({
     id: action,
-    label: t(label),
+    label: t(label, valuesFor(user)),
     ...(danger ? { danger } : {}),
     onAction: () => onAction(action, user),
   });
@@ -70,6 +80,7 @@ function UserRow({
     ? [item('sign-out', 'admin.users.signOut')]
     : [
         ...(kept ? [item('allow', 'admin.users.allow')] : []),
+        ...(kept && user.canReturn ? [item('give-back', 'admin.users.giveBack')] : []),
         ...(user.erasurePending
           ? // Signing in is refused while the deletion is pending, so only this cancels it.
             [item('cancel-erasure', 'admin.users.cancelErasure')]
@@ -460,15 +471,15 @@ export function UsersView(props: UsersViewProps) {
         onOpenChange={(open) => {
           if (!open) setAsked(null);
         }}
-        title={asked ? t(ASKS[asked.action].title, { who: asked.user.name ?? asked.user.email }) : ''}
-        confirmLabel={asked ? t(ASKS[asked.action].confirm) : ''}
+        title={asked ? t(ASKS[asked.action].title, valuesFor(asked.user)) : ''}
+        confirmLabel={asked ? t(ASKS[asked.action].confirm, valuesFor(asked.user)) : ''}
         pending={props.busy}
         onConfirm={async () => {
           if (asked && (await props.onAction(asked.action, asked.user)) === false) return;
           setAsked(null);
         }}
       >
-        {asked ? ASKS[asked.action].body.map((id) => <p key={id}>{t(id)}</p>) : null}
+        {asked ? ASKS[asked.action].body.map((id) => <p key={id}>{t(id, valuesFor(asked.user))}</p>) : null}
         {props.error ? <ErrorNotice error={props.error} /> : null}
       </ConfirmDialog>
     </>
@@ -515,6 +526,8 @@ export default function Users() {
         switch (action) {
           case 'allow':
             return admin.allowUser(user.id, token);
+          case 'give-back':
+            return admin.giveBackUser(user.id, token);
           case 'sign-out':
             return admin.signOutEverywhere(user.id, token);
           case 'disable':

@@ -1037,8 +1037,8 @@ anything is left, a file does not come in time, or the peer can't be reached, th
 `unpair-would-lose-changes` with `vaults` and `unreachable`, and nothing is unpaired. With
 `?anyway=true` nothing is taken back: the admin has accepted the loss, and the peer is given 10
 seconds to answer the notice, so one that is slow or hostile can't block the unpairing. When the
-notice was sent and no answer came in time, the response says `noAnswer`: the peer may still be
-deleting. In a normal unpairing whose files were all taken back, the same is answered in place of
+notice was sent and no answer came, because the time ran out or the connection dropped, the response
+says `noAnswer`: the peer may still be deleting. Only the peer's own refusal counts as an answer. In a normal unpairing whose files were all taken back, the same is answered in place of
 409, since nothing here is at risk. A change
 saved on the peer between the take-back and the notice is not seen, and neither is one its admin has
 cancelled from "Waiting to be sent".
@@ -1247,13 +1247,23 @@ A kept account belongs to this server: nobody else speaks for it, and its device
 by their keys. The admin agreed to a copy, not to an account, so it gets no password, passkey or
 single sign-on until an admin of this server allows it (Users, "Allow an account here", which asks
 for a fresh sign-in and is audited). Until then its profile says `awaitsAdmin` and those calls answer
-403 `account-not-allowed`.
+403 `account-not-allowed`. Allowing removes the account's passkeys, single sign-on links, Recovery
+Kit and emergency contacts: whoever held it as a copy could have left them, and the person adds
+their own again. The devices already listed keep working, and the dialog says how many there are.
+
+While it still waits, the server it was kept from may go on signing its devices out, in the
+signed-out lists of its spaces, so a device lost there stops signing in here too. Nothing else it
+says is taken: no new device, key, password or role. Where that server is paired again and the
+account has no password here, an admin may instead let it look after the account again (Users,
+"Let <host> look after it again", step-up and audit, `POST /admin/v1/users/{id}/give-back`): the
+account is a copy of that server once more.
 
 It stays kept. If the server it came from shares a space with that person again, the space treats
-them as any account that lives here and was not in it: they are left out (the log says so). That
-server offering the personal vault of an account still waiting to be allowed is refused with the
-reason. To have it back as a copy, delete the account here (after saving what it holds) and accept
-that person's own vault from their server again.
+them as any account that lives here and was not in it: they are left out (the log says so). An offer
+of the personal vault of an account this server speaks for, kept or allowed, can't be accepted
+(`account-kept-here`), whoever makes it, and one already waiting is dropped when the account is
+kept. To take another server's copy of it, delete the account here (after saving what it holds) and
+accept that person's own vault from their server.
 
 **A home that no longer shares without saying so.** A pairing that was ended and made again leaves
 the other server with copies the home does not share with it any more, and was never asked to

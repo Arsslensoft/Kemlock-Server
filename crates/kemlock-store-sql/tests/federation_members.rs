@@ -13,7 +13,7 @@ use kemlock_app::ports::{DeviceRepo, ServerInfo, UserRepo};
 use kemlock_app::privacy::AccountEraser;
 use kemlock_domain::{Device, DeviceId, DeviceKind, Owner, ServerId, SpaceId, User, UserId};
 use kemlock_federation::extra::{
-    AccountStanding, FedAdminRepo, MemberApply, MemberStore, StoredOffer, VaultErasure,
+    AccountStanding, FedAdminRepo, MemberApply, MemberStore, OfferWrite, StoredOffer, VaultErasure,
 };
 use kemlock_federation::forget::Forgetting;
 use kemlock_federation::home::{Policy, VaultFederation};
@@ -581,7 +581,7 @@ async fn accept(store: &SqlStore, vault: Owner, home: ServerId) {
         store
             .accept_stored_offer(&offer, &accepted, &settings)
             .await,
-        Ok(true)
+        Ok(OfferWrite::Written)
     );
 }
 

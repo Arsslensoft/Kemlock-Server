@@ -10,7 +10,7 @@ use kemlock_app::ports::{ItemStore, StoreError};
 use kemlock_app::spaces::{EarlierPromotion, SpaceChainRepo};
 use kemlock_domain::{ChangeId, Hlc, ItemId, Owner, Revision, ServerId, SpaceId, VersionVector};
 use kemlock_federation::change::ChangeRecord;
-use kemlock_federation::extra::FedAdminRepo;
+use kemlock_federation::extra::{FedAdminRepo, OfferWrite};
 use kemlock_federation::home::{HomeRecord, PromotionRecord, VaultFederation};
 use kemlock_federation::ports::{
     ApplyOutcome, HomeStatus, LogSwitches, Peer, PeerRepo, PeerState, ReplicaStore,
@@ -990,18 +990,18 @@ async fn an_approval_is_written_only_while_what_was_read_still_waits() {
         epoch: 2,
         ..offer.clone()
     };
-    assert!(
-        !store
+    assert_eq!(
+        store
             .accept_stored_offer(&stale, &accepted, &settings)
-            .await
-            .expect("answered")
+            .await,
+        Ok(OfferWrite::Changed)
     );
     assert_eq!(store.get_vault(vault).await.expect("read"), None);
-    assert!(
+    assert_eq!(
         store
             .accept_stored_offer(&offer, &accepted, &settings)
-            .await
-            .expect("accepted")
+            .await,
+        Ok(OfferWrite::Written)
     );
     assert_eq!(store.get_vault(vault).await.expect("read"), Some(settings));
     assert_eq!(store.offer(vault).await.expect("read"), Some(accepted));

@@ -553,6 +553,72 @@ async fn unpairing_anyway_stops_the_one_that_waits_and_says_when_the_notice_left
     }
 }
 
+/// What becomes of the notice of an unpairing once it is sent.
+#[derive(Clone, Copy, Debug)]
+enum Notice {
+    /// The call ran out of time, as a session does after half a minute.
+    TimedOut,
+    /// The connection dropped.
+    HungUp,
+    /// The peer answered that it would not.
+    Refused,
+}
+
+impl Channel for Notice {
+    async fn call(&mut self, _request: &Request) -> Result<Response, FedError> {
+        match self {
+            Notice::TimedOut => Err(FedError::Frame("the peer did not answer in time")),
+            Notice::HungUp => Err(FedError::Remote("the peer closed the session".to_owned())),
+            Notice::Refused => Ok(Response::error(1, "not now")),
+        }
+    }
+}
+
+impl Connector for Notice {
+    type Chan = Notice;
+
+    async fn connect(&self, _peer: &Peer) -> Result<Notice, FedError> {
+        Ok(*self)
+    }
+
+    async fn close(&self, _channel: Notice) -> Result<(), FedError> {
+        Ok(())
+    }
+}
+
+/// Once the notice left, only the peer's own refusal says it isn't deleting.
+#[tokio::test]
+async fn a_notice_that_gets_no_answer_is_told_from_one_that_is_refused() {
+    let (me, them) = (
+        identity(1, NOW, &Suite::IMPLEMENTED),
+        identity(2, NOW, &Suite::IMPLEMENTED),
+    );
+    for notice in [Notice::TimedOut, Notice::HungUp, Notice::Refused] {
+        for anyway in [false, true] {
+            let replica = Arc::new(Replica::new(
+                MemoryStore::new(me.server),
+                Arc::new(me.clone()),
+            ));
+            replica.pin_peer(&them.descriptor, NOW).await.expect("pin");
+            let runner = Arc::new(PeerRunner::new(replica.clone(), notice, "test".to_owned()));
+            let pairings = Arc::new(Pairings::new(replica.clone(), Arc::new(NoLink)));
+            let federation = Federation::new(replica.clone(), runner, pairings);
+
+            let report = federation
+                .unpair(them.server, anyway)
+                .await
+                .expect("unpaired");
+
+            assert!(!report.asked);
+            assert_eq!(
+                report.no_answer,
+                !matches!(notice, Notice::Refused),
+                "{notice:?}, anyway: {anyway}"
+            );
+        }
+    }
+}
+
 /// A home that stops sharing a vault without ever asking the replica to delete it (a pairing
 /// revoked and made again) answers that it doesn't share it: the replica keeps the copy, says so,
 /// and counts nothing as waiting until the home shares it again.

@@ -333,11 +333,40 @@ doc!(
     responses(
         (
             status = 204,
-            description = "The kept account may now set a password, a passkey or single sign-on"
+            description = "The kept account may now set a password, a passkey or single sign-on. The passkeys, \
+                           single sign-on links, recovery kit and emergency contacts it had are removed"
         ),
         (
             status = 409,
             description = "The account is not waiting to be allowed",
+            body = ProblemDoc,
+            content_type = "application/problem+json"
+        ),
+    )
+);
+
+doc!(
+    doc_user_give_back,
+    post,
+    path = "/admin/v1/users/{id}/give-back",
+    tag = "users",
+    security(("dpop" = [])),
+    params(
+        ("id" = String, Path, description = "The account's UUID"),
+        (
+            "Step-Up-Token" = String,
+            Header,
+            description = "A fresh step-up token"
+        ),
+    ),
+    responses(
+        (
+            status = 204,
+            description = "The server the account was kept from looks after it again"
+        ),
+        (
+            status = 409,
+            description = "The account is not waiting to be allowed, has a password here, or that server is not paired",
             body = ProblemDoc,
             content_type = "application/problem+json"
         ),
@@ -1002,7 +1031,7 @@ doc!(
         doc_openapi, doc_me, doc_step_up_password_start, doc_step_up_password_finish,
         doc_step_up_totp, doc_step_up_passkey_options, doc_step_up_passkey_finish, doc_overview,
         doc_users_list, doc_user_delete, doc_user_sign_out, doc_user_disable, doc_user_enable,
-        doc_user_allow,
+        doc_user_allow, doc_user_give_back,
         doc_user_cancel_erasure, doc_user_reset_two_step, doc_invites_list,
         doc_invite_create, doc_invite_resend, doc_invite_revoke, doc_spaces_list, doc_space_get,
         doc_space_change_owner, doc_custom_fields_list, doc_custom_field_create,

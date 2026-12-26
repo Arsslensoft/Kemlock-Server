@@ -167,13 +167,13 @@ pub trait FedAdminRepo: Send + Sync {
     }
 
     /// Writes the vault as `vault` and its offer as `accepted`, in one, and only while the stored
-    /// offer is still `read`. False when it isn't.
+    /// offer is still `read` and this server doesn't speak for the account whose vault it is.
     fn accept_stored_offer(
         &self,
         read: &StoredOffer,
         accepted: &StoredOffer,
         vault: &VaultFederation,
-    ) -> impl Future<Output = R<bool>> + Send
+    ) -> impl Future<Output = R<OfferWrite>> + Send
     where
         Self: crate::ports::VaultRepo,
     {
@@ -184,11 +184,11 @@ pub trait FedAdminRepo: Send + Sync {
                     .await?
                     .is_some_and(|held| held.supersedes(vault))
             {
-                return Ok(false);
+                return Ok(OfferWrite::Changed);
             }
             self.put_vault(vault).await?;
             self.put_offer(accepted).await?;
-            Ok(true)
+            Ok(OfferWrite::Written)
         }
     }
 
@@ -267,6 +267,16 @@ pub enum MemberApply {
     Unchanged,
     /// An account of this server (not a copy) has the same id or email, so the copy was refused.
     Refused,
+}
+
+/// What [`FedAdminRepo::accept_stored_offer`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OfferWrite {
+    Written,
+    /// The offer or the vault is not what was read any more.
+    Changed,
+    /// This server speaks for the account, which it kept: no offer may take it.
+    SpokenForHere,
 }
 
 /// What this server knows of an account id: whether it is its own, a copy, or not here at all.

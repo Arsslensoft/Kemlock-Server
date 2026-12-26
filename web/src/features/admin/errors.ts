@@ -37,12 +37,15 @@ const REFUSALS: ReadonlyArray<readonly [string, MessageId]> = [
   ['arrived in the future', 'admin.refused.futureRequest'],
   ['due date is before', 'admin.refused.dueBeforeArrival'],
   ['passkey challenge has expired', 'admin.refused.passkeyExpired'],
+  ['not waiting to be allowed', 'admin.refused.notKept'],
+  ["can't be given back", 'admin.refused.notGivenBack'],
 ];
 
 /** A failed call of the console: the server's own reason for a refusal, else as everywhere else. */
 export function describeAdminError(error: unknown): Described {
   if (isApiError(error, 'push-relay-no-address')) return { id: 'admin.settings.relayNoAddress' };
   if (isApiError(error, 'setting-read-only')) return { id: 'admin.refused.readOnly' };
+  if (isApiError(error, 'account-kept-here')) return { id: 'admin.refused.accountKeptHere' };
   if (['wrong-state', 'not-configured', 'invalid-request'].some((slug) => isApiError(error, slug))) {
     const refusal = REFUSALS.find(([words]) => (error as ApiError).detail?.includes(words));
     if (refusal) return { id: refusal[1] };

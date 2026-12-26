@@ -9,7 +9,7 @@
 //!   ([`crate::members`]); a replica applies the records its pull stored as applied.
 
 use crate::error::{FedError, Result};
-use crate::extra::{AccountStanding, MemberApply, StoredOffer};
+use crate::extra::{AccountStanding, MemberApply, OfferWrite, StoredOffer};
 use crate::home::{HomeRecord, Policy, VaultFederation};
 use crate::members::{self, Inherited, MemberAccount, SignedOut};
 use crate::message::{OfferState, Request, Response};
@@ -446,14 +446,15 @@ impl<S: FedStore> Replica<S> {
             ..offer.clone()
         };
         // Written only while the offer still reads as it did: another can arrive at any moment.
-        if !self
+        match self
             .store
             .accept_stored_offer(&offer, &accepted, &federation)
             .await?
         {
-            return Err(FedError::Refused(OFFER_CHANGED));
+            OfferWrite::Written => Ok(federation),
+            OfferWrite::Changed => Err(FedError::Refused(OFFER_CHANGED)),
+            OfferWrite::SpokenForHere => Err(FedError::AccountKeptHere),
         }
-        Ok(federation)
     }
 
     /// The admin declines the offered vault. The home is told at its next session.

@@ -48,6 +48,9 @@ pub enum FedError {
         "refused: this account is a copy that came from another server: accept the offer as a re-homing to make the offering server its home"
     )]
     CopyFromAnotherServer,
+    /// The offer is for the personal vault of an account this server speaks for.
+    #[error("refused: this server looks after this account, so another server can't take it over")]
+    AccountKeptHere,
     /// Unpairing would have the peer delete what has not arrived here, of these vaults.
     /// `unreachable` when the peer didn't answer, so nothing could be looked for.
     #[error("unpairing would lose what only the other server holds")]

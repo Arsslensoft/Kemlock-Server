@@ -154,6 +154,7 @@
   "admin.events.action.accountErased": "Erased an account",
   "admin.events.action.userEnabled": "Enabled an account",
   "admin.events.action.userAllowed": "Allowed a kept account",
+  "admin.events.action.userGivenBack": "Gave a kept account back to its server",
   "admin.events.action.settingsUpdate": "Changed the server settings",
   "admin.events.action.ssoUpdate": "Changed the SSO settings",
   "admin.events.action.eventsExport": "Exported the event log",
@@ -344,6 +345,11 @@
   "admin.users.allow": "Allow an account here",
   "admin.users.allow.title": "Allow {who} an account here?",
   "admin.users.allow.body": "This account was kept after another server stopped sharing it. Once allowed, whoever signs in to it on their device can set a password here and it stays on this server. Only allow it if you know whose it is.",
+  "admin.users.allow.removed": "Its passkeys, single sign-on links, Recovery Kit and emergency contacts are removed. The person adds them again.",
+  "admin.users.allow.devices": "{n, plural, =0 {No devices are listed on it.} one {The device already listed on it keeps working.} other {The # devices already listed on it keep working.}}",
+  "admin.users.giveBack": "Let {host} look after it again",
+  "admin.users.giveBack.title": "Let {host} look after {who} again?",
+  "admin.users.giveBack.body": "{host} decides the keys and devices of this account again, as before it was kept. Only do this if you trust that server with it.",
   "admin.users.erase": "Erase",
   "admin.users.resend": "Resend",
   "admin.users.revoke": "Revoke",
@@ -973,5 +979,8 @@
   "admin.refused.notEmail": "That isn't an email address.",
   "admin.refused.futureRequest": "A request can't have arrived in the future.",
   "admin.refused.dueBeforeArrival": "The due date is before the day the request arrived.",
-  "admin.refused.passkeyExpired": "The passkey check took too long. Try again."
+  "admin.refused.passkeyExpired": "The passkey check took too long. Try again.",
+  "admin.refused.notKept": "This account is not waiting to be allowed any more. Reload the page.",
+  "admin.refused.notGivenBack": "That server can't look after this account now. It has to be paired, and the account must have no password here.",
+  "admin.refused.accountKeptHere": "This server looks after this account, so another server can't take it over. To accept theirs, delete the account here first."
 }

@@ -105,6 +105,7 @@ const ACTIONS: Record<string, MessageId> = {
   [`admin.user.disable`]: 'admin.events.action.userDisabled',
   [`admin.user.enable`]: 'admin.events.action.userEnabled',
   [`admin.user.allow`]: 'admin.events.action.userAllowed',
+  [`admin.user.give_back`]: 'admin.events.action.userGivenBack',
   [`admin.user.delete`]: 'admin.events.action.userErased',
   [`admin.user.sign_out`]: 'admin.events.action.userSignOut',
   [`admin.user.reset_two_step`]: 'admin.events.action.userResetTwoStep',

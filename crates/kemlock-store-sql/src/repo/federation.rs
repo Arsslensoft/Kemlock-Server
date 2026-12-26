@@ -8,7 +8,9 @@
 //! device writes queue instead of interleaving. It decides with `kemlock_federation::conflict`,
 //! the same code the in-memory store uses.
 
-use super::federation_forget::{former_peer_key, release_copies_of, release_members_of_the_gone};
+use super::federation_forget::{
+    drop_pending_offers, former_peer_key, release_copies_of, release_members_of_the_gone,
+};
 use crate::convert::{corrupt, from_i64, to_i64};
 use crate::error::{StoreResult, map_db};
 use crate::store::SqlStore;
@@ -307,6 +309,9 @@ pub(super) async fn write_vault(
             .exec(txn)
             .await
             .store()?;
+        if me == Some(vault.home.0) {
+            drop_pending_offers(txn, user).await?;
+        }
     }
     if let Owner::Space(space) = vault.owner
         && me == Some(vault.home.0)
