@@ -127,6 +127,8 @@ or delete a copy. The server updates its database by itself as it starts.
 - **A copy its home no longer shares is said so.** After a pairing was ended and made again, the
   other server showed changes waiting and a growing lag for ever. It now says the home no longer
   copies the vault there and keeps what it holds, and counts nothing as waiting.
+- **A server that is paired again is reached at once.** After failed visits it waited up to ten minutes,
+  and the Federation page showed it as offline meanwhile.
 - **Unpair is no longer cut off after 30 seconds**, and "Unpair anyway" no longer waits for a slow
   server. The audit log says which one was used and whether it was done.
 - **A file the other server only listed no longer blocks removing its copy.** Bringing files back
